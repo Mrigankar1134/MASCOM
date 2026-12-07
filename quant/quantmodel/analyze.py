@@ -92,7 +92,7 @@ def _pct(x: float) -> str:
 
 
 def stock_report(ticker: str, table: pd.DataFrame, regime: dict | None = None,
-                 horizon: int = 21) -> str:
+                 horizon: int = 21, ta_lines: list[str] | None = None) -> str:
     """Markdown report for one ticker using a ranked universe table."""
     if ticker not in table.index:
         raise SystemExit(f"{ticker} is not in the ranked universe.")
@@ -153,6 +153,11 @@ def stock_report(ticker: str, table: pd.DataFrame, regime: dict | None = None,
         f"Drawdown tolerable (worst 1y drawdown {_pct(dd)})" if dd is not None else "Drawdown tolerable")
     lines += checks
 
+    if ta_lines:
+        lines += ["", "## Technical checklist (NSE NCFM Technical Analysis Module)", "",
+                  "Descriptive, from the book's rules. Which of these carry any predictive "
+                  "weight on Indian stocks is tested in docs/TA_RESULTS.md.", ""]
+        lines += ta_lines
     lines += ["", "## Factor profile (percentile within universe)", ""]
     for col, label in [("price_score", "Price model"), ("quality_score", "Quality"),
                        ("value_score", "Value"), ("growth_score", "Growth")]:

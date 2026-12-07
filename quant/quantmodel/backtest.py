@@ -84,23 +84,32 @@ def run_backtest(close: pd.DataFrame, benchmark: pd.Series, cfg: Config,
                  use_ml: bool = True, start: str | None = None,
                  predictions: pd.DataFrame | None = None,
                  score_mode: str = "blend",
-                 regime_extras: dict[str, pd.Series] | None = None) -> BacktestResult:
+                 regime_extras: dict[str, pd.Series] | None = None,
+                 extra_features: dict[str, pd.DataFrame] | None = None,
+                 raw_features: frozenset[str] = frozenset()) -> BacktestResult:
     """Run the walk-forward backtest.
 
     `predictions` lets an ablation reuse an earlier run's out-of-sample
     forecasts. `score_mode` picks the ranking signal: "blend" (default),
-    "ml" (ML forecast only) or "book" (book rules only).
+    "ml" (ML forecast only) or "book" (book rules only). `extra_features`
+    (such as the technical-analysis block) are added to the model's columns;
+    names in `raw_features` enter unranked.
     """
     close = close.sort_index()
     benchmark = benchmark.reindex(close.index).ffill()
     feats = compute_features(close, volume, benchmark)
+    model_cols = list(FEATURES)
+    for k, v in (extra_features or {}).items():
+        feats[k] = v.reindex(index=close.index, columns=close.columns)
+        model_cols.append(k)
     rets = close / close.shift(1) - 1
 
     rebal = month_end_dates(close.index)
     warmup = close.index[min(TRADING_DAYS + 30, len(close.index) - 1)]
     rebal = [d for d in rebal if d >= warmup]
     sample = close.index[::cfg.sample_every]
-    panel = build_panel(close, feats, sample.union(pd.DatetimeIndex(rebal)), cfg.horizon)
+    panel = build_panel(close, feats, sample.union(pd.DatetimeIndex(rebal)), cfg.horizon,
+                        raw_features=raw_features)
 
     # First trading rebalance once enough history exists to train the ML model.
     first_trade = close.index[0] + pd.DateOffset(years=1) + pd.DateOffset(years=cfg.min_train_years)
@@ -111,7 +120,8 @@ def run_backtest(close: pd.DataFrame, benchmark: pd.Series, cfg: Config,
         raise ValueError("Not enough history for a walk-forward backtest; use an earlier start date.")
 
     if predictions is None:
-        pred = walk_forward_predict(panel, close.index, trade_dates, cfg, use_ml=use_ml)
+        pred = walk_forward_predict(panel, close.index, trade_dates, cfg, use_ml=use_ml,
+                                    features=model_cols)
     else:
         pred = predictions.copy()
     if score_mode == "ml" and pred["ml_score"].notna().any():

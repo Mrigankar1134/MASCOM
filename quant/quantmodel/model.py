@@ -117,8 +117,11 @@ def training_rows(panel: pd.DataFrame, date_pos: pd.Series, t: pd.Timestamp,
 
 def walk_forward_predict(panel: pd.DataFrame, trading_dates: pd.DatetimeIndex,
                          predict_dates: list[pd.Timestamp], cfg: Config,
-                         use_ml: bool = True) -> pd.DataFrame:
-    """Out-of-sample predictions for every date in `predict_dates`."""
+                         use_ml: bool = True, features: list[str] | None = None) -> pd.DataFrame:
+    """Out-of-sample predictions for every date in `predict_dates`.
+
+    `features` names the model's columns (default: the 17 price features)."""
+    cols = list(features or FEATURES)
     date_pos = pd.Series(np.arange(len(trading_dates)), index=trading_dates)
     preds = []
     model: GBMForecaster | None = None
@@ -144,10 +147,10 @@ def walk_forward_predict(panel: pd.DataFrame, trading_dates: pd.DatetimeIndex,
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore")
                         model = GBMForecaster(cfg.seed, cfg.gbm_max_iter).fit(
-                            train[FEATURES], train["fwd_rank"], train["fwd_excess"])
+                            train[cols], train["fwd_rank"], train["fwd_excess"])
                     months_since_fit = 0
             if model is not None:
-                out = out.join(model.predict(rows_t[FEATURES]))
+                out = out.join(model.predict(rows_t[cols]))
             months_since_fit += 1
         preds.append(out)
 
@@ -164,12 +167,14 @@ def walk_forward_predict(panel: pd.DataFrame, trading_dates: pd.DatetimeIndex,
     return pred
 
 
-def fit_latest(panel: pd.DataFrame, trading_dates: pd.DatetimeIndex, cfg: Config) -> GBMForecaster | None:
+def fit_latest(panel: pd.DataFrame, trading_dates: pd.DatetimeIndex, cfg: Config,
+               features: list[str] | None = None) -> GBMForecaster | None:
     """Model trained on all purged history up to the last date, for live use."""
+    cols = list(features or FEATURES)
     date_pos = pd.Series(np.arange(len(trading_dates)), index=trading_dates)
     train = training_rows(panel, date_pos, trading_dates[-1], cfg)
     if len(train) < 2000:
         return None
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return GBMForecaster(cfg.seed, cfg.gbm_max_iter).fit(train[FEATURES], train["fwd_rank"], train["fwd_excess"])
+        return GBMForecaster(cfg.seed, cfg.gbm_max_iter).fit(train[cols], train["fwd_rank"], train["fwd_excess"])

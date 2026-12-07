@@ -258,7 +258,18 @@ def cmd_analyze(args) -> None:
                           with_fundamentals=not args.no_fundamentals,
                           final_weights=d.uni.final_weights if d.uni else None)
     reg = regime_summary(d.bench, d.fred, extras=d.extras)
-    text = stock_report(args.ticker, table, reg, cfg.horizon)
+    ta_lines = None
+    try:
+        from .data import clean_ohlcv, sanitize_ohlc
+        from .technical import snapshot_checklist, ta_snapshot
+        px = download_prices([args.ticker], start=args.start, ohlc=True)
+        if d.uni is not None and d.uni.clean_prices:
+            px, _ = clean_ohlcv(px)
+        px, _ = sanitize_ohlc(px)
+        ta_lines = snapshot_checklist(ta_snapshot(px, args.ticker))
+    except Exception as e:  # the TA section is optional; never fail the report over it
+        print(f"[ta] technical checklist skipped: {e}", file=sys.stderr)
+    text = stock_report(args.ticker, table, reg, cfg.horizon, ta_lines)
     OUT_DIR.mkdir(exist_ok=True)
     (OUT_DIR / f"analyze_{args.ticker}.md").write_text(text)
     print(text)

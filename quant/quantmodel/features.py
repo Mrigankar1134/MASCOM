@@ -128,18 +128,22 @@ def forward_returns(close: pd.DataFrame, horizon: int) -> pd.DataFrame:
 
 
 def build_panel(close: pd.DataFrame, features: dict[str, pd.DataFrame],
-                dates: pd.DatetimeIndex, horizon: int) -> pd.DataFrame:
+                dates: pd.DatetimeIndex, horizon: int,
+                raw_features: frozenset[str] | set[str] = frozenset()) -> pd.DataFrame:
     """Long (date, ticker) frame: ranked features, raw features and labels.
 
     Labels are NaN where the forward window runs past the end of the data, so
     the same panel serves training (labelled rows) and prediction (latest rows).
+    Names in `raw_features` (sparse event states such as +1/0/-1) are used as
+    they are: ranking them would turn ties into date-dependent values.
     """
     tickers = list(close.columns)
     dates = pd.DatetimeIndex(sorted(set(dates)))
     idx = pd.MultiIndex.from_product([dates, tickers], names=["date", "ticker"])
     cols: dict[str, np.ndarray] = {}
     for name, frame in features.items():
-        cols[name] = cross_sectional_rank(frame).reindex(dates).to_numpy().ravel()
+        model_col = frame if name in raw_features else cross_sectional_rank(frame)
+        cols[name] = model_col.reindex(dates).to_numpy().ravel()
         cols[f"raw_{name}"] = frame.reindex(dates).to_numpy().ravel()
 
     fwd = forward_returns(close, horizon)

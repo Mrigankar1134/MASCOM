@@ -499,7 +499,7 @@ def residual_ic(panel: pd.DataFrame, name: str, lag_frame: pd.DataFrame | None =
         beta, *_ = np.linalg.lstsq(A, y, rcond=None)
         res = y - A @ beta
         out[d] = pd.Series(res).rank().corr(pd.Series(g["fwd_ret"].to_numpy()).rank())
-    return pd.Series(out)
+    return pd.Series(list(out.values()), index=pd.DatetimeIndex(list(out.keys())), dtype=float)
 
 
 def raw_ic(panel: pd.DataFrame, name: str) -> pd.Series:
@@ -508,7 +508,7 @@ def raw_ic(panel: pd.DataFrame, name: str) -> pd.Series:
         g = g.dropna(subset=[name, "fwd_ret"])
         if len(g) >= 30 and g[name].nunique() > 1:
             out[d] = g[name].rank().corr(g["fwd_ret"].rank())
-    return pd.Series(out)
+    return pd.Series(list(out.values()), index=pd.DatetimeIndex(list(out.keys())), dtype=float)
 
 
 # --------------------------------------------------------------------------- #

@@ -21,8 +21,17 @@ import pandas as pd
 
 
 def regime_frame(bench: pd.Series, fred: dict[str, pd.Series] | None = None,
-                 min_exposure: float = 0.4) -> pd.DataFrame:
-    """Daily regime indicators and a risk multiplier in [min_exposure, 1]."""
+                 min_exposure: float = 0.4,
+                 extras: dict[str, pd.Series] | None = None) -> pd.DataFrame:
+    """Daily regime indicators and a risk multiplier in [min_exposure, 1].
+
+    `extras` adds local-market signals:
+      * "vix": an implied-volatility index (India VIX). Above 1.4x its one-year
+        median counts as volatility stress, like realised vol at 1.5x.
+      * "fx": local currency per USD (INR=X). A fall of more than 4% in the
+        local currency over three months (-0.10) flags the foreign-outflow
+        episodes that hit Indian equities in 2008, 2013, 2018 and 2022.
+    """
     b = bench.dropna().astype(float)
     r = b / b.shift(1) - 1
     out = pd.DataFrame(index=b.index)
@@ -35,7 +44,20 @@ def regime_frame(bench: pd.Series, fred: dict[str, pd.Series] | None = None,
 
     mult = pd.Series(1.0, index=b.index)
     mult -= 0.30 * (out["above_200d"] == 0)
-    mult -= 0.20 * (out["vol_ratio"] > 1.5)
+    vol_stress = out["vol_ratio"] > 1.5
+    extras = extras or {}
+    if "vix" in extras and extras["vix"] is not None:
+        vix = extras["vix"].reindex(b.index).ffill()
+        out["vix"] = vix
+        out["vix_vs_median"] = vix / vix.rolling(252, min_periods=120).median()
+        vol_stress = vol_stress | (out["vix_vs_median"] > 1.4)
+    out["vol_stress"] = vol_stress.astype(float)
+    mult -= 0.20 * vol_stress
+    if "fx" in extras and extras["fx"] is not None:
+        fx = extras["fx"].reindex(b.index).ffill()
+        out["fx_3m"] = fx / fx.shift(63) - 1
+        out["fx_stress"] = (out["fx_3m"] > 0.04).astype(float)
+        mult -= 0.10 * out["fx_stress"]
 
     if fred:
         if "T10Y2Y" in fred:
@@ -77,8 +99,9 @@ def ratio_percentile(a: pd.Series, b: pd.Series, lookback_years: int = 15) -> fl
 
 def regime_summary(bench: pd.Series, fred: dict[str, pd.Series] | None = None,
                    small: pd.Series | None = None, large: pd.Series | None = None,
-                   commodity: pd.Series | None = None) -> dict[str, object]:
-    rf = regime_frame(bench, fred)
+                   commodity: pd.Series | None = None,
+                   extras: dict[str, pd.Series] | None = None) -> dict[str, object]:
+    rf = regime_frame(bench, fred, extras=extras)
     last = rf.iloc[-1]
     s: dict[str, object] = {
         "date": str(rf.index[-1].date()),
@@ -89,9 +112,12 @@ def regime_summary(bench: pd.Series, fred: dict[str, pd.Series] | None = None,
         "vol_21d_annualised": round(float(last["vol_21"]), 3),
         "vol_ratio_21d_vs_1y": round(float(last["vol_ratio"]), 2),
     }
-    for col in ("curve_10y2y", "hy_spread"):
-        if col in rf:
+    for col in ("curve_10y2y", "hy_spread", "vix", "vix_vs_median"):
+        if col in rf and not pd.isna(rf[col].iloc[-1]):
             s[col] = round(float(rf[col].iloc[-1]), 2)
+    if "fx_3m" in rf and not pd.isna(rf["fx_3m"].iloc[-1]):
+        s["local_ccy_vs_usd_3m"] = round(-float(rf["fx_3m"].iloc[-1]), 3)
+        s["fx_stress"] = bool(rf["fx_stress"].iloc[-1])
     if small is not None and large is not None:
         rt = relative_trend(small, large).dropna()
         if len(rt):

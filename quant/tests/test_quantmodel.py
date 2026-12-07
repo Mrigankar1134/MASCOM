@@ -162,6 +162,13 @@ def test_metrics_and_currency_conversion():
     assert m["dividend_trap"] == 0 and m["concept_stock"] == 0
 
 
+def test_growth_skips_a_blank_year():
+    # Yahoo sometimes leaves a year blank (e.g. Westpac FY2024 net income).
+    st = _statements(ni=(121.0, math.nan, 100.0))
+    m = compute_metrics(st, price=12.0)
+    assert m["eps_growth"] == pytest.approx(0.10)     # 100 -> 121 over two years
+
+
 def test_dividend_trap_and_concept_flags():
     st = _statements(ni=(30.0, 100.0, 90.0), div_paid=-110.0)
     m = compute_metrics(st, price=10.0)       # yield 11%, payout > 100%, EPS falling
@@ -179,6 +186,16 @@ def test_dividend_cut_risk_low_for_safe_payer():
 def test_ttm_dividends():
     s = pd.Series([1.0, 1.0, 1.0], index=pd.to_datetime(["2024-01-15", "2024-07-15", "2025-01-15"]))
     assert ttm_dividend_per_share(s) == pytest.approx(2.0)
+    # Ex-dates that drift past the anniversary must not add a third payment
+    # (Centuria Capital, CNI.AX: June 27 2025, Dec 30 2025, June 26 2026).
+    semi = pd.Series([1.0, 1.0, 1.0, 1.0],
+                     index=pd.to_datetime(["2024-12-30", "2025-06-27", "2025-12-30", "2026-06-26"]))
+    assert ttm_dividend_per_share(semi) == pytest.approx(2.0)
+    quarterly = pd.Series(1.0, index=pd.to_datetime(
+        ["2025-07-10", "2025-10-10", "2026-01-12", "2026-04-10", "2026-07-10", "2026-10-09"]))
+    assert ttm_dividend_per_share(quarterly) == pytest.approx(4.0)
+    monthly = pd.Series(1.0, index=pd.date_range("2025-01-15", periods=24, freq="MS") + pd.Timedelta(days=14))
+    assert ttm_dividend_per_share(monthly) == pytest.approx(12.0)
 
 
 def test_composite_scores_rank_between_0_and_1():
@@ -256,3 +273,56 @@ def test_perf_stats_basic():
     s = perf_stats(r)
     assert s["CAGR"] == pytest.approx(1.01 ** 252 - 1, rel=1e-6)
     assert s["MaxDrawdown"] == 0
+
+
+# --- Indian market -----------------------------------------------------------
+
+def test_clean_prices_repairs_bad_tick_and_demerger():
+    from quantmodel.data import clean_prices
+    idx = pd.bdate_range("2024-01-01", periods=10)
+    px = pd.DataFrame({"A.NS": [100, 101, 10, 102, 103, 104, 60, 61, 62, 63.0],
+                       "B.NS": np.linspace(100, 110, 10)}, index=idx)
+    out, log = clean_prices(px)
+    r = out["A.NS"].pct_change().dropna()
+    assert r.abs().max() < 0.05                     # no fake crash left
+    assert out["A.NS"].iloc[-1] == pytest.approx(63.0)   # latest price untouched
+    assert out["B.NS"].equals(px["B.NS"])           # clean series unchanged
+    assert len(log) == 2
+
+
+def test_regime_rupee_and_vix_stress_cut_exposure():
+    idx = pd.bdate_range("2015-01-01", periods=600)
+    bench = pd.Series(np.linspace(100, 160, 600), index=idx)      # calm uptrend
+    calm = regime_frame(bench)["risk_multiplier"].iloc[-1]
+    fx = pd.Series(70.0, index=idx)
+    fx.iloc[-40:] = 76.0                                           # rupee -8% in weeks
+    vix = pd.Series(14.0, index=idx)
+    vix.iloc[-10:] = 30.0
+    rf = regime_frame(bench, extras={"fx": fx, "vix": vix})
+    assert calm == pytest.approx(1.0)
+    assert rf["fx_stress"].iloc[-1] == 1 and rf["vol_stress"].iloc[-1] == 1
+    assert rf["risk_multiplier"].iloc[-1] == pytest.approx(0.70)
+
+
+def test_india_after_tax():
+    from quantmodel.metrics import india_after_tax
+    idx = pd.bdate_range("2020-04-01", "2022-03-31")
+    daily = pd.Series((1.10 ** (1 / 250)) - 1, index=idx)          # ~10% a year pre-tax
+    pre = (1 + daily).prod() ** (365.25 / (idx[-1] - idx[0]).days) - 1
+    stcg = india_after_tax(daily)
+    ltcg = india_after_tax(daily, realised=False)
+    assert stcg == pytest.approx(pre * 0.8, rel=0.03)              # 20% of each year's gain
+    assert stcg < ltcg < pre                                       # deferral + lower rate win
+    # A loss year is carried forward: no tax until it is recovered.
+    flat = pd.Series([-0.2] + [0.0] * 300 + [0.25] + [0.0] * 200, index=pd.bdate_range("2020-04-01", periods=502))
+    assert (1 + india_after_tax(flat)) ** ((flat.index[-1] - flat.index[0]).days / 365.25) == pytest.approx(1.0)
+
+
+def test_indian_tickers_trade_in_inr():
+    from quantmodel.fundamentals import reporting_currency, trading_currency
+    from quantmodel.universes import get_universe
+    assert trading_currency("RELIANCE.NS") == "INR" and trading_currency("M&M.NS") == "INR"
+    assert reporting_currency("INFY.NS") == "USD"
+    uni = get_universe("india")
+    assert uni.cost_bps == 20.0 and uni.market == "india"
+    assert set(uni.final_weights) == {"price", "quality", "value", "growth"}

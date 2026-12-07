@@ -53,12 +53,14 @@ def latest_predictions(close: pd.DataFrame, benchmark: pd.Series, cfg: Config,
 
 def rank_universe(close: pd.DataFrame, benchmark: pd.Series, cfg: Config,
                   sectors: dict[str, str], volume: pd.DataFrame | None = None,
-                  with_fundamentals: bool = True) -> pd.DataFrame:
+                  with_fundamentals: bool = True,
+                  final_weights: dict[str, float] | None = None) -> pd.DataFrame:
+    fw = final_weights or FINAL_WEIGHTS
     pred, ctx = latest_predictions(close, benchmark, cfg, volume)
     table = pred.copy()
     table["sector"] = [sectors.get(t, "Other") for t in table.index]
-    final = FINAL_WEIGHTS["price"] * table["price_score"]
-    weight_used = FINAL_WEIGHTS["price"]
+    final = fw["price"] * table["price_score"]
+    weight_used = fw["price"]
     if with_fundamentals:
         last_prices = close.iloc[-1]
         fund = fundamental_table(list(table.index), last_prices, sectors,
@@ -67,8 +69,8 @@ def rank_universe(close: pd.DataFrame, benchmark: pd.Series, cfg: Config,
             table = table.join(fund, how="left")
             for k in ("quality", "value", "growth"):
                 col = table[f"{k}_score"].astype(float)
-                final = final + FINAL_WEIGHTS[k] * col.fillna(0.5)
-                weight_used += FINAL_WEIGHTS[k]
+                final = final + fw[k] * col.fillna(0.5)
+                weight_used += fw[k]
     table["final_score"] = final / weight_used
     flags = []
     for tk in table.index:
@@ -119,6 +121,8 @@ def stock_report(ticker: str, table: pd.DataFrame, regime: dict | None = None,
     def chk(ok, text):
         if ok is None:
             checks.append(f"* ? {text} (no data)")
+        elif ok == "mixed":
+            checks.append(f"* MIXED: {text}")
         else:
             checks.append(f"* {'PASS' if ok else 'FAIL'}: {text}")
     def get(k):
@@ -128,9 +132,17 @@ def stock_report(ticker: str, table: pd.DataFrame, regime: dict | None = None,
         f"Valuation not stretched vs peers (value score {vs:.2f})" if vs is not None else "Valuation not stretched vs peers")
     eg = get("eps_growth"); chk(None if eg is None else eg > 0,
         f"Earnings growing (EPS growth {_pct(eg)})" if eg is not None else "Earnings growing")
-    fy = get("fcf_yield"); chk(None if fy is None else fy > 0,
-        f"Generates free cash flow (FCF yield {_pct(fy)})" if fy is not None else "Generates free cash flow")
-    fs = get("fscore_pct"); chk(None if fs is None else fs >= 0.55,
+    fy = get("fcf_yield")
+    if r.get("sector") == "Financials" and fy is None:
+        checks.append("* n/a: Generates free cash flow (not meaningful for banks, "
+                      "insurers and lenders; judged on ROE and the F-score instead)")
+    else:
+        chk(None if fy is None else fy > 0,
+            f"Generates free cash flow (FCF yield {_pct(fy)})" if fy is not None else "Generates free cash flow")
+    # Piotroski (2000): 8-9 of 9 is strong, 0-1 weak; we scale to the signals
+    # available (banks have fewer) and call the middle band mixed.
+    fs = get("fscore_pct")
+    chk(None if fs is None else (True if fs >= 0.7 else False if fs <= 0.3 else "mixed"),
         f"Financial strength (Piotroski {int(get('fscore') or 0)}/{int(get('fscore_n') or 0)})" if fs is not None else "Financial strength (Piotroski)")
     chk("dividend-trap" not in r["flags"],
         f"Not a dividend trap (yield {_pct(get('dividend_yield'))}, cut risk {get('dividend_cut_risk') or 0:.0%})")

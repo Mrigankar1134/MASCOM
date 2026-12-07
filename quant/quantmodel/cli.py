@@ -11,20 +11,25 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import warnings
 from pathlib import Path
 
 import pandas as pd
 
 from .config import Config
-from .data import download_prices, download_series, fetch_fred_bundle, synthetic_prices
-from .universes import MARKET_PROXIES, get_universe
+from .metrics import india_after_tax
+from .data import (clean_prices, download_prices, download_series, fetch_fred_bundle,
+                   synthetic_prices)
+from .universes import MARKET_PROXIES, REGIME_EXTRAS, Universe, get_universe
 
 OUT_DIR = Path(__file__).resolve().parent.parent / "output"
 
 
-def _cfg(args) -> Config:
+def _cfg(args, uni: Universe | None = None) -> Config:
     cfg = Config()
+    if uni is not None and uni.cost_bps is not None:
+        cfg.cost_bps = uni.cost_bps            # market default; --cost-bps overrides
     for k in ("top_n", "horizon", "cost_bps", "ml_weight", "max_weight", "sector_cap"):
         v = getattr(args, k, None)
         if v is not None:
@@ -36,15 +41,53 @@ def _cfg(args) -> Config:
     return cfg
 
 
-def _load(args):
-    if args.synthetic:
+def _fred_for(market: str) -> dict[str, pd.Series]:
+    """FRED inputs per market. The US yield curve says little about India, but
+    US high-yield spreads track the global risk appetite that drives foreign
+    flows into Indian equities, so India keeps that one."""
+    bundle = fetch_fred_bundle()
+    if market == "india":
+        return {k: v for k, v in bundle.items() if k == "BAMLH0A0HYM2"}
+    return bundle
+
+
+def _regime_extras(market: str, start: str) -> dict[str, pd.Series]:
+    px = MARKET_PROXIES.get(market, {})
+    return {k: download_series(px[k], start=start) for k in REGIME_EXTRAS if k in px}
+
+
+class Loaded:
+    def __init__(self, close, volume, bench, sectors, fred, extras=None, uni=None, log=()):
+        self.close, self.volume, self.bench, self.sectors = close, volume, bench, sectors
+        self.fred, self.extras, self.uni, self.log = fred, extras or {}, uni, list(log)
+
+
+def _load(args, extra_tickers: list[str] | None = None) -> Loaded:
+    if getattr(args, "synthetic", False):
         data, bench, sectors = synthetic_prices(seed=args.seed)
-        return data.close, data.volume, bench, sectors, {}
+        return Loaded(data.close, data.volume, bench, sectors, {})
     uni = get_universe(args.universe)
-    data = download_prices(uni.tickers, start=args.start)
+    tickers = list(dict.fromkeys(uni.tickers + (extra_tickers or [])))
+    data = download_prices(tickers, start=args.start)
     bench = download_series(uni.benchmark, start=args.start)
-    fred = fetch_fred_bundle() if uni.currency == "USD" or args.universe == "asx" else {}
-    return data.close, data.volume, bench, uni.sectors, fred
+    close, log = data.close, []
+    if uni.clean_prices:
+        close, log = clean_prices(close)
+        bench, blog = clean_prices(bench)
+        log += blog
+        for line in log:
+            print(f"[data] {line}", file=sys.stderr)
+    if uni.market == "india":
+        fred = _fred_for("india")
+    elif uni.currency == "USD" or uni.market == "asx":
+        fred = fetch_fred_bundle()
+    else:
+        fred = {}
+    extras = _regime_extras(uni.market, args.start)
+    sectors = dict(uni.sectors)
+    for t in extra_tickers or []:
+        sectors.setdefault(t, "Other")
+    return Loaded(close, data.volume, bench, sectors, fred, extras, uni, log)
 
 
 def fmt_table(df: pd.DataFrame, pct_cols=(), digits=2) -> str:
@@ -63,7 +106,26 @@ def fmt_table(df: pd.DataFrame, pct_cols=(), digits=2) -> str:
     return "\n".join(lines)
 
 
-def backtest_report(res, title: str) -> str:
+def _india_tax_section(res) -> list[str]:
+    r = res.returns
+    rows = {
+        "strategy (monthly rebalance, STCG 20%)": (res.stats.loc["strategy", "CAGR"],
+                                                    india_after_tax(r["strategy"])),
+        "equal weight (monthly rebalance, STCG 20%)": (res.stats.loc["equal_weight", "CAGR"],
+                                                        india_after_tax(r["equal_weight"])),
+        "NIFTY ETF buy and hold (LTCG 12.5% at the end)": (
+            res.stats.loc["benchmark", "CAGR"], india_after_tax(r["benchmark"], realised=False)),
+    }
+    t = pd.DataFrame(rows, index=["PreTaxCAGR", "AfterTaxCAGR"]).T
+    return ["## Indian tax drag (approximate)", "",
+            "Monthly rebalancing realises almost every gain within 12 months, so it is "
+            "short-term capital gain at 20%; a held ETF pays 12.5% long-term gains tax "
+            "once, on sale (rates after the July 2024 Budget, unchanged in Budget 2026). "
+            "Losses are carried forward. Ignores the Rs 1.25 lakh exemption, surcharge "
+            "and cess. Not tax advice.", "", fmt_table(t, ("PreTaxCAGR", "AfterTaxCAGR")), ""]
+
+
+def backtest_report(res, title: str, india: bool = False) -> str:
     pct = ("CAGR", "Volatility", "MaxDrawdown", "MonthlyHitRate", "WorstMonth",
            "BestMonth", "AvgTurnover", "AvgExposure")
     stats = res.stats.copy()
@@ -84,8 +146,10 @@ def backtest_report(res, title: str) -> str:
              "## Realised next-month return by forecast quintile (Q5 = best)", "",
              fmt_table(res.quintiles.rename(lambda q: f"Q{int(q)}").to_frame("mean_fwd_return").T,
                        [f"Q{int(q)}" for q in res.quintiles.index]), "",
-             "## Calendar-year returns", "", fmt_table(yearly, tuple(yearly.columns)), "",
-             "## Latest holdings", ""]
+             "## Calendar-year returns", "", fmt_table(yearly, tuple(yearly.columns)), ""]
+    if india:
+        lines += _india_tax_section(res)
+    lines += ["## Latest holdings", ""]
     last = max(res.holdings)
     h = res.holdings[last].sort_values(ascending=False)
     lines.append(f"As of {last.date()}, exposure {h.sum():.0%}:")
@@ -98,11 +162,13 @@ def backtest_report(res, title: str) -> str:
 def cmd_backtest(args) -> None:
     from .backtest import run_backtest
 
-    cfg = _cfg(args)
-    close, volume, bench, sectors, fred = _load(args)
-    res = run_backtest(close, bench, cfg, volume, sectors, fred, use_ml=not args.no_ml)
+    d = _load(args)
+    cfg = _cfg(args, d.uni)
+    res = run_backtest(d.close, d.bench, cfg, d.volume, d.sectors, d.fred,
+                       use_ml=not args.no_ml, regime_extras=d.extras)
+    res.notes += [f"Data repair: {line}" for line in d.log]
     name = "synthetic" if args.synthetic else args.universe
-    report = backtest_report(res, name)
+    report = backtest_report(res, name, india=d.uni is not None and d.uni.market == "india")
     OUT_DIR.mkdir(exist_ok=True)
     (OUT_DIR / f"backtest_{name}.md").write_text(report)
     res.returns.to_csv(OUT_DIR / f"backtest_{name}_daily.csv")
@@ -116,9 +182,12 @@ def cmd_ablation(args) -> None:
 
     from .backtest import run_backtest
 
-    cfg = _cfg(args)
-    close, volume, bench, sectors, fred = _load(args)
-    base = run_backtest(close, bench, cfg, volume, sectors, fred)
+    d = _load(args)
+    cfg = _cfg(args, d.uni)
+    close, volume, bench, sectors, fred = d.close, d.volume, d.bench, d.sectors, d.fred
+    base = run_backtest(close, bench, cfg, volume, sectors, fred, regime_extras=d.extras)
+    base.notes += [f"Data repair: {line}" for line in d.log]
+    india = d.uni is not None and d.uni.market == "india"
     rows = {}
     for mode in ("blend", "ml", "book"):
         for overlay in (True, False):
@@ -126,7 +195,8 @@ def cmd_ablation(args) -> None:
             if not overlay:
                 c.vol_target, c.use_regime = None, False
             res = base if (mode == "blend" and overlay) else run_backtest(
-                close, bench, c, volume, sectors, fred, predictions=base.predictions, score_mode=mode)
+                close, bench, c, volume, sectors, fred, predictions=base.predictions,
+                score_mode=mode, regime_extras=d.extras)
             st = res.stats.loc["strategy"]
             ic_col = {"blend": "score", "ml": "ml_score", "book": "book_score"}[mode]
             rows[f"{mode} / {'risk overlay' if overlay else 'fully invested'}"] = {
@@ -135,17 +205,23 @@ def cmd_ablation(args) -> None:
                 "mean_IC": base.ic_stats.loc[ic_col, "mean_IC"],
                 "IC_tstat": base.ic_stats.loc[ic_col, "IC_tstat"],
             }
+            if india:
+                rows[f"{mode} / {'risk overlay' if overlay else 'fully invested'}"][
+                    "AfterTaxCAGR"] = india_after_tax(res.returns["strategy"])
     for b in ("equal_weight", "benchmark"):
         st = base.stats.loc[b]
         rows[b] = {"CAGR": st["CAGR"], "Volatility": st["Volatility"], "Sharpe": st["Sharpe"],
                    "MaxDrawdown": st["MaxDrawdown"]}
+        if india:
+            rows[b]["AfterTaxCAGR"] = india_after_tax(base.returns[b], realised=(b != "benchmark"))
     table = pd.DataFrame(rows).T
     name = "synthetic" if args.synthetic else args.universe
     text = (f"# Ablation: {name} ({base.returns.index[0].date()} to {base.returns.index[-1].date()})\n\n"
-            + fmt_table(table, ("CAGR", "Volatility", "MaxDrawdown", "AvgExposure"), 3))
+            + fmt_table(table, ("CAGR", "Volatility", "MaxDrawdown", "AvgExposure",
+                                "AfterTaxCAGR"), 3))
     OUT_DIR.mkdir(exist_ok=True)
     (OUT_DIR / f"ablation_{name}.md").write_text(text)
-    (OUT_DIR / f"backtest_{name}.md").write_text(backtest_report(base, name))
+    (OUT_DIR / f"backtest_{name}.md").write_text(backtest_report(base, name, india=india))
     base.predictions.to_csv(OUT_DIR / f"backtest_{name}_predictions.csv")
     print(text)
 
@@ -153,10 +229,12 @@ def cmd_ablation(args) -> None:
 def cmd_rank(args) -> None:
     from .analyze import rank_universe
 
-    cfg = _cfg(args)
-    close, volume, bench, sectors, _ = _load(args)
-    table = rank_universe(close, bench, cfg, sectors, volume,
-                          with_fundamentals=not (args.no_fundamentals or args.synthetic))
+    d = _load(args)
+    cfg = _cfg(args, d.uni)
+    close = d.close
+    table = rank_universe(close, d.bench, cfg, d.sectors, d.volume,
+                          with_fundamentals=not (args.no_fundamentals or args.synthetic),
+                          final_weights=d.uni.final_weights if d.uni else None)
     cols = [c for c in ["sector", "final_score", "price_score", "p_up", "q10", "q50", "q90",
                         "quality_score", "value_score", "growth_score", "dividend_yield",
                         "flags", "suggested_weight"] if c in table]
@@ -174,16 +252,12 @@ def cmd_analyze(args) -> None:
     from .analyze import rank_universe, stock_report
     from .regime import regime_summary
 
-    cfg = _cfg(args)
-    uni = get_universe(args.universe)
-    tickers = list(dict.fromkeys(uni.tickers + [args.ticker]))
-    data = download_prices(tickers, start=args.start)
-    bench = download_series(uni.benchmark, start=args.start)
-    sectors = dict(uni.sectors)
-    sectors.setdefault(args.ticker, "Other")
-    table = rank_universe(data.close, bench, cfg, sectors, data.volume,
-                          with_fundamentals=not args.no_fundamentals)
-    reg = regime_summary(bench, fetch_fred_bundle())
+    d = _load(args, extra_tickers=[args.ticker])
+    cfg = _cfg(args, d.uni)
+    table = rank_universe(d.close, d.bench, cfg, d.sectors, d.volume,
+                          with_fundamentals=not args.no_fundamentals,
+                          final_weights=d.uni.final_weights if d.uni else None)
+    reg = regime_summary(d.bench, d.fred, extras=d.extras)
     text = stock_report(args.ticker, table, reg, cfg.horizon)
     OUT_DIR.mkdir(exist_ok=True)
     (OUT_DIR / f"analyze_{args.ticker}.md").write_text(text)
@@ -195,7 +269,11 @@ def cmd_regime(args) -> None:
 
     px = MARKET_PROXIES[args.market]
     s = {k: download_series(v, start=args.start) for k, v in px.items()}
-    summary = regime_summary(s["equity"], fetch_fred_bundle(), s["small"], s["large"], s["commodity"])
+    if args.market == "india":
+        s["equity"], _ = clean_prices(s["equity"])
+    extras = {k: s[k] for k in REGIME_EXTRAS if k in s}
+    summary = regime_summary(s["equity"], _fred_for(args.market), s["small"], s["large"],
+                             s["commodity"], extras=extras)
     print(json.dumps(summary, indent=2))
 
 

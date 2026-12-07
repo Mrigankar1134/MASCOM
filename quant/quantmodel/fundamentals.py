@@ -69,10 +69,28 @@ def _div(a: float, b: float) -> float:
     return a / b
 
 
-def _growth(cur: float, prev: float) -> float:
+def _prior(df: pd.DataFrame | None, key: str) -> tuple[float, int]:
+    """Most recent earlier-period value and how many periods back it is.
+
+    Yahoo statements sometimes have a blank year (for example Westpac's
+    FY2024 net income); skipping it beats reporting no growth at all.
+    """
+    if df is None or df.empty:
+        return math.nan, 1
+    for col in range(1, df.shape[1]):
+        v = _get(df, key, col)
+        if not math.isnan(v):
+            return v, col
+    return math.nan, 1
+
+
+def _growth(cur: float, prev: float, years: int = 1) -> float:
+    """Annual growth rate; compounded when both values are positive."""
     if math.isnan(cur) or math.isnan(prev) or prev == 0:
         return math.nan
-    return (cur - prev) / abs(prev)
+    if years > 1 and cur > 0 and prev > 0:
+        return (cur / prev) ** (1.0 / years) - 1
+    return (cur - prev) / abs(prev) / years
 
 
 @dataclass
@@ -128,9 +146,20 @@ def ttm_dividend_per_share(dividends: pd.Series | None, asof: pd.Timestamp | Non
     idx = pd.DatetimeIndex(dividends.index)
     if idx.tz is not None:
         idx = idx.tz_localize(None)
-    s = pd.Series(dividends.to_numpy(float), index=idx)
+    s = pd.Series(dividends.to_numpy(float), index=idx).sort_index()
     asof = asof or s.index.max()
-    return float(s[(s.index > asof - pd.Timedelta(days=365)) & (s.index <= asof)].sum())
+    s = s[s.index <= asof]
+    if s.empty:
+        return 0.0
+    # Ex-dates drift by a few days from year to year, so a plain 365-day window
+    # can catch last year's payment of the same season (three semi-annual
+    # payments, five quarterly ones). Shorten the window by half the usual gap
+    # between payments: monthly payers keep 12, quarterly 4, semi-annual 2.
+    gaps = s.index.to_series().diff().dt.days.dropna()
+    gaps = gaps[gaps > 7]                      # ignore specials paid with a regular dividend
+    gap = float(gaps.tail(8).median()) if len(gaps) else 365.0
+    window = 365.0 - min(gap, 365.0) / 2
+    return float(s[s.index > asof - pd.Timedelta(days=window)].sum())
 
 
 def compute_metrics(st: Statements, price: float, is_financial: bool = False,
@@ -144,14 +173,14 @@ def compute_metrics(st: Statements, price: float, is_financial: bool = False,
     inc, bal, cf = st.income, st.balance, st.cashflow
     shares = _get(bal, "shares", 0)
     mcap = shares * price / fx if not math.isnan(shares) else math.nan
-    ni, ni1 = _get(inc, "net_income", 0), _get(inc, "net_income", 1)
-    rev, rev1 = _get(inc, "revenue", 0), _get(inc, "revenue", 1)
-    eps, eps1 = _get(inc, "eps", 0), _get(inc, "eps", 1)
-    equity, equity1 = _get(bal, "equity", 0), _get(bal, "equity", 1)
+    ni, (ni1, ni_k) = _get(inc, "net_income", 0), _prior(inc, "net_income")
+    rev, (rev1, rev_k) = _get(inc, "revenue", 0), _prior(inc, "revenue")
+    eps, (eps1, eps_k) = _get(inc, "eps", 0), _prior(inc, "eps")
+    equity, equity1 = _get(bal, "equity", 0), _prior(bal, "equity")[0]
     assets = _get(bal, "total_assets", 0)
     debt, cash = _get(bal, "total_debt", 0), _get(bal, "cash", 0)
     cfo = _get(cf, "cfo", 0)
-    fcf, fcf1 = _get(cf, "fcf", 0), _get(cf, "fcf", 1)
+    fcf, (fcf1, fcf_k) = _get(cf, "fcf", 0), _prior(cf, "fcf")
     gp = _get(inc, "gross_profit", 0)
     ebitda = _get(inc, "ebitda", 0)
     div_paid = abs(_get(cf, "dividends_paid", 0)) if not math.isnan(_get(cf, "dividends_paid", 0)) else 0.0
@@ -176,9 +205,10 @@ def compute_metrics(st: Statements, price: float, is_financial: bool = False,
         "leverage": math.nan if is_financial else _div(debt, assets),
         "fcf_margin": math.nan if is_financial else _div(fcf, rev),
         # growth
-        "revenue_growth": _growth(rev, rev1),
-        "eps_growth": _growth(eps, eps1) if not math.isnan(eps) else _growth(ni, ni1),
-        "fcf_growth": math.nan if is_financial else _growth(fcf, fcf1),
+        "revenue_growth": _growth(rev, rev1, rev_k),
+        "eps_growth": (_growth(eps, eps1, eps_k) if not (math.isnan(eps) or math.isnan(eps1))
+                       else _growth(ni, ni1, ni_k)),
+        "fcf_growth": math.nan if is_financial else _growth(fcf, fcf1, fcf_k),
         # income
         "dividend_yield": dividend_yield,
         "payout_ratio": _div(div_paid, ni) if div_paid else 0.0,
@@ -190,8 +220,11 @@ def compute_metrics(st: Statements, price: float, is_financial: bool = False,
     m["fscore_pct"] = _div(score, n)
 
     # "Improvers" (ClearBridge p18): margin expansion, rising ROA, accelerating cash flow.
-    gm0, gm1 = _div(gp, rev), _div(_get(inc, "gross_profit", 1), rev1)
-    nm0, nm1 = _div(ni, rev), _div(ni1, rev1)
+    # Compare margins within the same year: gross profit and revenue from the
+    # revenue's prior period, net income only when it is from that period too.
+    gm0, gm1 = _div(gp, rev), _div(_get(inc, "gross_profit", rev_k), rev1)
+    nm0 = _div(ni, rev)
+    nm1 = _div(ni1, rev1) if ni_k == rev_k else _div(_get(inc, "net_income", rev_k), rev1)
     improv = [
         (gm0 > gm1) if not (math.isnan(gm0) or math.isnan(gm1)) else None,
         (nm0 > nm1) if not (math.isnan(nm0) or math.isnan(nm1)) else None,
@@ -279,12 +312,15 @@ REPORTING_CCY = {
     "BXB.AX": "USD", "CPU.AX": "USD", "CSC.AX": "USD", "XRO.AX": "NZD",
     "AIA.AX": "NZD", "CNU.AX": "NZD", "0700.HK": "CNY", "3606.HK": "CNY",
     "2259.HK": "USD", "FOM.TO": "CAD", "SSE.L": "GBP",
+    # Yahoo carries Infosys's statements in USD (its SEC filings).
+    "INFY.NS": "USD",
 }
 
 
 def trading_currency(ticker: str) -> str:
     suffix = ticker.rsplit(".", 1)[-1] if "." in ticker else ""
     return {"AX": "AUD", "L": "GBp", "HK": "HKD", "TO": "CAD", "V": "CAD",
+            "NS": "INR", "BO": "INR",
             "NZ": "NZD"}.get(suffix, "USD")
 
 
@@ -309,16 +345,34 @@ def fx_rate(reporting: str, trading: str) -> float:
     return rate * (100.0 if pence else 1.0)
 
 
+_PROFILE_BLOCKED = False
+
+
 def reporting_currency(ticker: str) -> str:
+    """Currency of the company's accounts.
+
+    Tries Yahoo's profile endpoint once; if it is refused (it often is, with
+    HTTP 401), stops asking for the rest of the run and assumes accounts are
+    in the trading currency unless `REPORTING_CCY` says otherwise.
+    """
+    global _PROFILE_BLOCKED
     if ticker in REPORTING_CCY:
         return REPORTING_CCY[ticker]
-    try:
+    if not _PROFILE_BLOCKED:
+        import logging
         import yfinance as yf
-        ccy = yf.Ticker(ticker).info.get("financialCurrency")
-        if ccy:
-            return ccy
-    except Exception:  # noqa: BLE001 - profile endpoint is often rate-limited
-        pass
+        log = logging.getLogger("yfinance")
+        level = log.level
+        log.setLevel(logging.CRITICAL)
+        try:
+            ccy = yf.Ticker(ticker).info.get("financialCurrency")
+            if ccy:
+                return ccy
+            _PROFILE_BLOCKED = True
+        except Exception:  # noqa: BLE001 - profile endpoint is often refused
+            _PROFILE_BLOCKED = True
+        finally:
+            log.setLevel(level)
     tc = trading_currency(ticker)
     return "GBP" if tc == "GBp" else tc
 

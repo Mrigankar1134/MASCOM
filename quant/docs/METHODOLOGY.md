@@ -130,13 +130,25 @@ not fitted numbers.
    average, −20% when 1-month volatility is 1.5× its 1-year level, −15% when
    high-yield spreads are 1 point above their 1-year average, −10% on a
    post-inversion curve re-steepening. Floor 40%.
-6. Charge 10 bps per unit of turnover; let weights drift between rebalances.
+   Market-specific signals are added where they exist: India VIX above 1.4×
+   its one-year median counts as volatility stress, and a rupee fall of more
+   than 4% in three months cuts a further 10% (see [INDIA.md](INDIA.md)).
+6. Charge 10 bps per unit of turnover (20 bps in India, where STT and stamp
+   duty apply); let weights drift between rebalances.
 
 ## Regime dashboard (`quantmodel regime`)
 
 Trend, volatility, drawdown, 10y-2y curve and high-yield spread (FRED), small
 vs large-cap relative trend (the Yarra rate-cut thesis, p13), and the percentile of the
 equity/commodity ratio (the Janus Henderson thesis, p29).
+
+## Data repairs
+
+Free data has bad ticks and, in India especially, demergers that were never
+adjusted. For universes marked `clean_prices` (India), a jump of more than
+30% that reverses within three days is removed. A one-day fall of more than
+35% that does not reverse is back-adjusted as a corporate action. Every
+repair is printed and listed in the backtest caveats (`data.clean_prices`).
 
 ## Known limitations
 

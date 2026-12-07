@@ -70,3 +70,44 @@ def quantile_spread(pred: pd.DataFrame, realized: pd.Series, col: str = "score",
     df["bucket"] = df.groupby(level="date")["s"].transform(
         lambda x: pd.qcut(x.rank(method="first"), q, labels=False) + 1 if len(x) >= q else np.nan)
     return df.groupby("bucket")["r"].mean()
+
+
+def india_after_tax(daily: pd.Series, stcg: float = 0.20, ltcg: float = 0.125,
+                    realised: bool = True) -> float:
+    """Approximate after-tax CAGR for an Indian resident investor.
+
+    * `realised=True` (a strategy that rebalances monthly): almost every
+      position is held under 12 months, so each financial year's (April-March)
+      net gain is taxed as short-term capital gain at `stcg`, with losses
+      carried forward against later gains (the law allows 8 years). Tax is paid
+      out of the portfolio at year end.
+    * `realised=False` (buy and hold, e.g. a NIFTY ETF): one long-term gain
+      taxed at `ltcg` when sold at the end.
+
+    Ignores the Rs 1.25 lakh LTCG exemption, surcharge and cess, and treats
+    every gain as realised. It is a yardstick for the tax drag of turnover,
+    not tax advice.
+    """
+    daily = daily.dropna()
+    if daily.empty:
+        return float("nan")
+    years = (daily.index[-1] - daily.index[0]).days / 365.25
+    if years <= 0:
+        return float("nan")
+    if not realised:
+        growth = float((1 + daily).prod())
+        after = 1 + (growth - 1) * (1 - ltcg) if growth > 1 else growth
+        return after ** (1 / years) - 1
+    fy = daily.index.year - (daily.index.month < 4)        # Indian financial year
+    value, carry = 1.0, 0.0
+    for _, r in daily.groupby(fy):
+        start = value
+        value *= float((1 + r).prod())
+        gain = value - start
+        if gain < 0:
+            carry += -gain
+            continue
+        offset = min(carry, gain)
+        carry -= offset
+        value -= stcg * (gain - offset)
+    return value ** (1 / years) - 1

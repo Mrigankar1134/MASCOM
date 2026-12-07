@@ -83,7 +83,8 @@ def run_backtest(close: pd.DataFrame, benchmark: pd.Series, cfg: Config,
                  fred: dict[str, pd.Series] | None = None,
                  use_ml: bool = True, start: str | None = None,
                  predictions: pd.DataFrame | None = None,
-                 score_mode: str = "blend") -> BacktestResult:
+                 score_mode: str = "blend",
+                 regime_extras: dict[str, pd.Series] | None = None) -> BacktestResult:
     """Run the walk-forward backtest.
 
     `predictions` lets an ablation reuse an earlier run's out-of-sample
@@ -123,7 +124,8 @@ def run_backtest(close: pd.DataFrame, benchmark: pd.Series, cfg: Config,
         pred["score"] = blend(pred, cfg.ml_weight)
         no_ml = pred["ml_score"].isna()
         pred.loc[no_ml, "score"] = pred.loc[no_ml, "book_score"].groupby(level="date").rank(pct=True)
-    regime = regime_frame(benchmark, fred, cfg.min_exposure) if cfg.use_regime else None
+    regime = (regime_frame(benchmark, fred, cfg.min_exposure, extras=regime_extras)
+              if cfg.use_regime else None)
 
     weights, ew_weights, exposure = {}, {}, {}
     for t in trade_dates:

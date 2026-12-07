@@ -17,6 +17,10 @@ class Universe:
     benchmark: str
     sectors: dict[str, str] = field(default_factory=dict)
     currency: str = "USD"
+    market: str = "us"                     # key into MARKET_PROXIES (regime inputs)
+    cost_bps: float | None = None          # default trading cost if not given on the CLI
+    clean_prices: bool = False             # repair bad ticks and unadjusted demergers
+    final_weights: dict[str, float] | None = None   # live-ranking blend override
 
     @property
     def tickers(self) -> list[str]:
@@ -111,6 +115,53 @@ _BOOK = {
     "CBA.AX": "Financials",   # p11 "CBA's recent share-price wobble"
 }
 
+# NSE: NIFTY 50 members (as published in late 2025) plus liquid NIFTY Next 50
+# names. Refresh from niftyindices.com when the index is reconstituted.
+_INDIA = {
+    # Financials (banks, NBFCs, insurers)
+    "HDFCBANK.NS": "Financials", "ICICIBANK.NS": "Financials", "SBIN.NS": "Financials",
+    "KOTAKBANK.NS": "Financials", "AXISBANK.NS": "Financials", "INDUSINDBK.NS": "Financials",
+    "BANKBARODA.NS": "Financials", "PNB.NS": "Financials", "BAJFINANCE.NS": "Financials",
+    "BAJAJFINSV.NS": "Financials", "SHRIRAMFIN.NS": "Financials", "CHOLAFIN.NS": "Financials",
+    "JIOFIN.NS": "Financials", "HDFCLIFE.NS": "Financials", "SBILIFE.NS": "Financials",
+    "ICICIGI.NS": "Financials",
+    # Information technology
+    "TCS.NS": "Tech", "INFY.NS": "Tech", "HCLTECH.NS": "Tech", "WIPRO.NS": "Tech",
+    "TECHM.NS": "Tech", "LTM.NS": "Tech",   # LTIMindtree (L&T Infotech series)
+    # Energy and utilities
+    "RELIANCE.NS": "Energy", "ONGC.NS": "Energy", "COALINDIA.NS": "Energy",
+    "BPCL.NS": "Energy", "IOC.NS": "Energy", "GAIL.NS": "Energy",
+    "NTPC.NS": "Utilities", "POWERGRID.NS": "Utilities", "TATAPOWER.NS": "Utilities",
+    # Consumer staples
+    "HINDUNILVR.NS": "Staples", "ITC.NS": "Staples", "NESTLEIND.NS": "Staples",
+    "BRITANNIA.NS": "Staples", "TATACONSUM.NS": "Staples", "DABUR.NS": "Staples",
+    "GODREJCP.NS": "Staples",
+    # Consumer discretionary (autos, retail, durables)
+    "MARUTI.NS": "ConsDisc", "M&M.NS": "ConsDisc", "TMPV.NS": "ConsDisc",
+    "BAJAJ-AUTO.NS": "ConsDisc", "EICHERMOT.NS": "ConsDisc", "HEROMOTOCO.NS": "ConsDisc",
+    "TVSMOTOR.NS": "ConsDisc", "TITAN.NS": "ConsDisc", "TRENT.NS": "ConsDisc",
+    "DMART.NS": "ConsDisc", "ASIANPAINT.NS": "ConsDisc", "ETERNAL.NS": "ConsDisc",
+    "HAVELLS.NS": "ConsDisc",
+    # Health care
+    "SUNPHARMA.NS": "Health", "DRREDDY.NS": "Health", "CIPLA.NS": "Health",
+    "DIVISLAB.NS": "Health", "APOLLOHOSP.NS": "Health", "MAXHEALTH.NS": "Health",
+    # Materials
+    "TATASTEEL.NS": "Materials", "JSWSTEEL.NS": "Materials", "HINDALCO.NS": "Materials",
+    "VEDL.NS": "Materials", "ULTRACEMCO.NS": "Materials", "GRASIM.NS": "Materials",
+    "AMBUJACEM.NS": "Materials", "PIDILITIND.NS": "Materials",
+    # Industrials
+    "LT.NS": "Industrials", "BEL.NS": "Industrials", "HAL.NS": "Industrials",
+    "SIEMENS.NS": "Industrials", "ADANIPORTS.NS": "Industrials", "ADANIENT.NS": "Industrials",
+    "INDIGO.NS": "Industrials", "DLF.NS": "Industrials",
+    # Communication
+    "BHARTIARTL.NS": "Comms",
+}
+
+# Indian live-ranking blend: quality gets more weight than elsewhere because
+# the Indian evidence for it is the strongest of any factor (Jacob, Pradeep &
+# Varma, IIMA WP 2022-11-01: four-factor alpha 0.92%/month, long-only 0.69%).
+INDIA_FINAL_WEIGHTS = {"price": 0.45, "quality": 0.30, "value": 0.15, "growth": 0.10}
+
 UNIVERSES: dict[str, Universe] = {
     "us_large": Universe(
         "us_large", "US large caps across all sectors", "SPY", _US, "USD"),
@@ -120,13 +171,29 @@ UNIVERSES: dict[str, Universe] = {
     "book": Universe(
         "book", "Every listed company named in the Livewire 2026 guide",
         "SPY", _BOOK, "mixed"),
+    "india": Universe(
+        "india", "NSE large caps: NIFTY 50 plus liquid NIFTY Next 50 names",
+        # Nippon India NIFTY BeES: an investable NIFTY 50 ETF whose adjusted
+        # price includes dividends (^NSEI is a price index and omits ~1%/yr).
+        "NIFTYBEES.NS", _INDIA, "INR", market="india",
+        # STT 0.1% on delivery buys and sells, stamp duty 0.015% on buys,
+        # exchange and SEBI fees, GST, plus spread and impact: about 20 bps
+        # per unit of one-way turnover for large caps at a discount broker.
+        cost_bps=20.0, clean_prices=True, final_weights=INDIA_FINAL_WEIGHTS),
 }
 
 # Market proxies used by the regime model.
 MARKET_PROXIES = {
     "us": {"equity": "SPY", "commodity": "DBC", "small": "IWM", "large": "SPY"},
     "asx": {"equity": "STW.AX", "commodity": "DBC", "small": "ISO.AX", "large": "STW.AX"},
+    # India: NIFTY Midcap 50 vs NIFTY 50 for the size tilt, NIFTY Metal as the
+    # resources proxy (both in INR), India VIX and USD/INR for regime stress.
+    "india": {"equity": "NIFTYBEES.NS", "commodity": "^CNXMETAL", "small": "^NSEMDCP50",
+              "large": "^NSEI", "vix": "^INDIAVIX", "fx": "INR=X"},
 }
+
+# Regime inputs that are extra signals rather than price proxies.
+REGIME_EXTRAS = ("vix", "fx")
 
 
 def get_universe(name: str) -> Universe:

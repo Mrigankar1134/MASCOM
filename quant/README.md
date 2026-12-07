@@ -7,7 +7,13 @@ next-month relative returns with honest error bands. It is built from:
   each usable principle is mapped to code in [docs/BOOK_PRINCIPLES.md](docs/BOOK_PRINCIPLES.md);
 * **the published factor and financial-ML literature** (momentum, quality,
   low-risk, Piotroski, gradient boosting, purged walk-forward validation),
-  documented in [docs/METHODOLOGY.md](docs/METHODOLOGY.md).
+  documented in [docs/METHODOLOGY.md](docs/METHODOLOGY.md);
+* **the NSE NCFM *Technical Analysis Module* workbook**: candles, patterns,
+  gaps, indicators, Dow, Elliott, Fibonacci and risk rules, built as causal
+  detectors and features, then tested under a pre-registered protocol with a
+  sealed 2023-26 hold-out. See [docs/TA_BOOK.md](docs/TA_BOOK.md) (concept by
+  concept), [docs/TA_PREREG.md](docs/TA_PREREG.md) (the protocol) and
+  [docs/TA_RESULTS.md](docs/TA_RESULTS.md) (what survived).
 
 It covers US large caps, the ASX and the **Indian market (NSE)**. India has
 its own costs, taxes, regime signals and data repairs; see
@@ -65,6 +71,17 @@ python -m quantmodel analyze RELIANCE.NS --universe india
 python -m quantmodel analyze WBC.AX --universe asx
 python -m quantmodel analyze NVDA --universe us_large
 
+# The report includes a "Technical checklist" from the NSE workbook: trend,
+# RSI ranges, MACD, MFI, support/resistance zones, Fibonacci levels, recent
+# patterns, a stop, a target, reward/risk and position size at 2% risk.
+
+# Pre-registered test of the technical-analysis workbook (India; see docs/TA_PREREG.md)
+python -m quantmodel.ta_study census     # event counts per detector
+python -m quantmodel.ta_study events     # event study on 2006-2022 (DISCOVERY)
+python -m quantmodel.ta_study ic         # residual IC of every TA feature
+python -m quantmodel.ta_study model      # walk-forward R1 (base), R2 (+TA), R4 (placebo)
+python -m quantmodel.ta_study unseal     # one-time 2023-26 hold-out test
+
 # Market regime dashboard (india adds India VIX and rupee stress)
 python -m quantmodel regime --market india
 python -m quantmodel regime --market us
@@ -101,4 +118,7 @@ portfolio respects its caps.
 | `quantmodel/backtest.py` | Walk-forward simulation with costs |
 | `quantmodel/metrics.py` | Performance, IC, Indian after-tax CAGR |
 | `quantmodel/analyze.py` | Live ranking and single-stock reports |
+| `quantmodel/technical.py` | NSE workbook: indicators, causal pivots, zones, pattern detectors, TA features, checklist |
+| `quantmodel/ta_params.py` | Frozen, hashed parameters for the TA study |
+| `quantmodel/ta_study.py` | Pre-registered event study, feature IC, paired model test, hold-out unseal |
 | `quantmodel/universes.py` | India (NSE), US, ASX and "book" universes with sectors and market defaults |

@@ -703,12 +703,12 @@ def main(argv=None):
         ic = _feature_ic(disc, disc_bench, dates, fwd_h, "2010-01-01", "2022-11-30")
         from scipy import stats
         ic["p"] = [2 * stats.norm.sf(abs(t)) if np.isfinite(t) else np.nan for t in ic["t"]]
-        ic["bh_q10"] = bh(ic["p"], 0.10).reindex(ic.index).fillna(False)
+        ic["bh_q10"] = bh(ic["p"], 0.10).reindex(ic.index).fillna(False).astype(bool)
         sub = ic[[f"ric_{nm}" for nm, _, _ in SUBPERIODS]]
         same_sign = (np.sign(sub).nunique(axis=1) == 1) & sub.notna().all(axis=1)
-        ic["gated"] = ic["bh_q10"] & same_sign & (ic["lag_retention"] >= 0.7)
+        ic["gated"] = (ic["bh_q10"] & same_sign & (ic["lag_retention"] >= 0.7)).astype(bool)
         ic.to_csv(OUT / f"feature_ic_discovery_{a.universe}.csv")
-        gated = ic[ic["gated"]].assign(at=ic["t"].abs()).sort_values("at", ascending=False).index[:6]
+        gated = ic.loc[ic["gated"].to_numpy(dtype=bool)].assign(at=ic["t"].abs()).sort_values("at", ascending=False).index[:6]
         (OUT / f"gated_{a.universe}.json").write_text(json.dumps(list(gated)))
         print(f"# Feature residual IC, DISCOVERY ({a.universe}, params {P.hash()})\n")
         print(_md(ic))

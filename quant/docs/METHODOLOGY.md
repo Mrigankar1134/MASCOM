@@ -142,6 +142,33 @@ Trend, volatility, drawdown, 10y-2y curve and high-yield spread (FRED), small
 vs large-cap relative trend (the Yarra rate-cut thesis, p13), and the percentile of the
 equity/commodity ratio (the Janus Henderson thesis, p29).
 
+## Technical analysis layer (`technical.py`, `ta_study.py`)
+
+Built from the NSE NCFM *Technical Analysis Module*. See `TA_BOOK.md` for the
+concept-by-concept map.
+
+* **Causality.** Swing pivots come from a zigzag (2×ATR or 5%; 4×ATR or 10%
+  for major swings) and are dated on the bar that *confirms* them, not on the
+  extreme. Every detector and feature passes a truncation test: computing on
+  data cut at day *t* gives the same value at *t* as computing on the full
+  history.
+* **Events.** Each detector emits dated events with the book's predicted
+  direction. Entry is at the next open. The abnormal return is the stock's
+  excess over the leave-one-out universe mean, minus the mean of stocks in the
+  same cell (21-day return tercile × trend). Statistics are month-clustered t
+  and a month-block bootstrap; the larger p-value is used. One
+  Benjamini-Hochberg family at q = 0.10 covers all confirmatory detectors.
+  There are two placebos: 200 sets of random dates in the same stocks, and a 63-day lag.
+* **Features.** The event states are decayed and the indicators are normalised.
+  The decayed event states enter the model raw, and the rest are ranked.
+  Each one gets a residual IC (orthogonal to the 17 base features) with a
+  Newey-West t.
+* **Model test.** The baseline (R1) is compared with the baseline plus a
+  12-feature TA block (R2) and with that block permuted across stocks (R4).
+  The test is the paired monthly IC difference. Adoption needs t ≥ 2.24, a
+  gain of at least 0.005, a positive gain in all three sub-periods, a
+  non-negative gain in the sealed 2023-26 hold-out, and no clear Sharpe loss.
+
 ## Data repairs
 
 Free data has bad ticks and, in India especially, demergers that were never
@@ -160,6 +187,9 @@ repair is printed and listed in the backtest caveats (`data.clean_prices`).
   ICs are noisy, so look at t-stats, not single years.
 * **No point-in-time fundamentals** (see above).
 * **Yahoo data** is free and occasionally wrong (splits, missing days).
+* **NSE closes** are a 30-minute volume-weighted average, not the last trade,
+  so candle bodies and shadows are distorted. TA events therefore enter at
+  the next open.
 * Forecasts are relative. A stock ranked first in a falling market can still
   lose money.
 

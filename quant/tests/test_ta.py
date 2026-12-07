@@ -118,7 +118,7 @@ def _bars(rows):
 
 
 def test_hammer_after_downtrend_is_detected_on_confirmation_day():
-    rows = [(110 - i, 110.5 - i, 109 - i, 109.2 - i) for i in range(15)]   # falling black bars
+    rows = [(130 - i, 130.5 - i, 129 - i, 129.2 - i) for i in range(35)]   # falling black bars
     rows.append((95.0, 95.3, 90.0, 95.2))      # hammer: long lower shadow, tiny upper shadow
     rows.append((95.6, 97.0, 95.4, 96.8))      # confirmation: opens higher, closes white
     ev = T.candle_patterns(_bars(rows))
@@ -129,7 +129,7 @@ def test_hammer_after_downtrend_is_detected_on_confirmation_day():
 
 
 def test_bearish_engulfing_after_uptrend():
-    rows = [(100 + i, 101.5 + i, 99.5 + i, 101 + i) for i in range(15)]
+    rows = [(80 + i, 81.5 + i, 79.5 + i, 81 + i) for i in range(35)]
     rows.append((115.0, 116.2, 114.8, 116.0))  # white
     rows.append((116.5, 116.8, 113.5, 114.0))  # black body engulfs the white one
     ev = T.candle_patterns(_bars(rows))
@@ -220,3 +220,67 @@ def test_bar_mask_flags_limit_locks_and_zero_range():
     d = PriceData(c, c * 0 + 1e5, o, h, l, pd.DataFrame(False, index=idx, columns=["X"]))
     m = S.bar_mask(d)["X"].tolist()
     assert m == [False, True, True]                       # 10% upper-circuit lock; zero range
+
+
+# --------------------------------------------------------------------------- #
+# Regressions for the red-team review (docs/ta_notes/plan_review.md)
+# --------------------------------------------------------------------------- #
+
+def _island_bars(dip_inside: bool):
+    rows = [(100, 101, 99, 100)] * 30
+    rows += [(105, 106, 104, 105), (105, 106, 100.0 if dip_inside else 104, 105)]
+    rows += [(97, 98.5, 96, 97)] * 5
+    return _bars(rows)
+
+
+def test_island_needs_isolated_bars():
+    for dip, expected in ((False, 1), (True, 0)):
+        d = _island_bars(dip)
+        a = T.atr(d.high, d.low, d.close)
+        ev = T.islands(T.gaps(d, a), d)
+        assert len(ev) == expected
+        if expected:
+            assert ev["direction"].iat[0] == -1              # top island predicts a fall
+
+
+def test_gap_unfilled_follows_each_gap():
+    idx = pd.bdate_range("2021-01-01", periods=60)
+    gp = pd.DataFrame({"ticker": ["X", "X"], "date": [idx[5], idx[30]], "gap_dir": [1, -1],
+                       "vol_confirmed": [True, True], "filled_on": [idx[10], pd.NaT]})
+    u = T._gap_unfilled(gp, idx, pd.Index(["X"]), max_age=42)["X"]
+    assert (u.iloc[5:10] == 1).all() and u.iloc[10] == 0          # zero from the fill day
+    assert (u.iloc[30:60] == -1).all()                            # second gap, never filled
+
+
+def test_predicted_directions_follow_the_book(market):
+    data, _ = market
+    a = T.atr(data.high, data.low, data.close)
+    gp = T.gaps(data, a)
+    for kind, sign in (("gap_common", -1), ("gap_exhaustion", -1), ("gap_runaway", 1), ("gap_breakaway", 1)):
+        g = gp[gp["kind"] == kind]
+        assert (g["direction"] == sign * g["gap_dir"]).all(), kind
+    cv = T.climax_volume(data)
+    r = data.close / data.close.shift(1) - 1
+    moves = np.array([np.sign(r.at[d, t]) for t, d in zip(cv["ticker"], cv["date"])])
+    assert (cv["direction"].to_numpy() == -moves).all()
+
+
+def test_rounded_grid_does_not_depend_on_data_start(market):
+    data, _ = market
+    late = _truncate(data, data.close.index[-1])
+    late = PriceData(*(None if x is None else x.iloc[3:] for x in
+                       (late.close, late.volume, late.open, late.high, late.low, late.repaired)))
+    a, b = T.rounded(data), T.rounded(late)
+    start = late.close.index[T.P.rounded_window + 5]
+    a, b = a[a["date"] > start], b[b["date"] > start]
+    pd.testing.assert_frame_equal(_key(a), _key(b), check_dtype=False)
+
+
+def test_refractory_keeps_one_event_per_window():
+    idx = pd.bdate_range("2021-01-01", periods=60)
+    ev = pd.DataFrame({"ticker": "X", "kind": "pullback_resume", "direction": 1,
+                       "date": [idx[0], idx[5], idx[25], idx[30]]})
+    for c in ("level", "target", "stop", "strength", "vol_confirmed"):
+        ev[c] = np.nan
+    kept = T._refractory(ev, idx, 21)
+    assert list(kept["date"]) == [idx[0], idx[25]]

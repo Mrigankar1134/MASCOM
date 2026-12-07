@@ -121,6 +121,28 @@ def nw_t(x: pd.Series, lag: int = 1) -> tuple[float, float]:
     return m, m / np.sqrt(v / n) if v > 0 else np.nan
 
 
+def block_bootstrap_p(a: np.ndarray, months: np.ndarray, block: int, rng: np.random.Generator,
+                      reps: int = 2000) -> float:
+    """Two-sided p from a circular moving-block bootstrap over the ordered
+    calendar months (empty months included), recentred at the estimate."""
+    a = np.asarray(a, float)
+    ok = np.isfinite(a)
+    a, months = a[ok], np.asarray(months)[ok]
+    if len(a) < 10:
+        return np.nan
+    per = pd.period_range(min(months), max(months), freq="M").astype(str)
+    S = pd.Series(a).groupby(months).sum().reindex(per, fill_value=0.0).to_numpy()
+    N = pd.Series(a).groupby(months).size().reindex(per, fill_value=0).to_numpy()
+    G = len(per)
+    th = S.sum() / N.sum()
+    nb = int(np.ceil(G / block))
+    starts = rng.integers(0, G, size=(reps, nb))
+    offs = (starts[:, :, None] + np.arange(block)[None, None, :]) % G
+    offs = offs.reshape(reps, -1)[:, :G]
+    th_star = S[offs].sum(axis=1) / np.maximum(N[offs].sum(axis=1), 1)
+    return float(np.mean(np.abs(th_star - th) >= abs(th)))
+
+
 def pvalue_t(t: float, df: int, two_sided: bool = False) -> float:
     from scipy import stats
     if not np.isfinite(t) or df < 1:
@@ -296,12 +318,13 @@ def warm(ev: pd.DataFrame, close: pd.DataFrame) -> pd.DataFrame:
 
 def bar_mask(data) -> pd.DataFrame:
     """True on bars no event may use as signal or entry bar: repaired bars
-    (and the day after), zero-range or zero-volume bars, opens more than 20%
+    and the 3 days after (a bad-tick repair uses the next closes), zero-range or zero-volume bars, opens more than 20%
     from the prior close, and circuit-limit locks (close at the high on a
     ~5/10/20% up day, or at the low on such a down day)."""
     c, o, h, l, v = data.close, data.open, data.high, data.low, data.volume
     rep = data.repaired.fillna(False).astype(bool) if data.repaired is not None else c.isna()
-    bad = rep | rep.shift(1, fill_value=False) | (h <= l) | ~(v > 0) | c.isna() | o.isna()
+    after = rep.shift(1, fill_value=False) | rep.shift(2, fill_value=False) | rep.shift(3, fill_value=False)
+    bad = rep | after | (h <= l) | ~(v > 0) | c.isna() | o.isna()
     bad |= (o / c.shift(1) - 1).abs() > 0.20
     r = (c / c.shift(1) - 1) * 100
     near = sum(((r.abs() - b).abs() <= 0.15) for b in (5, 10, 20)).astype(bool)
@@ -355,7 +378,10 @@ def event_table(events: pd.DataFrame, rets: Returns, cen: pd.DataFrame, sample: 
             continue
         ab = rets.abnormal(e, h)
         th, t, g = clustered_t(ab["a"].to_numpy(), ab["month"].to_numpy())
-        p = pvalue_t(t, g - 1)
+        p_cl = pvalue_t(t, g - 1, two_sided=True)
+        block = 2 if h <= 10 else 3 if h <= 21 else 6
+        p_bs = block_bootstrap_p(ab["a"].to_numpy(), ab["month"].to_numpy(), block, rng)
+        p = max(p_cl, p_bs) if np.isfinite(p_bs) else p_cl
         _, t_resid, _ = clustered_t(ab["a_resid"].to_numpy(), ab["month"].to_numpy())
         th_c, _, _ = clustered_t(ab["a_close"].to_numpy(), ab["month"].to_numpy())
         net = th - 0.004
@@ -385,6 +411,7 @@ def event_table(events: pd.DataFrame, rets: Returns, cen: pd.DataFrame, sample: 
         rows.append({
             "detector": kind, "family": fam, "h*": h, "class": cen.at[kind, "class"] if sample == "discovery" else "holdout",
             "n": int(np.isfinite(ab["a"]).sum()), "months": g, "a": th, "t": t, "p": p,
+            "p_cluster": p_cl, "p_boot": p_bs,
             "hit": float((ab["a"] > 0).mean()), "a_close": th_c, "t_resid": t_resid,
             "t_lag63": t_lag, "placebo_p": pl["p"], "placebo_t": pl["t"],
             "a_first_half": halves[0] if halves else np.nan,
@@ -397,8 +424,6 @@ def _random_date_placebo(e, rets: Returns, h, rng, n_sets, sample):
     """For each event, draw a random date in the same stock and year; repeat
     n_sets times. p = share of placebo means >= the real mean."""
     idx = rets.index
-    X = rets.X[h].to_numpy(float)
-    cell = rets.cell_fallback.to_numpy(float)
     years = idx.year.to_numpy()
     col = np.array([rets.cols.index(t) for t in e["ticker"]])
     yr = e["date"].dt.year.to_numpy()
@@ -429,9 +454,9 @@ def _random_date_placebo(e, rets: Returns, h, rng, n_sets, sample):
 def finalize_events(tab: pd.DataFrame) -> pd.DataFrame:
     tab = tab.copy()
     tab["bh_q10"] = False
-    for fam, g in tab[tab["class"] == "confirmatory"].groupby("family"):
-        rej = bh(g["p"], 0.10)
-        tab.loc[rej.index, "bh_q10"] = rej
+    conf = tab[tab["class"] == "confirmatory"]
+    rej = bh(conf["p"], 0.10)            # one global family, two-sided p
+    tab.loc[rej.index, "bh_q10"] = rej
     v = []
     for k, r in tab.iterrows():
         if r.get("class") not in ("confirmatory", "underpowered"):
@@ -441,6 +466,8 @@ def finalize_events(tab: pd.DataFrame) -> pd.DataFrame:
             v.append("UNDERPOWERED (estimate only)")
         elif not r["bh_q10"]:
             v.append("NOT SUPPORTED" if r["a"] > 0 else "NOT SUPPORTED (wrong sign)")
+        elif r["a"] < 0:
+            v.append("CONTRADICTED")
         elif not (r["t_resid"] >= 1.65):
             v.append("KNOWN-FACTOR")
         elif not (r["a_close"] > 0):
@@ -499,6 +526,29 @@ def _permute_rows(frames: dict[str, pd.DataFrame], seed: int) -> dict[str, pd.Da
     return out
 
 
+def sharpe_diff_interval(a: pd.Series, b: pd.Series, rng, block: int = 126, reps: int = 1000,
+                         level: float = 0.90) -> tuple[float, float]:
+    """Moving-block bootstrap (6-month blocks) interval of Sharpe(a) - Sharpe(b)
+    on the same days."""
+    df = pd.concat([a, b], axis=1).dropna().to_numpy()
+    n = len(df)
+    if n < 2 * block:
+        return np.nan, np.nan
+
+    def sh(x):
+        sd = x.std(axis=0)
+        return x.mean(axis=0) / np.where(sd > 0, sd, np.nan) * np.sqrt(252)
+    nb = int(np.ceil(n / block))
+    out = np.empty(reps)
+    for i in range(reps):
+        st = rng.integers(0, n - block, nb)
+        idx = (st[:, None] + np.arange(block)[None, :]).ravel()[:n]
+        s_ = sh(df[idx])
+        out[i] = s_[0] - s_[1]
+    q = (1 - level) / 2
+    return float(np.nanquantile(out, q)), float(np.nanquantile(out, 1 - q))
+
+
 def ic_series(pred: pd.DataFrame, fwd: pd.Series) -> pd.Series:
     df = pred[["ml_score"]].join(fwd.rename("fwd"), how="inner").dropna()
     return df.groupby(level="date").apply(lambda g: g["ml_score"].rank().corr(g["fwd"].rank()))
@@ -533,6 +583,71 @@ def _md(df: pd.DataFrame, digits: int = 3) -> str:
     return "\n".join(lines)
 
 
+def _cut(data, end):
+    from .data import PriceData
+    f = lambda x: None if x is None else x.loc[:end]  # noqa: E731
+    return PriceData(f(data.close), f(data.volume), f(data.open), f(data.high), f(data.low), f(data.repaired))
+
+
+SUBPERIODS = (("2010-14", "2010-01-01", "2014-12-31"), ("2015-19", "2015-01-01", "2019-12-31"),
+              ("2020-22", "2020-01-01", "2022-11-30"))
+T_ACCEPT = 2.24          # paired IC t for R2 and R3 (two looks, Bonferroni at 5% one-sided)
+D_MIN = 0.005
+
+
+def _events(data, tag: str, universe: str) -> pd.DataFrame:
+    path = OUT / f"events_{universe}_{tag}_{P.hash()}.csv.gz"
+    if path.exists():
+        return pd.read_csv(path, parse_dates=["date"])
+    ev = T.all_events(data)
+    ev.to_csv(path, index=False)
+    return ev
+
+
+def _feature_ic(data, bench, dates, fwd_h, months_lo, months_hi):
+    feats = compute_features(data.close, data.volume, bench)
+    ta = T.ta_feature_block(data, bench, level="full", dates=dates)
+    raw = set(T.TA_RAW)
+    panel = build_panel(data.close, {**feats, **ta}, dates, fwd_h, raw_features=raw)
+    lo, hi = pd.Timestamp(months_lo), pd.Timestamp(months_hi)
+    sl = lambda x: x[(x.index >= lo) & (x.index <= hi)]  # noqa: E731
+    rows = []
+    for k in sorted(ta):
+        ric = sl(residual_ic(panel, k))
+        p_lag = build_panel(data.close, {**feats, k: ta[k].shift(1)}, dates, fwd_h, raw_features=raw)
+        ric_lag = sl(residual_ic(p_lag, k))
+        m, t = nw_t(ric)
+        ml, _ = nw_t(ric_lag)
+        row = {"feature": k, "in_block": k in TA_BLOCK, "raw_ic": nw_t(sl(raw_ic(panel, k)))[0],
+               "ric": m, "t": t, "lag_retention": ml / m if m else np.nan,
+               "max_corr_base": float(panel[[k] + FEATURES].corr(method="spearman")[k].drop(k).abs().max())}
+        for nm, a, b in SUBPERIODS:
+            seg = ric[(ric.index >= pd.Timestamp(a)) & (ric.index <= pd.Timestamp(b))]
+            row[f"ric_{nm}"] = seg.mean() if len(seg) else np.nan
+        rows.append(row)
+    return pd.DataFrame(rows).set_index("feature")
+
+
+def _paired_table(ics: dict, lo, hi, subperiods) -> pd.DataFrame:
+    rows = []
+    for run, ic in ics.items():
+        s = ic[(ic.index >= pd.Timestamp(lo)) & (ic.index <= pd.Timestamp(hi))]
+        m, t = nw_t(s)
+        row = {"run": run, "months": len(s), "mean_ic": m, "t": t}
+        if run != "R1" and "R1" in ics:
+            pr = paired(ics["R1"], ic, lo, hi)
+            row.update({"d_vs_R1": pr["mean_d"], "t_d": pr["t"], "share_pos": pr["share_pos"]})
+            for nm, a, b in subperiods:
+                pr2 = paired(ics["R1"], ic, a, b)
+                row[f"d_{nm}"], row[f"t_{nm}"] = pr2["mean_d"], pr2["t"]
+        rows.append(row)
+    if "R2" in ics and "R4" in ics:
+        pr = paired(ics["R4"], ics["R2"], lo, hi)
+        rows.append({"run": "R2 vs R4", "months": pr["months"], "d_vs_R1": pr["mean_d"], "t_d": pr["t"],
+                     "share_pos": pr["share_pos"]})
+    return pd.DataFrame(rows).set_index("run")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m quantmodel.ta_study")
     ap.add_argument("stage", choices=["census", "events", "ic", "model", "unseal"])
@@ -542,169 +657,183 @@ def main(argv=None):
     ap.add_argument("--placebo-sets", type=int, default=200)
     a = ap.parse_args(argv)
     OUT.mkdir(parents=True, exist_ok=True)
+    marker = OUT / f"UNSEALED_{a.universe}.json"
+    if a.stage == "unseal" and marker.exists():
+        raise SystemExit(f"The hold-out was already unsealed ({marker.read_text().strip()}). "
+                         "It can be looked at only once.")
     data, bench, uni = load(a.universe, a.start)
     snap = _snapshot_hash(data)
     meta = {"params_hash": P.hash(), "snapshot": snap, "universe": a.universe,
             "last_date": str(data.close.index[-1].date())}
     print(json.dumps(meta), file=sys.stderr)
-    idx = data.close.index
-
-    if a.stage in ("census", "events", "unseal"):
-        ev_path = OUT / f"events_{a.universe}_{P.hash()}.csv.gz"
-        if ev_path.exists():
-            events = pd.read_csv(ev_path, parse_dates=["date"])
-        else:
-            events = T.all_events(data)
-            events.to_csv(ev_path, index=False)
-        events = warm(events, data.close)
-        events, n_masked = apply_mask(events, bar_mask(data))
-        print(f"[events] {n_masked} events dropped by the bar mask", file=sys.stderr)
-        cen = census(events, idx)
-        cen.to_csv(OUT / f"census_{a.universe}.csv")
-        if a.stage == "census":
-            print(f"# Detector census ({a.universe}, params {P.hash()}, snapshot {snap})\n")
-            print(_md(cen))
-            return
-        feats = compute_features(data.close, data.volume, bench)
-        rets = Returns(data, feats)
-        rng = np.random.default_rng(SEED)
-        sample = "discovery" if a.stage == "events" else "holdout"
-        tab = event_table(events, rets, cen, sample, rng, a.placebo_sets)
-        if sample == "discovery":
-            tab = finalize_events(tab)
-        tab.to_csv(OUT / f"events_{sample}_{a.universe}.csv")
-        print(f"# Event study, {sample.upper()} ({a.universe}, params {P.hash()})\n")
-        print(_md(tab.drop(columns=[c for c in tab.columns if c.startswith("a_") and c[2].isdigit()],
-                           errors="ignore")))
-        if a.stage == "events":
-            return
-
     cfg = Config(cost_bps=uni.cost_bps or 10.0)
     fwd_h = cfg.horizon
-    dates = pd.DatetimeIndex(month_end_dates(idx))
-    if a.stage in ("ic", "model", "unseal"):
-        ta = T.ta_feature_block(data, bench, level="full", dates=dates)
-        er = (data.close - data.close.shift(63)).abs() / data.close.diff().abs().rolling(63).sum()
-        ta["er_63"] = er
-        block = {k: ta[k] for k in TA_BLOCK}
+    # DISCOVERY stages see no price after 2022-12-30: the seal is physical.
+    disc = _cut(data, DISCOVERY_END)
+    disc_bench = bench.loc[:DISCOVERY_END]
 
-    if a.stage == "ic" or a.stage == "unseal":
-        feats = compute_features(data.close, data.volume, bench)
-        allf = dict(feats)
-        allf.update(ta)
-        raw = set(T.TA_RAW)
-        panel = build_panel(data.close, allf, dates, fwd_h, raw_features=raw)
-        rows = []
-        for k in sorted(ta):
-            ric = residual_ic(panel, k)
-            lag = {**allf, k: ta[k].shift(1)}
-            p_lag = build_panel(data.close, {**{n: allf[n] for n in FEATURES}, k: lag[k]}, dates, fwd_h,
-                                raw_features=raw)
-            ric_lag = residual_ic(p_lag, k)
-            for name, lo, hi in (("discovery", None, "2022-11-30"), ("holdout", "2022-12-01", None)):
-                if a.stage == "ic" and name == "holdout":
-                    continue
-                if a.stage == "unseal" and name == "discovery":
-                    continue
-                sl = lambda s: s[(s.index >= pd.Timestamp(lo or "1900")) & (s.index <= pd.Timestamp(hi or "2100"))]  # noqa: E731
-                m, t = nw_t(sl(ric))
-                m1, t1 = nw_t(sl(ric[ric.index <= "2015-12-31"]))
-                m2, t2 = nw_t(sl(ric[ric.index > "2015-12-31"]))
-                ml, _ = nw_t(sl(ric_lag))
-                rows.append({"feature": k, "sample": name, "in_block": k in TA_BLOCK,
-                             "raw_ic": nw_t(sl(raw_ic(panel, k)))[0], "ric": m, "t": t,
-                             "ric_2010_15": m1, "ric_2016_22": m2, "lag_retention": ml / m if m else np.nan,
-                             "max_corr_base": float(panel[[k] + FEATURES].corr(method="spearman")[k].drop(k).abs().max())})
-        ic = pd.DataFrame(rows).set_index("feature")
-        if a.stage == "ic":
-            from scipy import stats
-            ic["p"] = [2 * stats.norm.sf(abs(t)) if np.isfinite(t) else np.nan for t in ic["t"]]
-            ic["bh_q10"] = bh(ic["p"], 0.10).reindex(ic.index).fillna(False)
-            ic["gated"] = (ic["bh_q10"] & (np.sign(ic["ric_2010_15"]) == np.sign(ic["ric_2016_22"]))
-                           & (ic["lag_retention"] >= 0.7))
-        ic.to_csv(OUT / f"feature_ic_{'discovery' if a.stage == 'ic' else 'holdout'}_{a.universe}.csv")
-        print(f"\n# Feature residual IC ({a.stage})\n")
-        print(_md(ic))
-        if a.stage == "ic":
+    if a.stage in ("census", "events"):
+        events = warm(_events(disc, "disc", a.universe), disc.close)
+        events, n_masked = apply_mask(events, bar_mask(disc))
+        print(f"[events] {n_masked} events dropped by the bar mask", file=sys.stderr)
+        cen = census(events, disc.close.index)
+        cen = cen.drop(columns=["holdout_n"])
+        cen.to_csv(OUT / f"census_{a.universe}.csv")
+        if a.stage == "census":
+            print(f"# Detector census ({a.universe}, DISCOVERY, params {P.hash()}, snapshot {snap})\n")
+            print(_md(cen))
             return
+        rets = Returns(disc, compute_features(disc.close, disc.volume, disc_bench))
+        tab = finalize_events(event_table(events, rets, cen, "discovery",
+                                          np.random.default_rng(SEED), a.placebo_sets))
+        tab.to_csv(OUT / f"events_discovery_{a.universe}.csv")
+        print(f"# Event study, DISCOVERY ({a.universe}, params {P.hash()}, snapshot {snap})\n")
+        print(_md(tab))
+        return
+
+    dates_all = pd.DatetimeIndex(month_end_dates(data.close.index))
+
+    if a.stage == "ic":
+        dates = dates_all[dates_all <= DISCOVERY_END]
+        ic = _feature_ic(disc, disc_bench, dates, fwd_h, "2010-01-01", "2022-11-30")
+        from scipy import stats
+        ic["p"] = [2 * stats.norm.sf(abs(t)) if np.isfinite(t) else np.nan for t in ic["t"]]
+        ic["bh_q10"] = bh(ic["p"], 0.10).reindex(ic.index).fillna(False)
+        sub = ic[[f"ric_{nm}" for nm, _, _ in SUBPERIODS]]
+        same_sign = (np.sign(sub).nunique(axis=1) == 1) & sub.notna().all(axis=1)
+        ic["gated"] = ic["bh_q10"] & same_sign & (ic["lag_retention"] >= 0.7)
+        ic.to_csv(OUT / f"feature_ic_discovery_{a.universe}.csv")
+        gated = ic[ic["gated"]].assign(at=ic["t"].abs()).sort_values("at", ascending=False).index[:6]
+        (OUT / f"gated_{a.universe}.json").write_text(json.dumps(list(gated)))
+        print(f"# Feature residual IC, DISCOVERY ({a.universe}, params {P.hash()})\n")
+        print(_md(ic))
+        print(f"\nGated features (for R3): {list(gated) or 'none'}")
+        return
+
+    ta = T.ta_feature_block(data, bench, level="full", dates=dates_all)
+    block = {k: ta[k] for k in TA_BLOCK}
 
     if a.stage == "model":
-        runs = a.runs.split(",")
-        for run in runs:
+        gated_path = OUT / f"gated_{a.universe}.json"
+        for run in a.runs.split(","):
             path = OUT / f"pred_{run}_{a.universe}.csv"
             if path.exists():
                 print(f"[{run}] exists, skipping", file=sys.stderr)
                 continue
-            extra = ({} if run == "R1" else block if run == "R2"
-                     else _permute_rows(block, SEED) if run == "R4" else None)
-            if extra is None:
+            if run == "R1":
+                extra = {}
+            elif run == "R2":
+                extra = block
+            elif run == "R4":
+                extra = _permute_rows(block, SEED)
+            elif run == "R3":
+                gated = json.loads(gated_path.read_text()) if gated_path.exists() else []
+                if not gated or set(gated) == set(TA_BLOCK):
+                    print("[R3] not run: gated set empty or equal to the block", file=sys.stderr)
+                    continue
+                extra = {k: ta[k] for k in gated}
+            else:
                 raise SystemExit(f"unknown run {run}")
             raw = frozenset(k for k in extra if k in T.TA_RAW)
             res = run_backtest(data.close, bench, cfg, data.volume, dict(uni.sectors), None,
                                score_mode="ml", extra_features=extra, raw_features=raw)
-            res.predictions.to_csv(path)
-            print(f"[{run}] saved {path}", file=sys.stderr)
+            pred = res.predictions
+            dd = pred.index.get_level_values("date")
+            pred[dd <= pd.Timestamp("2022-11-30")].to_csv(path)
+            pred[dd > pd.Timestamp("2022-11-30")].to_csv(OUT / f"pred_{run}_{a.universe}.sealed.csv.gz")
+            print(f"[{run}] saved {path} (hold-out months sealed separately)", file=sys.stderr)
 
-    # paired IC report
     fwd = (data.close.shift(-fwd_h) / data.close - 1).stack().rename("fwd")
     fwd.index.names = ["date", "ticker"]
     preds = {}
     for run in ("R1", "R2", "R3", "R4"):
         p = OUT / f"pred_{run}_{a.universe}.csv"
-        if p.exists():
-            preds[run] = pd.read_csv(p, index_col=[0, 1], parse_dates=[0])
+        if not p.exists():
+            continue
+        df = pd.read_csv(p, index_col=[0, 1], parse_dates=[0])
+        if a.stage == "unseal":
+            sp = OUT / f"pred_{run}_{a.universe}.sealed.csv.gz"
+            df = pd.concat([df, pd.read_csv(sp, index_col=[0, 1], parse_dates=[0])])
+        preds[run] = df
     ics = {k: ic_series(v, fwd) for k, v in preds.items()}
-    hi = "2022-11-30" if a.stage == "model" else None
-    lo = None if a.stage == "model" else "2022-12-01"
-    rows = []
-    for run, ic in ics.items():
-        s = ic[(ic.index <= pd.Timestamp(hi or "2100")) & (ic.index >= pd.Timestamp(lo or "1900"))]
-        m, t = nw_t(s)
-        row = {"run": run, "months": len(s), "mean_ic": m, "t": t}
-        if run != "R1" and "R1" in ics:
-            pr = paired(ics["R1"], ic, lo, hi)
-            row.update({"d_vs_R1": pr["mean_d"], "t_d": pr["t"], "share_pos": pr["share_pos"]})
-            for nm, l2, h2 in (("2010-14", "2010-01-01", "2014-12-31"), ("2015-19", "2015-01-01", "2019-12-31"),
-                               ("2020-22", "2020-01-01", "2022-11-30"), ("2020-26", "2020-01-01", None)):
-                if a.stage == "model" and nm == "2020-26":
-                    continue
-                if a.stage == "unseal" and nm != "2020-26":
-                    continue
-                pr2 = paired(ics["R1"], ic, l2, h2)
-                row[f"d_{nm}"], row[f"t_{nm}"] = pr2["mean_d"], pr2["t"]
-        rows.append(row)
-    if "R2" in ics and "R4" in ics:
-        pr = paired(ics["R4"], ics["R2"], lo, hi)
-        rows.append({"run": "R2 vs R4", "months": pr["months"], "d_vs_R1": pr["mean_d"], "t_d": pr["t"],
-                     "share_pos": pr["share_pos"]})
-    rep = pd.DataFrame(rows).set_index("run")
-    tag = "discovery" if a.stage == "model" else "holdout"
-    rep.to_csv(OUT / f"paired_ic_{tag}_{a.universe}.csv")
-    print(f"\n# Model runs, paired IC ({tag.upper()}, params {P.hash()}, snapshot {snap})\n")
-    print(_md(rep))
-    if a.stage == "unseal":
-        import copy
-        from .cli import _fred_for, _regime_extras
-        fred = _fred_for(uni.market) if uni.market == "india" else {}
-        extras = _regime_extras(uni.market, a.start)
-        full = []
-        for run, p in preds.items():
-            for overlay in (True, False):
-                c2 = copy.deepcopy(cfg)
-                if not overlay:
-                    c2.vol_target, c2.use_regime = None, False
-                r = run_backtest(data.close, bench, c2, data.volume, dict(uni.sectors), fred,
-                                 predictions=p, score_mode="ml", regime_extras=extras)
-                st = r.stats.loc["strategy"]
-                full.append({"run": run, "variant": "risk overlay" if overlay else "fully invested",
-                             "CAGR": st["CAGR"], "Volatility": st["Volatility"], "Sharpe": st["Sharpe"],
-                             "MaxDrawdown": st["MaxDrawdown"], "Turnover": float(r.turnover.mean()),
-                             "AfterTaxCAGR": india_after_tax(r.returns["strategy"])
-                             if uni.market == "india" else np.nan})
-        port = pd.DataFrame(full).set_index(["run", "variant"])
-        port.to_csv(OUT / f"portfolio_{a.universe}.csv")
-        print("\n# Portfolio, full sample, from saved predictions (20 bps)\n")
-        print(_md(port))
+
+    if a.stage == "model":
+        rep = _paired_table(ics, "2010-01-01", "2022-11-30", SUBPERIODS)
+        rep.to_csv(OUT / f"paired_ic_discovery_{a.universe}.csv")
+        print(f"# Model runs, paired IC, DISCOVERY ({a.universe}, params {P.hash()}, snapshot {snap})\n")
+        print(_md(rep))
+        if "R1" in ics and "R4" in ics:
+            d = (ics["R4"] - ics["R1"]).dropna()
+            d = d[d.index <= pd.Timestamp("2022-11-30")]
+            se = d.std() / np.sqrt(len(d))
+            print(f"\nNoise scale from the placebo: sd(d) = {d.std():.4f} over {len(d)} months, so the "
+                  f"smallest detectable gain at t = {T_ACCEPT} is about {T_ACCEPT * se:.4f} IC.")
+        for run, need in (("R2", T_ACCEPT), ("R3", T_ACCEPT)):
+            if run not in rep.index:
+                continue
+            r = rep.loc[run]
+            c1 = r["d_vs_R1"] >= D_MIN and r["t_d"] >= need
+            c2 = True
+            if run == "R2" and "R2 vs R4" in rep.index:
+                c2 = rep.loc["R2 vs R4", "t_d"] >= 1.65
+            c3 = all(r[f"d_{nm}"] > 0 and r[f"t_{nm}"] >= -1.0 for nm, _, _ in SUBPERIODS)
+            print(f"\n{run}: criterion 1 (gain, t >= {need}) {'PASS' if c1 else 'FAIL'}; "
+                  f"criterion 2 (beats placebo) {'PASS' if c2 else 'FAIL'}; "
+                  f"criterion 3 (every sub-period positive) {'PASS' if c3 else 'FAIL'}")
+        return
+
+    # ---- unseal: the single look at 2023 onward -------------------------------
+    marker.write_text(json.dumps({"when": str(pd.Timestamp.now()), **meta}))
+    out = []
+    events = warm(_events(data, "full", a.universe), data.close)
+    events, _ = apply_mask(events, bar_mask(data))
+    cen = pd.read_csv(OUT / f"census_{a.universe}.csv", index_col=0)
+    rets = Returns(data, compute_features(data.close, data.volume, bench))
+    tab = event_table(events, rets, cen, "holdout", np.random.default_rng(SEED + 1), a.placebo_sets)
+    tab.to_csv(OUT / f"events_holdout_{a.universe}.csv")
+    out.append(f"# Event study, HOLD-OUT ({a.universe})\n\n" + _md(tab))
+    ic = _feature_ic(data, bench, dates_all, fwd_h, "2022-12-01", "2100-01-01")
+    ic.to_csv(OUT / f"feature_ic_holdout_{a.universe}.csv")
+    out.append("# Feature residual IC, HOLD-OUT\n\n" + _md(ic))
+    rep = _paired_table(ics, "2022-12-01", "2100-01-01", (("2020-26", "2020-01-01", "2100-01-01"),
+                                                         ("2010-26", "2010-01-01", "2100-01-01")))
+    rep.to_csv(OUT / f"paired_ic_holdout_{a.universe}.csv")
+    out.append("# Model runs, paired IC, HOLD-OUT (2022-12 onward), with 2020-26 and full-sample columns\n\n"
+               + _md(rep))
+    import copy
+    from .cli import _fred_for, _regime_extras
+    fred = _fred_for(uni.market) if uni.market == "india" else {}
+    extras = _regime_extras(uni.market, a.start)
+    port, daily = [], {}
+    for run, p in preds.items():
+        for overlay in (True, False):
+            c2 = copy.deepcopy(cfg)
+            if not overlay:
+                c2.vol_target, c2.use_regime = None, False
+            r = run_backtest(data.close, bench, c2, data.volume, dict(uni.sectors), fred,
+                             predictions=p, score_mode="ml", regime_extras=extras)
+            st = r.stats.loc["strategy"]
+            daily.setdefault(run, {})["risk overlay" if overlay else "fully invested"] = r.returns["strategy"]
+            port.append({"run": run, "variant": "risk overlay" if overlay else "fully invested",
+                         "CAGR": st["CAGR"], "Volatility": st["Volatility"], "Sharpe": st["Sharpe"],
+                         "MaxDrawdown": st["MaxDrawdown"], "Turnover": float(r.turnover.mean()),
+                         "AfterTaxCAGR": india_after_tax(r.returns["strategy"])
+                         if uni.market == "india" else np.nan})
+    port = pd.DataFrame(port).set_index(["run", "variant"])
+    lines = []
+    for run in ("R2", "R3"):
+        if run not in daily:
+            continue
+        for var in ("risk overlay", "fully invested"):
+            lo_, hi_ = sharpe_diff_interval(daily[run][var], daily["R1"][var], np.random.default_rng(SEED))
+            lines.append(f"* {run} minus R1, {var}: 90% interval of the Sharpe difference "
+                         f"[{lo_:+.3f}, {hi_:+.3f}] ({'FAIL' if hi_ < 0 else 'pass'} guard-rail)")
+    port.to_csv(OUT / f"portfolio_{a.universe}.csv")
+    out.append("# Portfolio, full sample, from saved predictions (20 bps)\n\n" + _md(port)
+               + "\n\n" + "\n".join(lines))
+    text = "\n\n".join(out)
+    (OUT / f"unseal_{a.universe}.md").write_text(text)
+    print(text)
 
 
 if __name__ == "__main__":

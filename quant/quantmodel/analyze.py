@@ -11,13 +11,12 @@ The ranking blends three layers:
 from __future__ import annotations
 
 import math
-import warnings
 
 import numpy as np
 import pandas as pd
 
 from .config import Config
-from .features import FEATURE_INFO, FEATURES, build_panel, compute_features
+from .features import FEATURES, build_panel, compute_features
 from .fundamentals import fundamental_table
 from .model import book_score, fit_latest
 from .portfolio import select_and_weight

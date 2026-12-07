@@ -1,5 +1,10 @@
 # Pre-registration: testing the NSE Technical Analysis Module
 
+**Revision 2.** Revision 1 was commit 96c10d9. Revision 2 adopts the red-team
+review (`docs/ta_notes/plan_review.md`). Both revisions were committed before
+any return, IC or model result existed; only the detector census (counts)
+had been run. Section 8 lists every change.
+
 This file fixes, **before any return was computed**, how the claims of the NSE
 NCFM *Technical Analysis Module* are tested on Indian stocks and what it takes
 for any of them to enter the model. It was committed before the event-study,
@@ -31,15 +36,19 @@ Where it differs from the design, the deviation is listed in section 7.
 | DISCOVERY, model | Prediction month ends up to 2022-11 |
 | HOLD-OUT, model | Prediction month ends from 2022-12 |
 
-The hold-out is looked at once, by `ta_study unseal`, after every DISCOVERY
-decision has been committed. It is fresh only for the TA tests: the baseline
+The seal is physical.
+- The census, event and IC stages load prices only up to 2022-12-30.
+- The model stage writes hold-out predictions to a separate `.sealed` file that no DISCOVERY report reads.
+- `ta_study unseal` is the only reader. It writes a marker file and refuses to run a second time.
+
+The hold-out is looked at once, after every DISCOVERY decision has been committed. It is fresh only for the TA tests: the baseline
 model's 2020-26 IC was already published in `docs/RESULTS.md`.
 
 ## 3. Events
 
 **Eligibility.** An event is dropped, and counted, if its signal bar or entry
 bar is masked. A bar is masked if any of these hold:
-- it was repaired, or is the day after a repair;
+- it was repaired, or is one of the 3 days after a repair (a bad-tick repair uses the next closes);
 - its range is zero, or its volume is zero or missing;
 - it opens more than 20% from the prior close;
 - it is a circuit-limit lock: a close within 0.15 points of ±5, 10 or 20% that sits at the day's high (up days) or low (down days).
@@ -54,6 +63,15 @@ within `h*` days is ignored.
   - Controls share the event stock's same-date `ret21` tercile and its trend sign (`C > SMA200`).
   - If fewer than 2 such controls exist, the `ret21` tercile alone is used.
   - The result is flagged "weak match" if more than 30% of a detector's events need that fallback.
+
+**Direction tested** is the move the book predicts, not the direction of the
+bar:
+- climax volume predicts the move stops (p163), so it is signed against the day's move;
+- exhaustion gaps reverse and common gaps fill (p71-74), so both are signed against the gap;
+- breakaway and runaway gaps continue.
+
+**Repeat events.** Breakouts and pullback-resume fire at most once per 21 days
+per stock. Islands need every bar between the gaps to be isolated.
 
 **Primary horizon `h*` and family per detector (fixed):**
 
@@ -83,14 +101,17 @@ Every horizon in {1, 5, 10, 21, 63} is reported. Only `h*` is inferential.
 
 **Statistics.**
 - Event-weighted mean of `a`, with a month-clustered t (df = months − 1).
-- p-value one-sided in the book's direction.
-- Benjamini-Hochberg at q = 0.10 within each family, over confirmatory detectors.
+- A two-sided p equal to the larger of:
+  - the clustered-t p;
+  - a circular month-block bootstrap p over all calendar months, 2,000 draws, block 2 months for h ≤ 10, 3 for h = 21 and 6 for h = 63.
+- One Benjamini-Hochberg family at q = 0.10 over all confirmatory detectors.
 
 **Verdict, applied in this order:**
 
 | Verdict | Condition |
 |---|---|
 | NOT SUPPORTED | Fails BH |
+| CONTRADICTED | Passes BH with the opposite sign to the book |
 | KNOWN-FACTOR | The characteristic-adjusted `a_resid` has t < 1.65. It is the residual of a same-date OLS of excess return on ranks of `ret_1m`, `mom_12_1`, `trend_200`, `rsi_14`, `dist_52w_high`, `vol_63` and `dollar_vol_63`, fitted on non-event stocks. |
 | ENTRY-SENSITIVE | Close-entry `a` has the other sign |
 | PLACEBO-EQUIVALENT | The real mean is not above the 90th percentile of 200 random-date placebo sets (same stock, same year, same direction), or the same events lagged 63 days have \|t\| ≥ 2 |
@@ -113,7 +134,7 @@ are ranked across stocks like the 17 existing features.
 - Spearman IC of the residual after OLS on the 17 ranked base features, Newey-West(1) t, BH q = 0.10 over all 30 TA features.
 - "Gated" means:
   - BH-significant;
-  - the same sign in 2010-15 and 2016-22;
+  - the same sign in each of 2010-14, 2015-19 and 2020-22;
   - with the feature lagged one day, the residual IC keeps at least 70% of its value.
 
 **Walk-forward runs.** These use an unchanged `Config`: an 8-year window, quarterly refit, 21-day purge plus 5-day embargo, seed 7 and the ML score.
@@ -128,11 +149,17 @@ are ranked across stocks like the 17 existing features.
 No other run is allowed.
 
 **Acceptance (ADOPT) requires all of:**
-1. DISCOVERY paired IC gain over R1: mean `d ≥ 0.005`, Newey-West t ≥ 2.0 (R3: t ≥ 2.5).
+1. DISCOVERY paired IC gain over R1: mean `d ≥ 0.005`, Newey-West t ≥ 2.24 for R2 and for R3. That is Bonferroni over the two looks at 5% one-sided.
 2. R2 beats R4 with paired t ≥ 1.65.
-3. Mean `d > 0` in each of 2010-14, 2015-19 and 2020-22.
+3. Mean `d > 0` in each of 2010-14, 2015-19 and 2020-22, with no sub-period paired t below −1.
 4. HOLD-OUT mean `d ≥ 0`, and 2020-26 mean `d > 0`.
-5. Portfolio from saved predictions, 20 bps costs: Sharpe and after-tax CAGR not lower, in both the risk-overlay and the fully invested variants.
+5. Portfolio guard-rail, from saved predictions at 20 bps costs, in both the risk-overlay and the fully invested variants.
+   - It fails only if the 90% block-bootstrap interval (6-month blocks) of the Sharpe difference lies wholly below 0.
+   - Requiring a difference of at least 0 would be a coin flip.
+   - After-tax CAGR is reported.
+
+The placebo R4 also gives the noise scale: sd(d) between R4 and R1 is
+reported, with the smallest gain detectable at t = 2.24.
 
 ADOPT adds the block to the default features. REPORT-ONLY (criteria 1-3 met,
 4 or 5 failed, or an event claim is SUPPORTED) puts the signal in the `analyze`
@@ -148,7 +175,7 @@ checklist without model weight. Otherwise REJECT. The book's weights
 
 ## 6. Known biases stated in advance
 
-- **Survivorship:** today's constituents only. This flatters bullish reversal patterns bought after weakness.
+- **Survivorship:** today's constituents only. This flatters bullish reversal patterns bought after weakness, and also breakout and trend-following longs. The hold-out has the same bias.
 - **NSE closes:** these are a 30-minute volume-weighted average, not a last trade. That distorts candle bodies and shadows, and is why entry is at the next open.
 - **Corporate actions:** the dividend back-adjustment changes historic price levels.
 - **Index-level claims** (Dow confirmation, market breadth) have few independent episodes and are descriptive only.
@@ -158,8 +185,39 @@ checklist without model weight. Otherwise REJECT. The book's weights
 | Design | Implemented | Why |
 |---|---|---|
 | Four-level matching ladder including volatility and liquidity | Two levels (`ret21` tercile × trend, then `ret21`). The volatility and liquidity control moves to the characteristic-adjusted residual. | 74 stocks make the four-way cells mostly empty |
-| p = max(cluster p, block-bootstrap p) | Month-clustered t only | Time; the clustered t is the more conservative of the two in the synthetic null run |
 | 1,000 placebo sets; P1 reversed context and P3 placebo levels | 200 sets; P2 and P4 only | Run time. P3 Fibonacci placebos are reported as a descriptive study if time allows. |
 | Split, bonus and ex-dividend masks from `yfinance.actions` | Not applied; opens more than 20% from the prior close are masked instead | One extra download per ticker, and the 20% mask catches the large ones |
 | Detector-specific families (A01-G10, 118 hypotheses) | 39 detectors in 5 families | Same claims, grouped by detector instead of by sentence |
+| p = max(cluster p, block-bootstrap p) | Implemented in revision 2 | |
 | Fibonacci retracement, S/R zones and Dow state as event claims | Tested as features (`retr_depth`, distances to zones, `dow_state`) through the residual IC | They are states, not dated events |
+
+## 8. Revision 2 (red-team review), before any return was computed
+
+| Change | Reason |
+|---|---|
+| Climax, exhaustion-gap and common-gap events are signed by the book's predicted move | They were signed by the bar's own direction, which tests the opposite claim |
+| `gap_unfilled` is built gap by gap, from the gap day until the day before its fill or 42 days | The old mask zeroed every later gap after the first fill, leaving the feature almost empty |
+| Islands need the bars between the gaps isolated | Any two opposite gaps qualified before |
+| Candle trend context ends the bar before the pattern starts. It is a 10-day move beyond ±0.5 of its 20-day volatility, not just the sign of the move. | It was off by one bar, and sign-only called half of all days a downtrend |
+| Every numeric rule moved into `TAParams`, so the hash covers it | Hard-coded values escaped the hash |
+| H&S shoulders within 10% of the head's *price* (was height); right neckline pivot beyond the left shoulder; void if price passes the head; break within 42 days | Reconciles the two plans; height-based tolerance gave almost no events |
+| Double bottoms: volume is recorded, not required | The book says "ideally" (p66); "absolutely required" is for inverse H&S (p58) |
+| Breakaway gap base: the 20-day range/ATR in its own lowest 20% of the year | The fixed 2.5 ATR rule admitted 1 gap in 1,232 |
+| Rounded patterns evaluated on Fridays; tops need no volume shape; up to 10% missing volume tolerated | Evaluation dates depended on where the data started; tops' volume shape is not in the book |
+| Breakouts and pullback-resume at most once per 21 days per stock | Repeat firing inflated counts and decayed scores |
+| `candle_net` uses only book-defined patterns (no doji, no dark cloud); `div_score` counts one divergence per pivot pair; `reversal_pattern_score` excludes rounded patterns | Score names matched their content poorly |
+| Volume for candles and pattern breaks read over the pattern or break bars | It was read on a single wrong bar |
+| `er_63` computed inside `technical.py` | It was computed ad hoc in the study |
+| Zones need at least two pivots; "no zone" is 10 ATR in every case | Consistency |
+| Distribution day uses "no price gain" (`<=`) | The book's definition (p75) |
+| Wave-2 retracement range 38.2-61.8% (was to 78.6%) | 78.6% is not in the book |
+| Two-sided p with block bootstrap, one global BH family, CONTRADICTED verdict | Mixed one- and two-sided p in per-family BH gave no overall control |
+| Physical hold-out seal | The seal was a convention only |
+| Paired t bar 2.24 for both R2 and R3; portfolio criterion is a guard-rail | One consistent multiple-look correction; "difference at least 0" is a coin flip |
+| Bar mask covers the 3 days after a repaired tick | The repair uses the next closes |
+| Sub-periods: events start-2014 and 2015-22; all IC tests 2010-14, 2015-19 and 2020-22 | One convention |
+
+Not changed, and stated as limitations:
+- crashes beyond −35% in one day are still back-adjusted by `clean_prices`, which trims the left tail;
+- opens are clipped by `sanitize_ohlc`;
+- only one permutation draw for R4, within the four-run budget.

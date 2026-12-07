@@ -50,6 +50,14 @@ class PriceData:
 # Yahoo Finance
 # --------------------------------------------------------------------------- #
 
+def _atomic_csv(df: pd.DataFrame, path) -> None:
+    """Write then rename, so a parallel reader never sees a half-written cache file."""
+    import os
+    tmp = f"{path}.{os.getpid()}.tmp"
+    df.to_csv(tmp, compression="gzip" if str(path).endswith(".gz") else "infer")
+    os.replace(tmp, path)
+
+
 def _cache_key(tickers: list[str], start: str, end: str | None, version: str = "") -> str:
     raw = ",".join(sorted(tickers)) + f"|{start}|{end}" + (f"|{version}" if version else "")
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
@@ -104,7 +112,7 @@ def _download_ohlc(tickers: list[str], start: str, end: str | None, use_cache: b
     out["volume"] = out["volume"].mask(repaired)
     out["repaired"] = repaired
     for f, pth in paths.items():
-        out[f].to_csv(pth)
+        _atomic_csv(out[f], pth)
     return PriceData(out["close"], out["volume"], out["open"], out["high"], out["low"],
                      out["repaired"])
 
@@ -147,8 +155,8 @@ def download_prices(tickers: list[str], start: str = "2005-01-01",
     # Forward-fill short gaps (exchange holidays across markets), never backfill.
     close = close.ffill(limit=5)
 
-    close.to_csv(c_path)
-    volume.to_csv(v_path)
+    _atomic_csv(close, c_path)
+    _atomic_csv(volume, v_path)
     return PriceData(close, volume)
 
 

@@ -666,6 +666,11 @@ def main(argv=None):
     meta = {"params_hash": P.hash(), "snapshot": snap, "universe": a.universe,
             "last_date": str(data.close.index[-1].date())}
     print(json.dumps(meta), file=sys.stderr)
+    frozen = OUT / f"SNAPSHOT_{a.universe}"
+    if frozen.exists() and frozen.read_text().strip() != snap:
+        raise SystemExit(f"Data snapshot {snap} differs from the frozen {frozen.read_text().strip()}; "
+                         "every stage must use the same data.")
+    frozen.write_text(snap)
     cfg = Config(cost_bps=uni.cost_bps or 10.0)
     fwd_h = cfg.horizon
     # DISCOVERY stages see no price after 2022-12-30: the seal is physical.

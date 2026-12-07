@@ -223,6 +223,19 @@ no beta data and failed. All stages now load from 2006-01-01, as the
 published baseline does, so R1 is comparable to it. No result had been
 produced.
 
+Second run-time correction (no rule changed): the stages were first launched
+in parallel, and each downloaded its own copy of the data. Yahoo returned
+slightly different numbers each time, so they ran on four different
+snapshots, and one cache file was corrupted by concurrent writes. All results
+from that launch were discarded, with no model result having been produced.
+- One snapshot (`4b9ddf283c77396c`) was then downloaded and frozen.
+- Cache writes are now atomic.
+- Every stage refuses to run on any other snapshot.
+
+The first launch had printed a DISCOVERY event table on its own snapshot.
+It was not used for any decision, and the rerun on the frozen snapshot
+replaces it.
+
 Not changed, and stated as limitations:
 - crashes beyond −35% in one day are still back-adjusted by `clean_prices`, which trims the left tail;
 - opens are clipped by `sanitize_ohlc`;

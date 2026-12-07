@@ -217,6 +217,12 @@ checklist without model weight. Otherwise REJECT. The book's weights
 | Bar mask covers the 3 days after a repaired tick | The repair uses the next closes |
 | Sub-periods: events start-2014 and 2015-22; all IC tests 2010-14, 2015-19 and 2020-22 | One convention |
 
+Run-time correction (no rule changed): the study first loaded prices from
+2005, but the NIFTYBEES benchmark starts in 2009. The first model fit then had
+no beta data and failed. All stages now load from 2006-01-01, as the
+published baseline does, so R1 is comparable to it. No result had been
+produced.
+
 Not changed, and stated as limitations:
 - crashes beyond −35% in one day are still back-adjusted by `clean_prices`, which trims the left tail;
 - opens are clipped by `sanitize_ohlc`;

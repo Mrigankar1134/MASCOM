@@ -63,7 +63,7 @@ TA_BLOCK = ["clv_21", "candle_net", "gap_signal", "breakout_state", "reversal_pa
 # Data
 # --------------------------------------------------------------------------- #
 
-def load(universe: str = "india", start: str = "2005-01-01"):
+def load(universe: str = "india", start: str = "2006-01-01"):
     uni = get_universe(universe)
     data = download_prices(uni.tickers, start=start, ohlc=True)
     if uni.clean_prices:
@@ -310,7 +310,7 @@ def cooldown(ev: pd.DataFrame, idx: pd.DatetimeIndex, h: int) -> pd.DataFrame:
 
 def warm(ev: pd.DataFrame, close: pd.DataFrame) -> pd.DataFrame:
     first = close.apply(lambda s: s.first_valid_index())
-    pos = {t: close.index.get_loc(d) for t, d in first.items() if d is not None}
+    pos = {t: close.index.get_loc(d) for t, d in first.items() if pd.notna(d)}
     p = close.index.get_indexer(ev["date"])
     need = np.array([pos.get(t, 10 ** 9) for t in ev["ticker"]]) + 302
     return ev[p >= need]
@@ -652,7 +652,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m quantmodel.ta_study")
     ap.add_argument("stage", choices=["census", "events", "ic", "model", "unseal"])
     ap.add_argument("--universe", default="india")
-    ap.add_argument("--start", default="2005-01-01")
+    ap.add_argument("--start", default="2006-01-01")   # as the published baseline
     ap.add_argument("--runs", default="R1,R2,R4")
     ap.add_argument("--placebo-sets", type=int, default=200)
     a = ap.parse_args(argv)

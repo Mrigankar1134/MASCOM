@@ -1199,7 +1199,11 @@ def ta_snapshot(data: PriceData, ticker: str, benchmark: pd.Series | None = None
     # support (or 2 ATR if none is close), target the nearest resistance.
     sup = below[0]["level"] if below else np.nan
     stop = sup - 0.5 * out["atr"] if np.isfinite(sup) and last - sup <= 4 * out["atr"] else last - 2 * out["atr"]
-    tgt = above[0]["level"] if above else np.nan
+    # Target: first zone at least 1 ATR overhead; a zone closer than that means
+    # price is already testing resistance.
+    far = [z for z in above if z["level"] >= last + out["atr"]]
+    tgt = far[0]["level"] if far else np.nan
+    out["at_resistance"] = bool(above and above[0]["level"] < last + out["atr"])
     out["stop"] = float(stop)
     out["stop_pct"] = float(stop / last - 1)
     out["target"] = float(tgt) if np.isfinite(tgt) else None
@@ -1247,9 +1251,12 @@ def snapshot_checklist(snap: dict, params: TAParams = P) -> list[str]:
             f"Volume confirms: {u:.2f}x as much volume on up days as on down days, last 3 months (p132)")
         add(snap["distribution_days_25"] <= 5 if snap["distribution_days_25"] <= 7 else False,
             f"{snap['distribution_days_25']:.0f} distribution days in the last 25 (p75)")
+    if snap.get("at_resistance"):
+        L.append(f"* NOTE: Price is testing resistance at {snap['resistance'][0][0]} (within 1 ATR); "
+                 "the book wants a valid break (3% or three closes beyond) before buying (p66)")
     rr = snap.get("reward_risk")
     add(None if rr is None else rr >= params.reward_risk_min,
-        f"Reward/risk {rr:.1f} to the nearest resistance (book minimum 1.5; p150, p161)" if rr is not None
+        f"Reward/risk {rr:.1f} to the next resistance at least 1 ATR overhead (book minimum 1.5; p150, p161)" if rr is not None
         else "Reward/risk: no resistance overhead within a year (price near highs)")
     size = min(1.0, params.max_loss_per_trade / max(-snap["stop_pct"], 1e-9))
     L.append(f"* NOTE: Stop at {snap['stop']:.2f} ({snap['stop_pct']:+.1%}), under the nearest support "

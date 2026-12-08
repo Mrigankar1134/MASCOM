@@ -58,8 +58,8 @@ seen the filing, against the other stocks. Tails are compared with those stocks'
 |---|---|---|---|---|---|
 | HARD_VETO | 37 | −1.40% | +0.5% (0.6) | 13.5% (6.5%) | No adding; review the filing. No forced sale |
 | CATALYST_NEG | 22 | −0.41% | −0.2% (−0.5) | 0% (5.5%) | Flag only |
-| CATALYST_POS | 714 | +0.46% (t 5.6) | −0.3% | | Flag only |
-| EARNINGS | 4,751 | +0.08% | −0.1% | 11.5% (7.4%) | Flag only |
+| CATALYST_POS | 382 | +0.59% (t 6.0) | −0.04% (−0.2) | 8.4% (6.5%) | Flag only |
+| EARNINGS | 4,767 | +0.08% | −0.1% (−1.5) | 11.5% (7.4%) | Flag only |
 
 Bulk and block deals were tested the same way: 38 events at the 0.5%-of-market-cap rule, no
 weakness after the first possible trade. They are now a flag only (docs/ROBUSTNESS.md).

@@ -230,8 +230,8 @@ def export_research() -> None:
     events = [
         {"class": "HARD_VETO", "events": 37, "already_gone": -0.014, "after_5d": 0.005, "t": 0.6, "tail": 0.135, "tail_control": 0.065, "rule": "No adding; review"},
         {"class": "CATALYST_NEG", "events": 22, "already_gone": -0.0041, "after_5d": -0.002, "t": -0.5, "tail": 0.0, "tail_control": 0.055, "rule": "Flag only"},
-        {"class": "CATALYST_POS", "events": 714, "already_gone": 0.0046, "after_5d": -0.003, "t": -1.7, "tail": 0.083, "tail_control": 0.066, "rule": "Flag only"},
-        {"class": "EARNINGS", "events": 4751, "already_gone": 0.0008, "after_5d": -0.001, "t": -1.5, "tail": 0.115, "tail_control": 0.074, "rule": "Flag only"},
+        {"class": "CATALYST_POS", "events": 382, "already_gone": 0.0059, "after_5d": -0.0004, "t": -0.2, "tail": 0.084, "tail_control": 0.065, "rule": "Flag only"},
+        {"class": "EARNINGS", "events": 4767, "already_gone": 0.0008, "after_5d": -0.001, "t": -1.5, "tail": 0.115, "tail_control": 0.074, "rule": "Flag only"},
         {"class": "Block-sale overhang ≥0.5% mcap", "events": 38, "already_gone": 0.0013, "after_5d": 0.005, "t": 0.5, "tail": 0.158, "tail_control": 0.083, "rule": "Flag only"},
     ]
     accounts = [{"account": "Unlimited", "after_tax": 0.191}, {"account": "₹1 lakh", "after_tax": 0.179},

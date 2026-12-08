@@ -798,8 +798,8 @@ def build():
                 "−1.40% (t −1.8)", "+0.5% (t 0.6)", "13.5% (6.5%)", "No adding; review the filing. No forced sale"],
                ["CATALYST_NEG: warning letter, plant shutdown, downgrade, order cancellation", "22", "−0.41%",
                 "−0.2% (t −0.5)", "0% (5.5%)", "Flag only"],
-               ["CATALYST_POS: order wins, approvals, upgrades", "714", "+0.46% (t 5.6)", "−0.3%", "", "Flag only"],
-               ["EARNINGS", "4,751", "+0.08%", "−0.1%", "11.5% (7.4%)", "Flag only"],
+               ["CATALYST_POS: order wins, approvals, upgrades", "382", "+0.59% (t 6.0)", "−0.04% (t −0.2)", "8.4% (6.5%)", "Flag only"],
+               ["EARNINGS", "4,767", "+0.08%", "−0.1% (t −1.5)", "11.5% (7.4%)", "Flag only"],
            ], [55 * mm, 16 * mm, 22 * mm, 26 * mm, 24 * mm, cw - 143 * mm]),
            P("The damage from a filing happens before the system could trade, and there is no drift after it to "
              "avoid. A veto still marks a fatter short-term left tail (about 5 events), so it stops new buying and "

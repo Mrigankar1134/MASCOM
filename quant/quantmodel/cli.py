@@ -349,6 +349,8 @@ def main(argv: list[str] | None = None) -> None:
     add_nse(sub)
     from .upgrades import add_commands as add_upgrades
     add_upgrades(sub)
+    from .plan import add_commands as add_plan
+    add_plan(sub)
 
     args = p.parse_args(argv)
     args.func(args)

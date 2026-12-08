@@ -17,9 +17,11 @@ Each concept got one of these treatments:
   (intraday, open interest), or the concept would mean fitting one parameter per
   stock.
 
-The event-study verdicts below come from the DISCOVERY sample (NSE, 74 stocks,
-2010-2022). A **book direction** of "wrong sign" means the average abnormal
-return went the opposite way to the book's prediction.
+The event-study verdicts below come from the DISCOVERY sample: NSE, 74 stocks,
+events from 2006 to 2022, and feature IC on month ends from 2010 to 2022.
+
+"Wrong sign" means the average abnormal return went the opposite way to the
+book's prediction.
 
 ## Chapter 1: Introduction (p9-15)
 

@@ -204,7 +204,9 @@ def _within_sector_z(df: pd.DataFrame, sector: pd.Series, min_n: int = 4) -> pd.
         sub = df[cols]
         n = sub.notna().sum(axis=1)
         pct = (sub.rank(axis=1) - 0.5).div(n, axis=0)
-        pct = pct.where(n.to_numpy()[:, None] >= min_n, allz[cols])
+        big = pd.DataFrame(np.repeat((n >= min_n).to_numpy()[:, None], len(cols), axis=1), index=pct.index,
+                           columns=cols)
+        pct = pct.where(big, allz[cols])
         out[cols] = pct
     return pd.DataFrame(norm.ppf(out.clip(0.001, 0.999)), index=df.index, columns=df.columns).where(df.notna())
 

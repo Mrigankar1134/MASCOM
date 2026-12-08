@@ -84,6 +84,29 @@ def deals_history(c: Client, kind: str, start, end, cache: bool = True) -> list[
     return (js or {}).get("data", []) if isinstance(js, dict) else []
 
 
+def deals_history_csv(c: Client, kind: str, start, end, cache: bool = True) -> list[dict]:
+    """The CSV form returns every row; the JSON form stops at 70 rows per request."""
+    import io
+
+    import pandas as pd
+    url = (f"{WWW}/api/historicalOR/bulk-block-short-deals?optionType={kind}"
+           f"&from={start:%d-%m-%Y}&to={end:%d-%m-%Y}&csv=true")
+    text = c.get(url, kind="csv", cache=cache)
+    if not text or "Symbol" not in text[:300]:
+        return []
+    df = pd.read_csv(io.StringIO(text.lstrip("\ufeff").lstrip("ï»¿")), dtype=str)
+    df.columns = [str(x).strip().strip('"') for x in df.columns]
+    ren = {"Date": "BD_DT_DATE", "Symbol": "BD_SYMBOL", "Security Name": "BD_SCRIP_NAME", "Client Name": "BD_CLIENT_NAME",
+           "Buy / Sell": "BD_BUY_SELL", "Quantity Traded": "BD_QTY_TRD", "Trade Price / Wght. Avg. Price": "BD_TP_WATP",
+           "Remarks": "BD_REMARKS"}
+    df = df.rename(columns=ren)
+    for col in ("BD_QTY_TRD", "BD_TP_WATP"):
+        df[col] = pd.to_numeric(df[col].astype(str).str.replace(",", "").str.strip(), errors="coerce")
+    for col in ("BD_DT_DATE", "BD_SYMBOL", "BD_SCRIP_NAME", "BD_CLIENT_NAME", "BD_BUY_SELL"):
+        df[col] = df[col].astype(str).str.strip()
+    return df.to_dict("records")
+
+
 def deals_snapshot(c: Client) -> dict:
     js = c.get(f"{WWW}/api/snapshot-capital-market-largedeal", cache=False)
     return js if isinstance(js, dict) else {}

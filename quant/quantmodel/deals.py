@@ -59,7 +59,7 @@ def client_type(client: str, company: str) -> str:
 
 
 def collect(start: str = "2016-01-01", end: str | None = None) -> None:
-    from .nseapi import Client, deals_history
+    from .nseapi import Client, deals_history_csv as deals_history
     c = Client()
     DIR.mkdir(parents=True, exist_ok=True)
     end_ts = pd.Timestamp(end) if end else pd.Timestamp.now().normalize()
@@ -68,13 +68,21 @@ def collect(start: str = "2016-01-01", end: str | None = None) -> None:
         for m in months:
             path = DIR / f"{kind}_{m}.csv.gz"
             current = m == months[-1]
-            if path.exists() and not current:
+            if path.exists() and not current and not _truncated(path):
                 continue
             a, b = m.start_time, min(m.end_time.normalize(), end_ts)
             rows = deals_history(c, kind, a, b, cache=not current)
             df = pd.DataFrame(rows)
             _atomic_csv(df, path)
             _log(f"{kind} {m}: {len(df)} rows")
+
+
+def _truncated(path) -> bool:
+    """Files from the JSON endpoint stopped at 70 rows; fetch those months again."""
+    try:
+        return len(pd.read_csv(path)) == 70
+    except Exception:                     # noqa: BLE001
+        return True
 
 
 def load() -> pd.DataFrame:

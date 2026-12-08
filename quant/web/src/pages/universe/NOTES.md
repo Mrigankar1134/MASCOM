@@ -13,6 +13,8 @@
 - **`DataTable` keeps its sort when `columns` change.** Switching the mobile column set would leave the rows sorted by a column that is no longer visible, with no header showing it. The screener remounts the table per set (`key`) so each set starts at "Score, best first".
 - **`DataTable` dense rows (36px) are exactly as tall as a two-line `TickerCell`** (20 + 16px), so the text touches the row borders. The screener adds `py-0.5` to the cell content (rows are 40px).
 
+- **`Popover` title is `text-fg-3` on `surface-3`**: 4.42:1 in the dark theme (axe: serious). `SectorFilter` therefore builds its popover from Radix directly with the same `qm-pop pop` classes and an `fg-2` title. Fixing the shared title colour lets it go back to `Popover`. (Same issue for `Sheet`'s description: see `plan/NOTES.md`.)
+
 ## Deviations from PLAN.md 6.3 (deliberate)
 
 - **Mobile has four views, not three**: Signal / Returns / Risk column sets (as planned, sortable by header) plus **Cards**, which shows every field for each stock with a "Sort by" select. The lead's brief asked for a card mode; the plan asked for column sets; both are there. Default is Signal.

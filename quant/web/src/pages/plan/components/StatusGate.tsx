@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/cn'
-import { fmtOrdinal, fmtPct } from '@/lib/format'
+import { fmtNum, fmtOrdinal, fmtPct } from '@/lib/format'
 import { bare } from '@/lib/ticker'
 import type { Plan } from '@/data/types'
 import { StatusPill } from '@/components/domain'
@@ -51,7 +51,7 @@ function buildGates(plan: Plan): Gate[] {
       text:
         k.flips === null
           ? 'First run: nothing to compare yet.'
-          : `${fmtPct(k.flips, { digits: 0 })} of the main coefficients changed sign since the last run; size ratio ${k.norm_ratio === null ? '—' : k.norm_ratio.toFixed(2)}.`,
+          : `${fmtPct(k.flips, { digits: 0 })} of the main coefficients changed sign since the last run; size ratio ${fmtNum(k.norm_ratio, 2)}.`,
       tone: k.flips === null ? 'neutral' : k.alert ? 'neg' : 'pos',
       effect: 'A sharp move pauses the plan',
     },
@@ -77,7 +77,7 @@ function buildGates(plan: Plan): Gate[] {
       text: `${bands.length} on a 2% or 5% price band.`,
       tone: 'pos',
       effect: 'Banded stocks are left out',
-      names: bands.map(([t, v]) => ({ ticker: bare(t), note: `${v.toFixed(0)}% band` })),
+      names: bands.map(([t, v]) => ({ ticker: bare(t), note: `${fmtNum(v, 0)}% band` })),
     },
   ]
 }

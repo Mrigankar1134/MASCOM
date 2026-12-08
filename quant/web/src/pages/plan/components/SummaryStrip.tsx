@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { cn } from '@/lib/cn'
 import { fmtINR, fmtPct } from '@/lib/format'
 import type { Plan } from '@/data/types'
 import { Badge, Card, Meter } from '@/components/ui'
@@ -64,15 +65,17 @@ export function SummaryStrip({ plan }: { plan: Plan }) {
         {items.map((it, i) => (
           <div
             key={it.label}
-            className={[
+            className={cn(
               'min-w-0 border-line-subtle px-4 py-3.5 sm:px-5 sm:py-4',
-              // Hairlines between cells at every column count, none on the outer edge.
-              i % 2 === 1 ? 'border-l md:border-l-0' : '',
-              i % 3 !== 0 ? 'md:border-l' : '',
-              i >= 2 ? 'border-t md:border-t-0' : '',
-              i >= 3 ? 'md:border-t xl:border-t-0' : '',
-              i !== 0 ? 'xl:border-l' : '',
-            ].join(' ')}
+              // Hairlines between cells at every column count (2, 3, 6), none on the outer edge.
+              // Each breakpoint sets both sides explicitly, so no two utilities compete.
+              i % 2 === 1 ? 'border-l' : 'border-l-0',
+              i >= 2 ? 'border-t' : 'border-t-0',
+              i % 3 !== 0 ? 'md:border-l' : 'md:border-l-0',
+              i >= 3 ? 'md:border-t' : 'md:border-t-0',
+              i !== 0 ? 'xl:border-l' : 'xl:border-l-0',
+              'xl:border-t-0',
+            )}
           >
             <dt className="flex min-h-[18px] flex-wrap items-center gap-x-2 gap-y-1 text-overline text-fg-3">
               {it.label}

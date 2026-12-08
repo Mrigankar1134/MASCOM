@@ -95,8 +95,8 @@ export function WhySheet({ row, open, onOpenChange, index, count, onStep }: WhyS
       title={`Why ${row.ticker}`}
     >
       <div className="flex flex-col gap-4">
-        <div className="-mt-2 flex items-center justify-between gap-3">
-          <p className="min-w-0 text-small text-fg-2">{sectorLabel(o.sector)} · the model's reasons and the order ticket</p>
+        <div className="flex min-h-8 items-center justify-between gap-3">
+          <p className="min-w-0 truncate text-small text-fg-2">{sectorLabel(o.sector)}<span className="max-sm:hidden"> · reasons and order ticket</span></p>
           {count > 1 && index >= 0 ? (
             <div className="flex shrink-0 items-center gap-0.5">
               <IconButton

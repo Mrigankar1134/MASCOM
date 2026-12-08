@@ -5,6 +5,7 @@ import { Button } from '@/components/ui'
 import { Check, Copy, Download, ICON, TriangleAlert } from '@/components/ui/icons'
 import { plainNote, type BlotterRow } from '../lib'
 
+// Machine-readable output (clipboard, CSV): plain decimals, no digit grouping, ASCII minus.
 const r2 = (v: number) => v.toFixed(2)
 
 /** One line per order to place: action, ticker, signed quantity, limit low, limit high (tab-separated, no header). */

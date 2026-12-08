@@ -72,6 +72,8 @@ python -m quantmodel rank --universe book        # every company named in the gu
 python -m quantmodel forecast-test --universe india    # build the track record (slow, once)
 python -m quantmodel predict RELIANCE.NS --universe india
 python -m quantmodel picks --universe india
+python -m quantmodel review --universe india          # what it said a month ago vs what happened
+python -m quantmodel audit --universe india           # model audit checklist (docs/AUDIT.md)
 
 # Full report on one stock, ranked against a universe
 python -m quantmodel analyze RELIANCE.NS --universe india
@@ -133,5 +135,6 @@ portfolio respects its caps.
 | `quantmodel/ta_study.py` | Pre-registered event study, feature IC, paired model test, hold-out unseal |
 | `quantmodel/forecast.py` | Multi-horizon models, walk-forward, calibration, skill verdicts, calls |
 | `quantmodel/hourly.py` | Hourly bars, intraday features and labels |
+| `quantmodel/audit.py` | Model audit: baselines, purge, regimes, costs, next-open, sectors, earnings, importance |
 | `quantmodel/forecast_cli.py` | `forecast-test`, `predict` and `picks` commands and reports |
 | `quantmodel/universes.py` | India (NSE), US, ASX and "book" universes with sectors and market defaults |

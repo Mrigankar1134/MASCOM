@@ -16,6 +16,7 @@ Variants (each adds one change to the one before, except v4 and v5, which branch
     v7  v3 features, LightGBM with a Huber loss on the same target
     v8  v3 features, LightGBM LambdaRank (rank stocks within each date)
     v9  rank blend of v3 (Ridge) and v7 (LightGBM): two loosely correlated model families
+    v10 v3 + stock-specific macro tailwinds (copper, crude, gold, USD/INR, US 10y; `macro.py`)
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ from .universes import get_universe
 
 OUT = FC_OUT.parent / "upgrades"
 PRUNE = {"3m": "Momentum and trend", "1m": "Volatility and risk"}
-VARIANTS = ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9"]
+VARIANTS = ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10"]
 MODELS = {
     "ridge": lambda: F.LinearHorizonModel(),
     "resid": lambda: F.ResidualRidgeModel(),
@@ -51,14 +52,19 @@ def _spec(v: str, key: str) -> dict:
     model = {"v0": "ridge", "v1": "ridge", "v7": "lgbm_huber", "v8": "lgbm_rank", "v9": "blend"}.get(v, "resid")
     s = {"universe": "india" if v == "v0" else "india_wide", "model": model,
          "neutral": v not in ("v0", "v1", "v2"), "prune": PRUNE.get(key) if v == "v4" else None,
-         "nse": v == "v5", "alphas": v == "v6"}
+         "nse": v == "v5", "alphas": v == "v6", "macro": v == "v10"}
     return s
 
 
-def _panel(universe: str, key: str, nse: bool, start: str = "2006-01-01", alphas: bool = False):
+def _panel(universe: str, key: str, nse: bool, start: str = "2006-01-01", alphas: bool = False,
+           macro: bool = False):
     data, bc, bo, uni = load_daily(universe, start)
     feats = F.daily_features(data, bc)
     names = list(F.DAILY_FEATURES)
+    if macro:
+        from .macro import MACRO_FEATURES, tailwinds
+        feats.update(tailwinds(data.close, dict(uni.sectors)))
+        names += MACRO_FEATURES
     if alphas:
         from .alphas import ALPHA_FEATURES, formulaic_alphas
         feats.update(formulaic_alphas(data))
@@ -86,9 +92,9 @@ def run(key: str, variants: list[str]) -> None:
     cache = {}
     for v in variants:
         sp = _spec(v, key)
-        ck = (sp["universe"], sp["nse"], sp["alphas"])
+        ck = (sp["universe"], sp["nse"], sp["alphas"], sp["macro"])
         if ck not in cache:
-            cache = {ck: _panel(sp["universe"], key, sp["nse"], alphas=sp["alphas"])}
+            cache = {ck: _panel(sp["universe"], key, sp["nse"], alphas=sp["alphas"], macro=sp["macro"])}
         panel, steps, names, data, uni = cache[ck]
         feats = list(names)
         p = panel
@@ -172,7 +178,8 @@ def report(keys=("3m", "1m")) -> str:
     L += ["v0: 74 stocks, Ridge (current). v1: 183 stocks. v2: + sector-neutral volatility-scaled target. "
           "v3: + size/beta-neutral features. v4: v3 with one group pruned (3m momentum, 1m volatility). "
           "v5: v3 + NSE delivery and F&O features (available from 2016). v6: v3 + 12 formulaic alphas. "
-          "v7: LightGBM (Huber). v8: LightGBM LambdaRank. v9: rank blend of v3 Ridge and v7 LightGBM."]
+          "v7: LightGBM (Huber). v8: LightGBM LambdaRank. v9: rank blend of v3 Ridge and v7 LightGBM. "
+          "v10: v3 + macro tailwinds."]
     return "\n".join(L)
 
 

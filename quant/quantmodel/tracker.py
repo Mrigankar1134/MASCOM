@@ -40,11 +40,25 @@ OUT = Path(__file__).resolve().parent.parent / "output" / "tracker"
 BARS = 75                                   # 5-minute bars in a full NSE session
 SNAP_MIN = list(range(30, 331, 30))         # minutes after 09:15: 09:45 ... 14:45
 SNAP_K = [m // 5 - 1 for m in SNAP_MIN]     # index of the last completed bar
-TRAIN_SESSIONS = 120
+TRAIN_SESSIONS = 500            # about two years; tested against 120 (docs/ROBUSTNESS.md)
+TRAIN_HALF_LIFE = 120.0         # sessions: recent days count more
 MIN_TRAIN_ROWS = 5000
 FEATURES = ["dso", "r30", "r5", "gap", "prev_day", "ret_5s", "rng", "pos", "vwap_dist", "relvol",
             "m_dso", "m_r30", "m_gap", "minute", "dow"]
 RAW = {"m_dso", "m_r30", "m_gap", "minute", "dow"}     # same for every stock at a snapshot: not ranked
+# Sector-relative set: stock moves against its own sector's equal-weight move instead of
+# NIFTY-level inputs, plus a VWAP x volume conviction term ((close - VWAP) / ATR14 x log RVOL).
+SECTOR_FEATURES = ["dso", "r30", "r5", "gap", "prev_day", "ret_5s", "rng", "pos", "vwap_dist", "relvol",
+                   "sec_dso", "sec_r30", "conv"]
+_SECTORS: dict | None = None
+
+
+def _sector_of() -> dict:
+    global _SECTORS
+    if _SECTORS is None:
+        from .universes import get_universe
+        _SECTORS = dict(get_universe("india_wide").sectors)
+    return _SECTORS
 
 
 def _log(m: str) -> None:
@@ -64,7 +78,7 @@ def _sessions(bars: dict) -> dict[pd.Timestamp, dict[str, np.ndarray]]:
     return out
 
 
-def _snapshot_frame(day, S, prev, tickers, k, cum_hist, prev2, close5, today_partial=False):
+def _snapshot_frame(day, S, prev, tickers, k, cum_hist, prev2, close5, today_partial=False, atr=None):
     """Features of every stock at completed bar k of session `day`."""
     o, h, lo, c, v = (S[f] for f in I.FIELDS)
     j = tickers.index(I.INDEX)
@@ -86,6 +100,14 @@ def _snapshot_frame(day, S, prev, tickers, k, cum_hist, prev2, close5, today_par
     f = pd.DataFrame({"dso": dso, "r30": r30, "r5": r5, "gap": gap, "prev_day": prev_day, "ret_5s": ret_5s,
                       "rng": rng, "pos": pos, "vwap_dist": vwap_dist, "relvol": relvol}, index=tickers)
     f["m_dso"], f["m_r30"], f["m_gap"] = dso[j], r30[j], gap[j]
+    sec = pd.Series([_sector_of().get(t, "Other") for t in tickers], index=tickers)
+    stocks = f.index != I.INDEX
+    for col, src in (("sec_dso", "dso"), ("sec_r30", "r30")):
+        med = f.loc[stocks, src].groupby(sec[stocks]).transform("mean")
+        f[col] = (f[src] - med.reindex(f.index)).astype(float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        a = atr if atr is not None else np.full(len(tickers), np.nan)
+        f["conv"] = (vwap_dist / a) * np.log(np.clip(relvol, 1e-3, None))
     f["minute"], f["dow"] = (k + 1) * 5, day.dayofweek
     f["price"] = c[k]
     if not today_partial:
@@ -109,6 +131,9 @@ def build(bars: dict, days: list | None = None, partial_day: pd.Timestamp | None
     order = sorted(full)
     cum = {d: np.nancumsum(full[d]["volume"], axis=0) for d in order}
     last_close = {d: full[d]["close"][-1] for d in order}
+    with np.errstate(divide="ignore", invalid="ignore"):
+        drange = {d: (np.nanmax(full[d]["high"], axis=0) - np.nanmin(full[d]["low"], axis=0)) / full[d]["close"][-1]
+                  for d in order}
     rows = []
     targets = days if days is not None else order
     for d in targets:
@@ -128,7 +153,9 @@ def build(bars: dict, days: list | None = None, partial_day: pd.Timestamp | None
         for k in ks:
             if k is None or k >= len(S["close"]):
                 continue
-            f = _snapshot_frame(d, S, prev, tickers, k, cum_hist, prev2, close5, partial)
+            with np.errstate(invalid="ignore"):
+                atr = np.nanmean(np.stack([drange[x] for x in prior[-14:]]), axis=0)
+            f = _snapshot_frame(d, S, prev, tickers, k, cum_hist, prev2, close5, partial, atr=atr)
             f.index.name = "ticker"
             f = f.reset_index()
             f.insert(0, "date", d)
@@ -205,7 +232,7 @@ class TrackerModel:
 
 
 def train(bars: dict, before: pd.Timestamp, full: dict | None = None, sessions: int = TRAIN_SESSIONS,
-          half_life: float | None = None, features: list[str] | None = None) -> TrackerModel:
+          half_life: float | None = TRAIN_HALF_LIFE, features: list[str] | None = None) -> TrackerModel:
     full = full if full is not None else _sessions(bars)
     days = sorted(d for d in full if d < before)[-sessions:]
     rows = build(bars, days, full=full).dropna(subset=["exc"])
@@ -658,14 +685,17 @@ def cmd_backtest(args) -> None:
     tag = f"_{args.tag}" if args.tag else ""
     path = OUT / f"backtest_records{tag}.csv.gz"
     feats = [f for f in FEATURES if f not in RAW] if args.no_market else None
+    if args.feature_set == "sector":
+        feats = SECTOR_FEATURES
     if args.report_only and path.exists():
         rec = pd.read_csv(path, parse_dates=["date"])
     else:
         rec = backtest(I.adjust_corporate_actions(I.load_store()), args.sessions, train_sessions=args.train_sessions,
-                       half_life=args.half_life, features=feats)
+                       half_life=args.half_life or None, features=feats)
         rec.to_csv(path, index=False)
     desc = (f"training {args.train_sessions} sessions" + (f", half-life {args.half_life:g}" if args.half_life else "")
-            + (", no market-level features" if args.no_market else ""))
+            + (", no market-level features" if args.no_market else "")
+            + (", sector-relative + VWAP x volume features" if args.feature_set == "sector" else ""))
     text = multi_day_report(rec, f"Intraday tracker, walk-forward backtest ({rec['date'].nunique()} sessions, "
                                  f"{pd.Timestamp(rec['date'].min()).date()} to {pd.Timestamp(rec['date'].max()).date()}; "
                                  f"{desc})")
@@ -678,9 +708,11 @@ def add_commands(sub) -> None:
     b.add_argument("--sessions", type=int, default=250)
     b.add_argument("--report-only", action="store_true", help="rebuild the report from saved records")
     b.add_argument("--train-sessions", type=int, default=TRAIN_SESSIONS)
-    b.add_argument("--half-life", type=float, default=None, help="time-decay half-life in sessions")
+    b.add_argument("--half-life", type=float, default=TRAIN_HALF_LIFE, help="time-decay half-life in sessions "
+                   "(0 = none)")
     b.add_argument("--no-market", action="store_true", help="drop market-level and time features")
     b.add_argument("--tag", default="", help="suffix for the output files")
+    b.add_argument("--feature-set", default="base", choices=["base", "sector"])
     b.set_defaults(func=cmd_backtest)
     t = sub.add_parser("track-train", help="fit the intraday tracker on recent sessions (morning)")
     t.set_defaults(func=cmd_train)

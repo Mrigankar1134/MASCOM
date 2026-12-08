@@ -307,6 +307,58 @@ engine.
 | All BUY lists | no limit | **At most 35% from one sector**, keeping the strongest calls. |
 | Output | P(beat) % | **Tier** (today's decile, 10 = top) and that decile's out-of-sample record, because the exact percentages have about zero Brier skill. |
 
+## Second follow-up: the 3-month size tilt, and AVOID calls within the same date
+
+Prompted by the look-back (`review`): on 27 Aug 2026 the 3-month Ridge model
+put HDFC Bank, ICICI, Kotak and Bharti in tier 1, and Reliance, TCS, ITC and
+SBI in tier 2. Its top tier (VEDL, Ambuja, JIO Financial, Hindalco, TMPV,
+Siemens) then lagged NIFTY by 6-22% while the heavyweights led.
+
+**The tilt is structural.** The rank correlation between the 3-month score and
+traded value has been −0.4 to −0.67 every year since 2013 (−0.54 on 27 Aug).
+
+**Without it, the edge is gone:**
+
+| 3-month engine | Score vs traded value | Rank IC (t) | Top fifth vs avg stock (t) | Net of 0.40% | Non-overlapping (t) | Since 2024: IC | Since 2024: vs avg |
+|---|---|---|---|---|---|---|---|
+| Ridge (was live) | −0.51 | +0.069 (3.1) | +1.90% (3.9) | +1.50% | +2.00% (3.2) | +0.018 | +0.46% |
+| Ridge, no size features | −0.17 | +0.045 (1.9) | +1.14% (2.3) | +0.74% | +1.48% (2.1) | −0.025 | +0.39% |
+| Ridge, size-neutral scores | −0.04 | +0.035 (1.6) | **+0.44% (1.0)** | **+0.04%** | +0.62% (1.0) | −0.009 | +0.35% |
+| Ridge no-size, size-neutral | −0.02 | +0.030 (1.3) | +0.56% (1.1) | +0.16% | +0.76% (1.0) | −0.030 | +0.33% |
+
+- **Dropping the two size features is not enough.** Volatility and beta also proxy for size. Only removing the traded-value component from the scores themselves takes the tilt out.
+- **What remains is not significant.** It is about breakeven after costs.
+- **The cause can't be settled here.** In a list of today's large caps, "small beats big" is what survivorship produces. Without point-in-time membership, a real small-size premium cannot be told apart from survivorship.
+
+**AVOID calls, measured within the same date** (AVOID band minus NEUTRAL band, same date or session):
+
+| Horizon | Full test | Last 21 sessions |
+|---|---|---|
+| Next session | **−0.093%** (t −6.3, 3,599 dates; AVOID worse on 56% of dates) | −0.21% (t −0.8, 19 dates) |
+| Rest of today (hourly) | −0.016% (t −1.8, 408 sessions) | +0.064% (t 0.5, 20 sessions) |
+
+- **Next-session AVOID** separates losers on the same day.
+- **Intraday AVOID** mostly reflected *which* sessions the calls fell on.
+
+**Changes applied:**
+- **3 months:** on probation, with no calls.
+- **Intraday:** gated.
+- **Conviction floor:** whenever a horizon earns BUY calls again, Low-confidence BUYs show as HOLD.
+- **Breadth limit:** with fewer than 4 BUYs, each name takes at most 25% of the BUY sleeve, and the rest stays in NIFTYBEES.
+
+### Where the model stands now
+
+| Horizon | Calls |
+|---|---|
+| Next session | **AVOID only** (about 0.09% a session, stock-level). Best used as "don't buy this at tomorrow's open". |
+| All other horizons | **None.** Leanings by tier, for information only. |
+
+With price and volume only, and today's 74 large caps, no horizon has a BUY
+edge that survives costs, survivorship and size neutrality. Two things would
+change that:
+1. **Point-in-time NIFTY membership.** It would show whether the size effect is real.
+2. **New information.** Point-in-time fundamentals dated by their NSE filing date would give the model something prices don't already contain.
+
 ## What this means for the calls (as first assessed)
 
 | Horizon | Calls today | After the audit |

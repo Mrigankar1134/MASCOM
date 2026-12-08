@@ -22,12 +22,17 @@ python -m quantmodel picks --universe india               # BUY and AVOID lists,
 
 | Horizon | Model | Calls |
 |---|---|---|
-| Intraday (rest of today) | Boosted trees | AVOID only |
-| Next session | Boosted trees | AVOID only |
+| Intraday (rest of today) | Boosted trees | None: gated; the AVOID edge vanishes within the same session |
+| **Next session** | Boosted trees | **AVOID only** (about −0.09% a session vs neutral stocks, t −6.3) |
 | Next day, 1 week | Boosted trees | None: the edge is smaller than trading costs |
 | 1 month | 50/50 trees + Ridge blend | None: on probation; net stock-picking edge is about 0 after costs |
-| **3 months** | **Ridge / logistic** | **BUY**: the one horizon with a durable edge after costs and survivorship checks |
+| 3 months | Ridge / logistic | None: on probation; its edge is a small-over-big tilt that fails once size-neutral |
 | 1 year | Boosted trees | None: gated; the edge is mostly survivorship |
+
+If a horizon earns BUY calls again:
+- Low-confidence BUYs show as HOLD.
+- With fewer than 4 BUYs, each name gets at most 25% of the BUY sleeve, and the rest stays in the index fund.
+- No sector exceeds 35% of the list.
 
 Reports show a **tier** for each stock: today's decile on the horizon's model,
 10 being the top tenth. Each tier comes with its out-of-sample record, for

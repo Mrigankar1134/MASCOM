@@ -503,6 +503,44 @@ def selection_net(universe: str, uni) -> list[str]:
     return L
 
 
+def size_neutral_check(universe: str, data) -> list[str]:
+    """The live engine's scores with their traded-value component removed each
+    date (cross-sectional regression on the traded-value rank)."""
+    from .forecast_cli import ENGINES
+    dvr = np.log((data.close * data.volume).rolling(63, min_periods=40).mean())
+
+    def neutral(o):
+        def f(g):
+            dd = g.index.get_level_values(0)[0]
+            r = g["p_beat_raw"].rank(pct=True).to_numpy()
+            z = dvr.loc[dd].reindex(g.index.get_level_values(1)).rank(pct=True).to_numpy()
+            ok = np.isfinite(z) & np.isfinite(r)
+            if ok.sum() > 10:
+                b = np.polyfit(z[ok], r[ok], 1)
+                r = r - (b[0] * np.nan_to_num(z, nan=0.5) + b[1])
+            return pd.Series(r, index=g.index)
+        return o.assign(p_beat_raw=o.groupby(level=0, group_keys=False).apply(f))
+
+    def exposure(o):
+        return o.groupby(level=0).apply(lambda g: g["p_beat_raw"].rank().corr(
+            pd.Series(dvr.loc[g.index.get_level_values(0)[0]].reindex(g.index.get_level_values(1)).to_numpy(),
+                      index=g.index).rank())).mean()
+    L = ["| Horizon | Engine | Score vs traded value | Top fifth vs avg (t) | Size-neutral: vs avg (t) | "
+         "Size-neutral, since 2024 |", "|---|---|---|---|---|---|"]
+    for key in ["1m", "3m", "1y"]:
+        o = _load(universe, key)
+        if o is None:
+            continue
+        hz = F.HORIZONS[key]
+        n = neutral(o)
+        a, b = selection(o, hz, 0), selection(n, hz, 0)
+        rc = selection(n[n.index.get_level_values(0) >= "2024-01-01"], hz, 0)
+        L.append(f"| {hz.label} | {ENGINES.get(key, 'gbdt')} | {exposure(o):+.2f} | {a['top_vs_avg']:+.2%} "
+                 f"({a['top_vs_avg_t']:.1f}) | {b['top_vs_avg']:+.2%} ({b['top_vs_avg_t']:.1f}) | "
+                 f"{rc['top_vs_avg']:+.2%} |")
+    return L
+
+
 def corporate_actions(universe: str, data, uni) -> list[str]:
     """Large one-day jumps that reverse, or unexplained gaps, left after the repairs."""
     c = data.close
@@ -539,6 +577,7 @@ def report(universe: str) -> str:
     base_rows, base_verdicts = baselines(universe, uni)
     purge_rows, purge_res = purge_check(universe, uni)
     size_rows = size_check(universe, uni)
+    neutral_rows = size_neutral_check(universe, data)
     reg_rows = regime_table(universe, nifty_close, uni)
     cost_rows = cost_stress(universe, uni)
     net_rows = selection_net(universe, uni)
@@ -561,6 +600,7 @@ def report(universe: str) -> str:
         L.append(f"* {lab}: GBDT IC {g:+.3f}, Ridge {r:+.3f}, blend {b:+.3f}; best: {best}.")
     L += ["", "## Purged vs unpurged", "", *purge_rows, "",
           "## Survivorship: skill without size and liquidity", "", *size_rows, "",
+          "## Survivorship: size-neutral scores", "", *neutral_rows, "",
           "## Regimes", "", *reg_rows, "",
           "## Cost stress", "", *cost_rows, "",
           "## Selection alpha vs the equal-weight universe, net of costs", "", *net_rows, "",

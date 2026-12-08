@@ -40,7 +40,16 @@ GATES = {
           "is largely survivorship; without size features it is not significant",
     "1m": "on probation after the audit: its stock-picking edge does not clear a 0.40% round trip "
           "once the survivorship tailwind is removed",
+    "3m": "on probation after the size check: its edge is a persistent small-over-big tilt (score vs "
+          "traded value -0.5); with size-neutral scores it falls to +0.44% a quarter vs the average stock "
+          "(t 1.0), and since 2024 it is about zero",
+    "intraday": "gated: within the same session its AVOID stocks did only 0.016% worse than neutral "
+                "ones (t -1.8); the earlier result came mostly from which sessions the calls fell on",
 }
+# Rules for BUY lists whenever a horizon is allowed to make them (second review).
+MIN_BUY_CONFIDENCE = "Medium"       # Low-confidence BUYs are shown as HOLD / NEUTRAL
+MIN_BREADTH, MAX_NAME_WEIGHT = 4, 0.25   # with fewer than 4 BUYs, each takes at most 25% of
+                                         # the BUY sleeve; the rest stays in the index fund
 
 
 def _gate(key: str, skill: dict) -> dict:
@@ -308,11 +317,28 @@ def _rows(model, now_rows, features, cal, skill, hz) -> list[dict]:
     for (_, tk), b, u, q10, q50, q90, k in zip(pr.index, pb, pu, pr["q10"], pr["q50"], pr["q90"], dec):
         base = skill.get("base_rate", 0.5)
         call, conf = F.make_call(b, skill["verdict"], base, bool(skill.get("avoid_proven")))
+        call, conf = conviction_floor(call, conf)
         out.append({"ticker": tk, "horizon": hz.key, "label": hz.label, "p_beat": b, "p_up": u,
                     "base": base, "q10": q10, "q50": q50, "q90": q90, "band": F.band(b, base),
                     "call": call, "confidence": conf, "verdict": skill["verdict"], "tier": int(k),
                     "tier_record": tier_record(skill, int(k)), "track": F.track_record(skill, b)})
     return out
+
+
+def conviction_floor(call: str, conf: str) -> tuple[str, str]:
+    """BUY calls below MIN_BUY_CONFIDENCE become HOLD / NEUTRAL."""
+    order = {"Low": 0, "Medium": 1, "High": 2}
+    if call == "BUY" and order.get(conf, 0) < order[MIN_BUY_CONFIDENCE]:
+        return "HOLD / NEUTRAL", "—"
+    return call, conf
+
+
+def sleeve_weights(n: int) -> tuple[float, float]:
+    """(weight per BUY name, weight left in the index fund) for a BUY sleeve of n names."""
+    if n <= 0:
+        return 0.0, 1.0
+    w = min(1.0 / n, MAX_NAME_WEIGHT) if n < MIN_BREADTH else 1.0 / n
+    return w, max(0.0, 1.0 - w * n)
 
 
 def tier_record(skill: dict, k: int) -> str:
@@ -446,6 +472,11 @@ def picks_report(df: pd.DataFrame, meta: dict, top: int = 10) -> str:
                          f"{r['tier']}/10 | {r['tier_record']} | {r['q10']:+.1%} to {r['q90']:+.1%} |")
             if left:
                 L.append(f"\nLeft out by the 35% sector cap: {', '.join(left)}.")
+            if action == "BUY":
+                w, cash = sleeve_weights(len(sub))
+                L.append(f"\nSuggested BUY sleeve: {w:.0%} in each name"
+                         + (f", {cash:.0%} left in {uni.benchmark} (fewer than {MIN_BREADTH} calls)"
+                            if cash > 0 else "") + ".")
             L.append("")
     for n in meta["notes"]:
         L.append(f"* {n}")
@@ -703,11 +734,17 @@ def review(universe: str, days: int = 21) -> str:
         if o.empty:
             continue
         ic = o.groupby(level=0).apply(lambda g: g["p_beat"].rank().corr(g["excess"].rank())).mean()
+        kk = o.index.get_level_values(0) if cluster is None else o["session"]
+        sp = (o.assign(_k=np.asarray(kk)).groupby("_k")
+              .apply(lambda q: q.loc[q["band"].str.startswith("AVOID"), "excess"].mean()
+                     - q.loc[q["band"] == "NEUTRAL", "excess"].mean()).dropna())
         L += [f"## {hz.label}: every prediction made in the last {days} sessions", "",
               f"{o.index.get_level_values(0).nunique()} prediction times, {len(o):,} stock predictions. "
               f"Status on {t0.date()}: **{_verdict_text(s)}**.", "",
               *_score_lines(o, bn), "",
-              f"Average rank correlation, predicted vs actual: **{ic:+.3f}**.", ""]
+              f"Average rank correlation, predicted vs actual: **{ic:+.3f}**. "
+              + (f"Within the same date, AVOID-band stocks minus NEUTRAL ones: **{sp.mean():+.3%}** "
+                 f"over {len(sp)} dates (AVOID worse on {(sp < 0).mean():.0%} of them)." if len(sp) else ""), ""]
     L += ["One period is a small sample: a model with a real edge still has bad months. Judge it on the "
           "long-run record (`forecast-test`, docs/AUDIT.md)."]
     return "\n".join(L)

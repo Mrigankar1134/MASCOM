@@ -198,7 +198,7 @@ def test_audit_gates_override_the_tested_verdict():
     s = _gate("1y", {"verdict": "PROVEN", "avoid_proven": True, "reason": "x"})
     assert s["verdict"] == "GATED" and s["verdict_tested"] == "PROVEN" and not s["avoid_proven"]
     assert F.make_call(0.9, s["verdict"], 0.5, s["avoid_proven"]) == ("NO CALL", "—")
-    assert _gate("3m", {"verdict": "PROVEN"})["verdict"] == "PROVEN"
+    assert _gate("1w", {"verdict": "PROVEN"})["verdict"] == "PROVEN"
 
 
 def test_blend_engine_combines_both_models(market):
@@ -214,3 +214,13 @@ def test_blend_engine_combines_both_models(market):
     b = m.linear.predict(rows[F.DAILY_FEATURES])["p_beat_raw"].rank(pct=True)
     assert np.allclose(out["p_beat_raw"], 0.5 * a + 0.5 * b)
     assert (out["q10"] <= out["q90"]).all()
+
+
+def test_conviction_floor_and_sleeve_weights():
+    from quantmodel.forecast_cli import conviction_floor, sleeve_weights
+    assert conviction_floor("BUY", "Low") == ("HOLD / NEUTRAL", "—")
+    assert conviction_floor("BUY", "Medium") == ("BUY", "Medium")
+    assert conviction_floor("AVOID", "Low") == ("AVOID", "Low")
+    assert sleeve_weights(1) == (0.25, 0.75)
+    assert sleeve_weights(3) == (0.25, 0.25)
+    assert sleeve_weights(5) == (0.2, 0.0)

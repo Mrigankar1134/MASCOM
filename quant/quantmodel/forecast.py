@@ -333,6 +333,32 @@ class LinearHorizonModel:
         return out
 
 
+class BlendHorizonModel:
+    """Boosted trees and the linear model, blended. Scores are combined as
+    within-date percentile ranks (`weight_linear` on the linear side), so the
+    two scales do not matter; P(up) and the quantiles are averaged."""
+
+    def __init__(self, weight_linear: float = 0.5, seed: int = 7, max_iter: int = 100):
+        self.w = weight_linear
+        self.trees = HorizonModel(seed, max_iter)
+        self.linear = LinearHorizonModel(seed)
+
+    def fit(self, X: pd.DataFrame, fwd: pd.Series, excess: pd.Series) -> BlendHorizonModel:
+        self.trees.fit(X, fwd, excess)
+        self.linear.fit(X, fwd, excess)
+        return self
+
+    def predict(self, X: pd.DataFrame) -> pd.DataFrame:
+        a, b = self.trees.predict(X), self.linear.predict(X)
+        out = pd.DataFrame(index=X.index)
+        rk = lambda s: s.rank(pct=True) if len(s) > 1 else s * 0 + 0.5  # noqa: E731
+        out["p_beat_raw"] = (1 - self.w) * rk(a["p_beat_raw"]) + self.w * rk(b["p_beat_raw"])
+        out["p_up_raw"] = (1 - self.w) * a["p_up_raw"] + self.w * b["p_up_raw"]
+        for q in ("q10", "q50", "q90"):
+            out[q] = (1 - self.w) * a[q] + self.w * b[q]
+        return out
+
+
 def _train_mask(row_pos: np.ndarray, labelled: np.ndarray, pt: int, hz: Horizon,
                 steps_per_year: float, purge: bool = True) -> np.ndarray:
     """Rows whose label was known before step `pt` (purge + embargo), inside the

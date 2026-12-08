@@ -33,8 +33,8 @@ ALL_KEYS = F.DAILY_ORDER + ["intraday"]
 OC_BENCH = {"india": "^NSEI"}
 SECTOR_CAP = 0.35
 # Decisions from the model audit (docs/AUDIT.md).
-ENGINES = {"3m": "ridge"}                     # horizon: model (default: boosted trees)
-FACTORIES = {"ridge": lambda: F.LinearHorizonModel()}
+ENGINES = {"3m": "ridge", "1m": "blend"}      # horizon: model (default: boosted trees)
+FACTORIES = {"ridge": lambda: F.LinearHorizonModel(), "blend": lambda: F.BlendHorizonModel(0.5)}
 GATES = {
     "1y": "gated by the audit: its edge comes mostly from size, which in a list of today's large caps "
           "is largely survivorship; without size features it is not significant",

@@ -199,3 +199,18 @@ def test_audit_gates_override_the_tested_verdict():
     assert s["verdict"] == "GATED" and s["verdict_tested"] == "PROVEN" and not s["avoid_proven"]
     assert F.make_call(0.9, s["verdict"], 0.5, s["avoid_proven"]) == ("NO CALL", "—")
     assert _gate("3m", {"verdict": "PROVEN"})["verdict"] == "PROVEN"
+
+
+def test_blend_engine_combines_both_models(market):
+    data, bench, _ = market
+    hz = F.HORIZONS["1m"]
+    feats = F.daily_features(data, bench)
+    fwd, ex = F.daily_labels(data, bench, None, hz)
+    p = F.long_panel(feats, F.RAW_DAILY, data.close.index, fwd, ex).dropna(subset=["excess", "fwd"])
+    m = F.BlendHorizonModel(0.5, max_iter=20).fit(p[F.DAILY_FEATURES], p["fwd"], p["excess"])
+    rows = p.xs(p.index.get_level_values(0)[-1], level=0, drop_level=False)
+    out = m.predict(rows[F.DAILY_FEATURES])
+    a = m.trees.predict(rows[F.DAILY_FEATURES])["p_beat_raw"].rank(pct=True)
+    b = m.linear.predict(rows[F.DAILY_FEATURES])["p_beat_raw"].rank(pct=True)
+    assert np.allclose(out["p_beat_raw"], 0.5 * a + 0.5 * b)
+    assert (out["q10"] <= out["q90"]).all()

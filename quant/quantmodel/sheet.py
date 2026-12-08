@@ -19,7 +19,12 @@ Writes output/upgrades/plan_latest.md and plan_latest.json. Five blocks:
 holdings.json (edit after you trade; path: output/upgrades/holdings.json):
 
     {"cash": 12450.0,
-     "positions": {"SONACOMS.NS": {"qty": 40, "avg_price": 961.2, "bought": "2026-12-09"}}}
+     "realized_this_fy": {"stcg": 0.0, "ltcg": 0.0},
+     "positions": {"SONACOMS.NS": {"lots": [{"date": "2026-12-09", "qty": 25, "cost": 961.2},
+                                            {"date": "2027-02-10", "qty": 15, "cost": 1003.5}]},
+                   "OFSS.NS": {"qty": 2, "avg_price": 9650.0, "bought": "2026-12-09"}}}
+
+Lots are sold first-in, first-out, each with its own holding period (`taxlots.py`).
 """
 
 from __future__ import annotations
@@ -41,6 +46,10 @@ STATE = UP_OUT / "sheet_state.json"
 REBAL_EVERY = 20                # trading days
 MISSING_MAX, DIFF_MAX = 0.02, 0.005
 LIMIT_BAND = 0.003
+# Trim to half size the day the crash-risk state starts, instead of at the next scheduled rebalance?
+# Tested 2013-2026 (tax-aware optimiser): 19.3% a year after tax vs 20.0%, max drawdown -37.9% vs
+# -37.1%, turnover 2.0x vs 1.8x: the state flickers, so trimming at once sells dips. Off.
+IMMEDIATE_CRASH_TRIM = False
 LABELS = {
     "mom_12_1": "12-1m momentum", "mom_6_1": "6-1m momentum", "mom_3_1": "3-1m momentum",
     "dist_52w_high": "near 52w high", "trend_200": "above 200d avg", "sma_50_200": "50d vs 200d avg",
@@ -64,20 +73,18 @@ class _Holdings:
         self.pos, self.px = pos, px
 
     def info(self, d):
-        out = {}
-        for t, p in self.pos.items():
-            price = float(self.px.get(t, np.nan))
-            gain = (price - p.get("avg_price", price)) / price if price > 0 else 0.0
-            days = (d - pd.Timestamp(p.get("bought", d))).days
-            out[t] = (gain, days)
-        return out
+        """Per stock: the gain and age of the lot a sale would consume first (FIFO)."""
+        from .taxlots import first_lot_state
+        return {t: first_lot_state(p, float(self.px.get(t, np.nan)), d) for t, p in self.pos.items()}
 
 
-def _load_holdings(capital: float | None) -> tuple[dict, float, bool]:
+def _load_holdings(capital: float | None) -> tuple[dict, float, bool, dict]:
+    from .taxlots import qty
     if HOLDINGS.exists():
         h = json.loads(HOLDINGS.read_text())
-        return h.get("positions", {}), float(h.get("cash", 0.0)), True
-    return {}, float(capital or 500_000), False
+        pos = {t: p for t, p in h.get("positions", {}).items() if qty(p) > 0}
+        return pos, float(h.get("cash", 0.0)), True, h.get("realized_this_fy", {})
+    return {}, float(capital or 500_000), False, {}
 
 
 def _checks(day, data, eligible: list[str]) -> dict:
@@ -202,8 +209,9 @@ def build_sheet(capital: float | None = None, force: bool = False, variant: str 
     # 1. Status
     chk = _checks(day, data, eligible)
     reg = _regime(bench, c, day)
-    positions, cash, have_h = _load_holdings(capital)
-    nav = cash + sum(p["qty"] * float(px.get(t, np.nan)) for t, p in positions.items() if np.isfinite(px.get(t, np.nan)))
+    from . import taxlots as TL
+    positions, cash, have_h, realized = _load_holdings(capital)
+    nav = cash + sum(TL.qty(p) * float(px.get(t, np.nan)) for t, p in positions.items() if np.isfinite(px.get(t, np.nan)))
     reasons = []
     if len(chk["missing"]) > MISSING_MAX * len(eligible):
         reasons.append(f"{len(chk['missing'])} eligible stocks have no close for {day.date()}")
@@ -218,7 +226,7 @@ def build_sheet(capital: float | None = None, force: bool = False, variant: str 
     due = due or force or not positions
 
     # News and exclusions
-    w_prev = {t: p["qty"] * float(px.get(t, 0)) / nav for t, p in positions.items()} if nav > 0 else {}
+    w_prev = {t: TL.qty(p) * float(px.get(t, 0)) / nav for t, p in positions.items()} if nav > 0 else {}
     caps, mult, flags = news.guardrails(set(eligible) | set(positions), w_prev, day)
     try:                                         # institutional block-sale overhang: no adding for 15 sessions
         from .deals import live_caps
@@ -244,42 +252,53 @@ def build_sheet(capital: float | None = None, force: bool = False, variant: str 
     ctx["exclude"] = exclude
     ctx["price_cap"] = 0.05 * nav
     target = pd.Series(dtype=float)
+    due_trim = False
     if status != "PAUSED" and due:
         target = C.target_opt(scores, day, ctx, w_prev, tax_aware=True, crash="half", caps=caps, alpha_mult=mult)
         target = target[target >= 0.005]
         target = target / target.sum() * (0.5 if status == "HALF-SIZE" else 1.0)
     elif not due:
         target = pd.Series(w_prev, dtype=float)
+        invested = float(target.sum())
+        if IMMEDIATE_CRASH_TRIM and status == "HALF-SIZE" and invested > 0.55:
+            # Entering the crash-risk state acts at once, not at the next scheduled rebalance:
+            # trim every position in proportion down to half the account (sales only).
+            target = target * (0.5 / invested)
+            due_trim = True
     vetoed = [t for t in positions if caps.get(t, 1) == 0.0]
     for t in vetoed:                                 # a veto acts even between rebalances
         target[t] = 0.0
     blotter, est_cost, est_tax, turnover = [], 0.0, 0.0, 0.0
-    st, lt = C.tax_rates(C._fy_end(day))
     zall = _size_neutral_z(scores, data, day, eligible)
     tiers = np.ceil(scores.reindex(eligible).rank(pct=True) * 10).clip(1, 10)
     for t in sorted(set(target.index) | set(positions)):
         price = float(px.get(t, np.nan))
         if not np.isfinite(price) or price <= 0:
             continue
-        held = positions.get(t, {}).get("qty", 0)
-        want = int(np.floor(float(target.get(t, 0.0)) * nav / price)) if (due or t in vetoed) else held
+        p = positions.get(t, {})
+        held = int(TL.qty(p))
+        want = int(np.floor(float(target.get(t, 0.0)) * nav / price)) if (due or due_trim or t in vetoed) else held
         dq = want - held
-        days = (day - pd.Timestamp(positions[t]["bought"])).days if t in positions and positions[t].get("bought") else None
-        avg = positions.get(t, {}).get("avg_price")
         note = []
-        if days is not None:
-            note.append(f"held {days}d")
-            if 300 <= days < 365 and avg and price > avg:
-                note.append(f"**tax cliff: {365 - days}d to the 12.5% rate**")
+        ls = TL.lots(p)
+        if ls:
+            note.append(f"oldest lot {(day - ls[0]['date']).days}d" + (f", {len(ls)} lots" if len(ls) > 1 else ""))
+            for left, g in TL.cliff_lots(p, price, day):
+                note.append(f"**tax cliff: a lot with ₹{g:,.0f} gain is {left}d from the 12.5% rate**")
         tax = 0.0
-        if dq < 0 and avg:
-            gain = (-dq) * (price - avg)
-            rate = lt if (days or 0) >= 365 else st
-            tax = max(gain, 0) * rate
-            note.append(f"{'LTCG' if (days or 0) >= 365 else 'STCG'} est. ₹{tax:,.0f}" if gain > 0 else "sale at a loss")
+        if dq < 0 and ls:
+            tax, st_res, lt_res = TL.sale_tax(p, -dq, price, day, realized)
+            parts = []
+            if st_res:
+                parts.append(f"short-term {'gain' if st_res > 0 else 'loss'} ₹{abs(st_res):,.0f}")
+            if lt_res:
+                parts.append(f"long-term {'gain' if lt_res > 0 else 'loss'} ₹{abs(lt_res):,.0f}")
+            note.append(", ".join(parts) + f"; extra tax this year ₹{tax:,.0f} (FIFO, cess, exemption)")
         action = ("BUY" if held == 0 else "ADD") if dq > 0 else ("SELL" if want == 0 and held > 0 else "TRIM") if dq < 0 else "HOLD"
         if t in vetoed:
             action, note = "SELL", note + ["news veto"]
+        elif due_trim and dq < 0:
+            note = note + ["crash-risk trim to half size"]
         cost = abs(dq) * price * C.COST + (C.DP_CHARGE if dq < 0 else 0.0)
         est_cost += cost if dq else 0.0
         est_tax += tax
@@ -330,7 +349,9 @@ def build_sheet(capital: float | None = None, force: bool = False, variant: str 
     del size_pos
 
     # Write
+    ideas = TL.harvest_ideas(positions, px, day, realized, C.COST, C.DP_CHARGE) if have_h else []
     stamp = {"date": str(day.date()), "status": status, "reasons": reasons, "rebalance_due": bool(due),
+             "crash_trim": bool(due_trim), "tax_ideas": ideas, "realized_this_fy": realized,
              "last_rebalance": str(last_reb.date()) if last_reb is not None else None,
              "next_rebalance": str(next_reb.date()) if next_reb is not None else None,
              "nav": nav, "cash": cash, "holdings_file": have_h, "regime": reg,
@@ -379,7 +400,9 @@ def _beta(w: pd.Series, rets: pd.DataFrame, bench: pd.Series, day) -> float:
 
 def _markdown(s: dict, blot: pd.DataFrame, drivers: dict, rc: pd.Series, guard, score_lines) -> str:
     reg, chk = s["regime"], s["checks"]
-    sleeve = {"ACTIVE": "100% of the sleeve", "HALF-SIZE": "50% (crash-risk state: half waits in NIFTYBEES)",
+    sleeve = {"ACTIVE": "100% of the sleeve",
+              "HALF-SIZE": "50% at the next rebalance (crash-risk state: half waits in NIFTYBEES; trimming at once "
+                           "tested worse)",
               "PAUSED": "no changes: fix the data problems first"}[s["status"]]
     nse = (f"Yahoo vs NSE bhavcopy max difference {chk['max_diff']:.2%}, {len(chk['mismatch'])} excluded"
            if chk["nse_checked"] else "NSE bhavcopy not available yet (cross-check not done)")
@@ -419,6 +442,9 @@ def _markdown(s: dict, blot: pd.DataFrame, drivers: dict, rc: pd.Series, guard, 
         L.append("")
         L.append(f"Sell first, then buy. Limit band ±{LIMIT_BAND:.1%} around the last close; check the 09:46 tracker "
                  "snapshot before buying a stock that opens far from it.")
+    if s.get("tax_ideas"):
+        L += ["", "**Tax ideas** (optional; no wash-sale rule in India, but check with your tax adviser):"]
+        L += [f"- {x}" for x in s["tax_ideas"]]
     held = blot[(blot["qty"] == 0) & (blot["target_qty"] > 0)] if len(blot) else blot
     if len(held):
         L += ["", f"Unchanged: {', '.join(t.replace('.NS', '') for t in held['ticker'])}."]

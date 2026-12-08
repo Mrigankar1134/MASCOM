@@ -89,6 +89,7 @@ HORIZONS: dict[str, Horizon] = {
     "1w": Horizon("1w", "1 week", 5, "cc", 21, 2, 1, 8, 4, 2),
     "1m": Horizon("1m", "1 month", 21, "cc", 63, 5, 5, 8, 4, 5),
     "3m": Horizon("3m", "3 months", 63, "cc", 63, 5, 5, 8, 4, 5),
+    "6m": Horizon("6m", "6 months", 126, "cc", 63, 5, 5, 10, 4, 10),
     "1y": Horizon("1y", "1 year", 252, "cc", 126, 10, 5, 10, 5, 10),
 }
 DAILY_ORDER = ["next_session", "1d", "1w", "1m", "3m", "1y"]

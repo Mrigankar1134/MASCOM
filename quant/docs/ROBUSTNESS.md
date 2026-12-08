@@ -368,3 +368,32 @@ already price these macro moves within the session, so there is no lead to captu
 
 The longer window spans both trending and reverting stretches. Weighting recent sessions keeps it
 current.
+
+## Execution and tax mechanics (round 3b)
+
+| Change | Test | Result | Status |
+|---|---|---|---|
+| Tax lots, first in first out, each with its own holding period; ₹1.25 lakh long-term exemption; 4% cess; loss set-off; harvesting ideas | Unit tests (`tests/test_taxlots.py`) | The sheet's tax estimates and cliff flags are per lot and marginal to the year so far | **Adopted** |
+| Trim to half size the day the crash-risk state starts | 2013-2026, the plan as run | 19.3% after tax vs 20.0%; max drawdown −37.9% vs −37.1%; turnover 2.0x vs 1.8x | Rejected: the state flickers, so trimming at once sells dips |
+| 63-day + 126-day target blend | 682 dates; selection and the after-tax plan | Size-neutral +2.27% vs +2.20% a quarter; plan 19.8% vs 20.0% after tax | Rejected: the two targets rank almost identically |
+| Completed bars only | Unit test | A 09:46 run never stores or uses the half-formed 09:45 bar | **Adopted** |
+| Gap-up buy timing | Unit test | A stock that opens more than 1.5 ATR up gets a capped limit (previous close + 0.5 ATR); waiting is reserved for intraday rallies | **Adopted** |
+
+**Optimiser units.** The covariance is estimated from the last 252 days of daily returns and
+multiplied by 20. The expected return uses the 20-day volatility from that same matrix. Risk,
+return and the per-trade cost are therefore all in 20-day (one rebalance) units. The 252 days is
+the estimation window, not the horizon.
+
+## Next data steps under way
+
+* **ROE and cash backing.** The September and March results files contain equity (at the
+  reporting date) and year-to-date operating cash flow and profit; 466 of the first 1,424 cached
+  files have them. The parser now reads them. ROE (trailing profit / equity) and CFO / profit
+  (not for financials) join the quality-value score after a re-parse of the cached files.
+* **Point-in-time universe.** `pit-collect` downloads NSE's daily bhavcopy since 2013, keeping:
+  * series EQ with company ISINs (INE...) only, which drops ETFs that also trade as EQ;
+  * rows keyed on ISIN across the legacy and UDiFF formats;
+  * NSE's delisted list.
+
+  Returns use NSE's previous close, which is already adjusted for splits and bonuses on the
+  ex-date. `pit-universe` reports how much of each year's top 100 is missing from today's list.

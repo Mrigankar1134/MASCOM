@@ -108,12 +108,14 @@ TAG = re.compile(r"<in-[a-z\-]+:([A-Za-z0-9]+)\b[^>]*contextRef=\"([^\"]+)\"[^>]
 
 
 def xbrl_values(text: str) -> dict[str, float]:
-    """Numeric facts of the current quarter (context 'OneD') and the reporting date ('OneI')."""
+    """Numeric facts of the current quarter (context 'OneD'), the reporting date ('OneI'), and the
+    year to date ('FourD', stored as 'Tag@ytd'; the cash-flow statement is year to date)."""
     out = {}
     for tag, ctx, val in TAG.findall(text or ""):
-        if ctx in ("OneD", "OneI") and tag not in out:
+        key = tag if ctx in ("OneD", "OneI") else f"{tag}@ytd" if ctx == "FourD" else None
+        if key and key not in out:
             try:
-                out[tag] = float(val)
+                out[key] = float(val)
             except ValueError:
                 continue
     return out

@@ -263,8 +263,8 @@ def fig_plan():
     box(d, 0, h - 110, bw, 44, "Eligible stocks", "the 100 most traded today (63-day traded value)", C_DATA)
     arrow(d, [(bw / 2, h - 50), (bw / 2, h - 66)])
     ins = [("Expected return", "alpha = IC 0.05 × volatility × score z-value"),
-           ("Risk model", "Ledoit-Wolf shrunk covariance, last 252 days"),
-           ("Your holdings", "holdings.json: shares, cost, purchase date")]
+           ("Risk model", "Ledoit-Wolf covariance from 252 days, scaled to 20 days"),
+           ("Your holdings", "holdings.json: tax lots (FIFO), cost, date")]
     cx = bw + 26
     iw = 142
     for i, (t, s) in enumerate(ins):
@@ -298,7 +298,7 @@ def fig_sheet():
     lw = 150
     ins = [("Data gate", "closes present; Yahoo vs NSE bhavcopy ≤ 0.5%; price bands; ASM/GSM lists", C_CHECK),
            ("Regime gate", "NIFTY < 200-day avg AND 20-day vol > 80th pctile → crash-risk state", C_CHECK),
-           ("News gate", "HARD_VETO → cap 0; severe negative filing → no adding, half alpha", C_CHECK),
+           ("News and deals gate", "HARD_VETO or a large institutional sale → no adding; other filings flagged", C_CHECK),
            ("Holdings", "holdings.json: shares, cost, date → current weights and tax state", C_DATA),
            ("Model stability", "Ridge coefficients vs last run: sign flips, size", C_CHECK)]
     for i, (t, sub, pal) in enumerate(ins):
@@ -311,7 +311,7 @@ def fig_sheet():
     ox = mx + 44
     ow = w - ox
     box(d, ox, h - 64, ow, 58, "Status", "PAUSED if data or model checks fail · HALF-SIZE in the crash-risk state · "
-        "otherwise ACTIVE; rebalance only every 20 trading days (a news veto acts at once)", C_MODEL)
+        "otherwise ACTIVE; rebalance every 20 trading days; FIFO tax lots and harvesting ideas", C_MODEL)
     box(d, ox, h - 134, ow, 58, "Optimiser → whole-share orders", "tax-aware selling, news caps, stocks under 5% "
         "of the account; BUY / ADD / TRIM / SELL with limit band, tax notes, cost", C_MODEL)
     arrow(d, [(ox + ow / 2, h - 64), (ox + ow / 2, h - 76)])
@@ -766,8 +766,15 @@ def build():
                "and a size-neutral z-score, because raw probabilities suggest false precision.",
                "<b>Drivers by feature group</b> (momentum, volatility, reversal...), since correlated features "
                "get offsetting weights in Ridge and single features would mislead.",
-               "<b>Tax cliffs.</b> A winner held 300-364 days is flagged with the days left to the 12.5% rate, and "
-               "the optimiser charges extra for selling it.",
+               "<b>Tax lots.</b> holdings.json can hold several lots per stock; sales are first-in, first-out and "
+               "each lot keeps its own date. Tax estimates are marginal to the year so far (realised results in "
+               "holdings.json), with the ₹1.25 lakh long-term exemption, loss set-off and 4% cess.",
+               "<b>Tax cliffs and harvesting.</b> A profitable lot held 300-364 days is flagged with the days "
+               "left to the 12.5% rate, and the optimiser charges extra for selling it. When gains have been "
+               "realised, the sheet suggests selling and buying back short-term losers; from January, it "
+               "suggests using any unused long-term exemption.",
+               "<b>Crash-risk state.</b> Half size applies at the next rebalance. Trimming the day the state "
+               "starts was tested and did worse (19.3% vs 20.0% after tax), because the state flickers.",
                "<b>holdings.json</b> is the single source of truth for what you own. Update it after trading; the "
                "live scorecard tracks its value against NIFTYBEES, the Momentum 30 ETF and an equal-weight "
                "basket.",
@@ -841,9 +848,12 @@ def build():
                "<b>Corporate actions.</b> Broker bars are not adjusted for splits, bonuses or demergers. Each "
                "session's last bar is compared with Yahoo's adjusted close, and wherever that ratio steps by more "
                "than 4%, the earlier bars are rescaled.",
-               "<b>Plan timing.</b> Each snapshot checks the sheet's pending buys. A stock more than 1.5 ATR above "
-               "VWAP with an intraday rank of 5 or lower is marked 'wait for the afternoon'; if its rank is strong, "
-               "'buy half now, half later'.",
+               "<b>Plan timing.</b> Each snapshot checks the sheet's pending buys. A stock that opened more than "
+               "1.5 ATR up gets a capped limit at the previous close + 0.5 ATR (it fills only if the gap fades). A "
+               "stock that rallied intraday to more than 1.5 ATR above VWAP with an intraday rank of 5 or lower is "
+               "marked 'wait for the afternoon'; with a strong rank, 'buy half now, half later'.",
+               "<b>Completed bars only.</b> A 09:46 run drops the half-formed 09:45 bar before it reaches features, "
+               "labels or the bar store.",
                "<b>Filings.</b> Each snapshot row records whether the stock has a fresh material filing, so "
                "news-driven moves can be separated from the rest.",
            ]),
@@ -892,6 +902,10 @@ def build():
                 "change; ranked within sector)", "0.75 v3 + 0.25 quality, 3m and 1m",
                 "Pending (data downloading)", "Adopted only if both horizons improve with no sector tilt > 3 pts"],
                ["Intraday sector-relative features", "Tracker walk-forward", "Pending", "See section 10"],
+               ["63-day + 126-day target blend", "Selection and the after-tax plan",
+                "+2.27% vs +2.20% a quarter; plan 19.8% vs 20.0% after tax", "Rejected"],
+               ["Immediate crash-risk trim", "The plan as run, 2013-2026", "19.3% vs 20.0% after tax; deeper "
+                "drawdown", "Rejected"],
            ], [52 * mm, 34 * mm, 50 * mm, cw - 136 * mm]),
            Spacer(1, 6),
            P("What this adds up to: the 3-month engine is a disciplined momentum-plus tilt within liquid Indian "
@@ -951,6 +965,8 @@ def build():
                ["news-backfill / news-reclassify / news-study", "Filing history; re-apply rules; event study"],
                ["deals-collect / deals-study", "Bulk and block deals; overhang event study"],
                ["fund-collect / fund-test", "Quarterly results and shareholding from NSE; quality-value test"],
+               ["pit-collect / pit-universe", "Daily bhavcopy archive; point-in-time top-N and the survivorship gap"],
+               ["horizon-blend", "63-day vs 126-day targets, as selection and as the after-tax plan"],
                ["robustness", "Factor alpha, probability of backtest overfitting, deflated Sharpe"],
                ["intraday-collect --source upstox", "Grows the 5-minute bar store"],
                ["intraday-test", "Walk-forward test of the intraday setups"],
@@ -977,9 +993,10 @@ def build():
                "<b>Costs and size.</b> The plan holds 30-40 stocks. With ₹10,000, most cannot be bought in whole "
                "shares, and per-stock depository charges would take 5-6%. From about ₹3 lakh it works almost as "
                "well as with unlimited money.",
-               "<b>Next data steps.</b> ROE and accruals need the half-yearly and annual filings (balance sheet and "
-               "cash flow). A point-in-time universe can be rebuilt from NSE's daily bhavcopy archive, which "
-               "includes stocks later delisted; this would remove most of the survivorship bias.",
+               "<b>Next data steps (under way).</b> ROE and cash backing from the September and March filings "
+               "(parser ready; the files are cached). A point-in-time universe from NSE's daily bhavcopy archive "
+               "since 2013: equities only (ETFs dropped by ISIN), keyed on ISIN, delisted stocks included. "
+               "Re-running the plan on it will remove most of the survivorship bias.",
                "<b>The benchmark to beat is a momentum index fund.</b> After tax, the plan has not clearly beaten "
                "one. Price-only research is frozen at v3; the next real improvements need point-in-time index "
                "membership and quality fundamentals, and the news features' forward record.",

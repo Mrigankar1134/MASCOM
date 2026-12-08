@@ -196,7 +196,7 @@ def cmd_report(args) -> None:
 
 def add_commands(sub) -> None:
     r = sub.add_parser("upgrade-run", help="walk-forward for each model-upgrade variant (slow)")
-    r.add_argument("--horizon", default="3m", choices=["1m", "3m"])
+    r.add_argument("--horizon", default="3m", choices=["1m", "3m", "6m"])
     r.add_argument("--variants", default=None)
     r.set_defaults(func=cmd_run)
     p = sub.add_parser("upgrade-report", help="compare the model-upgrade variants")

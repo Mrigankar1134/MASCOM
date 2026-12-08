@@ -108,3 +108,21 @@ def test_multi_day_uses_one_observation_per_day(monkeypatch):
     out = TR.multi_day(rec)
     assert int(out["summary"]["days"].iloc[0]) == rec["date"].nunique() == 10
     assert set(out["by_time"].index) <= {TR._snap_time(m) for m in TR.SNAP_MIN}
+
+
+def test_partial_bar_is_dropped():
+    import pandas as pd
+
+    from quantmodel.tracker import completed_only
+    idx = pd.date_range("2026-12-09 09:15", periods=8, freq="5min")     # 09:15 ... 09:50
+    live = {"close": pd.DataFrame({"A": range(8)}, index=idx)}
+    out = completed_only(live, pd.Timestamp("2026-12-09 09:46"))
+    assert out["close"].index[-1] == pd.Timestamp("2026-12-09 09:40")  # the 09:45 bar is still forming
+
+
+def test_gap_up_gets_a_capped_limit():
+    from quantmodel.tracker import timing_advice
+    a = timing_advice(gap_atr=2.0, k_atr=0.3, tier=8, price=104.0, gap=0.04, dso=0.0, atr=0.02)
+    assert a.startswith("gap-up: limit at ₹101.00")
+    assert timing_advice(0.2, 2.0, 3, 100.0, 0.0, 0.03, 0.015).startswith("wait for the afternoon")
+    assert timing_advice(0.2, 0.5, 3, 100.0, 0.0, 0.01, 0.015) == "fine to buy"

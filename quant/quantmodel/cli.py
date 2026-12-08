@@ -363,6 +363,8 @@ def main(argv: list[str] | None = None) -> None:
     add_deals(sub)
     from .fundamentals_pit import add_commands as add_fund
     add_fund(sub)
+    from .pituniverse import add_commands as add_pit
+    add_pit(sub)
 
     args = p.parse_args(argv)
     args.func(args)

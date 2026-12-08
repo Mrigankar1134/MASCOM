@@ -531,11 +531,19 @@ def report_all() -> str:
 # Commands
 # --------------------------------------------------------------------------- #
 
+def completed_only(live: dict, now: pd.Timestamp, minutes: int = 5) -> dict:
+    """Drop any bar that has not finished by `now` (a 09:46 run sees the 09:45 bar half-formed),
+    so no partial bar reaches features, labels or the bar store."""
+    keep = live["close"].index + pd.Timedelta(minutes=minutes) <= now
+    return {f: v.loc[keep] for f, v in live.items()}
+
+
 def _live_bars(source: str) -> dict:
     if source in ("combined", "auto"):
         from . import livefeed
         fetch = livefeed.today_bars if source == "combined" else livefeed.today_bars_auto
         live, stats = fetch(I.universe() + [I.INDEX])
+        live = completed_only(live, pd.Timestamp.now("Asia/Kolkata").tz_localize(None))
         msg = livefeed.describe(stats)
         print(msg + "\n")
         _log_sources(stats)
@@ -548,7 +556,7 @@ def _live_bars(source: str) -> dict:
         from .fyers import today_bars
     else:
         return I.collect()
-    live = today_bars(I.universe() + [I.INDEX])
+    live = completed_only(today_bars(I.universe() + [I.INDEX]), pd.Timestamp.now("Asia/Kolkata").tz_localize(None))
     if live["close"].empty:
         raise SystemExit("No bars today: the market is closed.")
     return I.adjust_corporate_actions(I.merge_into_store(live))
@@ -599,6 +607,24 @@ def cmd_snapshot(args) -> None:
     print(f"\nRecorded to {_ledger(today)}. Tracking only; not trade calls.")
 
 
+def timing_advice(gap_atr, k_atr, tier, price, gap, dso, atr) -> str:
+    """Buy timing for a pending plan order.
+
+    * Gapped up more than 1.5 ATR at the open (often a fresh catalyst that can trend all day):
+      do not wait blindly; place a capped limit at the previous close + 0.5 ATR, which fills only
+      if the gap fades.
+    * Rallied intraday to more than 1.5 ATR above VWAP with a weak intraday rank: wait for the
+      afternoon; with a strong rank, buy half now and half later.
+    """
+    if np.isfinite(gap_atr) and gap_atr > 1.5 and np.isfinite(price):
+        prev = price / ((1 + dso) * (1 + gap))
+        return f"gap-up: limit at ₹{prev * (1 + 0.5 * atr):,.2f} (previous close + 0.5 ATR), fills only if the gap fades"
+    if np.isfinite(k_atr) and k_atr > 1.5:
+        return ("wait for the afternoon: extended above VWAP with a weak intraday rank" if (tier or 10) <= 5
+                else "extended but strong: buy half now, half later")
+    return "fine to buy"
+
+
 def _filings_today(day: pd.Timestamp, now: pd.Timestamp, tickers: set) -> pd.Series:
     """Per stock: a material NSE filing (not routine) that can act on this session and was
     published before now, so news-driven moves can be separated from the rest."""
@@ -629,17 +655,15 @@ def _plan_timing(pred: pd.DataFrame, rows: pd.DataFrame) -> None:
         t = o["ticker"]
         if t not in p.index:
             continue
-        stretch = float(v.loc[t, "vwap_dist"]) if "vwap_dist" in v and t in v.index else np.nan
-        atr = float(v.loc[t, "atr_pct"]) if "atr_pct" in v and t in v.index else np.nan
-        k_atr = stretch / atr if np.isfinite(stretch) and np.isfinite(atr) and atr > 0 else np.nan
+        g = lambda c: float(v.loc[t, c]) if c in v and t in v.index else np.nan  # noqa: E731
+        stretch, atr, gap, dso, price = g("vwap_dist"), g("atr_pct"), g("gap"), g("dso"), g("price")
+        ok = np.isfinite(atr) and atr > 0
+        k_atr = stretch / atr if ok and np.isfinite(stretch) else np.nan
+        gap_atr = gap / atr if ok and np.isfinite(gap) else np.nan
         tier = int(np.ceil(p["pclose_c"].rank(pct=True)[t] * 10)) if "pclose_c" in p else None
-        if np.isfinite(k_atr) and k_atr > 1.5 and (tier or 10) <= 5:
-            advice = "wait for the afternoon: extended above VWAP with a weak intraday rank"
-        elif np.isfinite(k_atr) and k_atr > 1.5:
-            advice = "extended but strong: buy half now, half later"
-        else:
-            advice = "fine to buy"
-        lines.append(f"{t.replace('.NS', '')} (to-close tier {tier}, {k_atr:+.1f} ATR vs VWAP: {advice})")
+        advice = timing_advice(gap_atr, k_atr, tier, price, gap, dso, atr)
+        lines.append(f"{t.replace('.NS', '')} (to-close tier {tier}, gap {gap_atr:+.1f} ATR, "
+                     f"{k_atr:+.1f} ATR vs VWAP: {advice})")
     if lines:
         print("\nPlan buys, timing check: " + "; ".join(lines))
 

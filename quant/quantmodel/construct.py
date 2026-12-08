@@ -283,7 +283,8 @@ def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0,
 
 
 def run(oos: pd.DataFrame, data, bench: pd.Series, sectors: dict, target_fn, tax: bool = True,
-        every: int = 20, capital: float | None = None, start=None, liquidate: bool = True, **kw) -> dict:
+        every: int = 20, capital: float | None = None, start=None, liquidate: bool = True,
+        crash_immediate: bool = False, **kw) -> dict:
     ctx = _context(data, sectors)
     ctx["crash"] = crash_flag(bench).reindex(data.close.index).fillna(False)
     if start is not None:
@@ -305,6 +306,11 @@ def run(oos: pd.DataFrame, data, bench: pd.Series, sectors: dict, target_fn, tax
         if fy != prev_fy:
             acct.year_end(prev_fy)
             prev_fy = fy
+        if crash_immediate and d not in rebal and bool(ctx["crash"].get(d, False)):
+            V = acct.value()
+            inv = sum(acct.h.values()) / V if V > 0 else 0.0
+            if inv > 0.55:                    # the crash-risk state trims at once, not at the next rebalance
+                acct.rebalance(pd.Series({t: v / V * 0.5 / inv for t, v in acct.h.items()}), d)
         if d in rebal:
             V = acct.value()
             held = {t: v / V for t, v in acct.h.items()}
@@ -545,3 +551,53 @@ def add_commands(sub) -> None:
     f.add_argument("--variant", default="v3")
     f.add_argument("--horizon", default="3m")
     f.set_defaults(func=cmd_fine_tune)
+    hb = sub.add_parser("horizon-blend", help="63-day vs 126-day targets vs their blend, incl. the after-tax plan")
+    hb.add_argument("--variant", default="v3")
+    hb.set_defaults(func=lambda a: print(horizon_blend_test(a.variant)))
+
+
+def horizon_blend_test(variant: str = "v3") -> str:
+    """63-day vs 126-day targets vs a 50/50 blend of their within-date z-scores, measured as stock
+    selection and as the after-tax portfolio the plan actually runs (tax-aware, crash guard)."""
+    from scipy.stats import norm
+
+    from . import forecast as F
+    from .audit import selection
+    from .metrics import perf_stats
+    from .upgrades import _size_neutral
+    o3 = pd.read_pickle(UP_OUT / f"oos_3m_{variant}.pkl")
+    o6 = pd.read_pickle(UP_OUT / f"oos_6m_{variant}.pkl")
+    common = o3.index.intersection(o6.index)
+    o3, o6 = o3.loc[common], o6.loc[common]
+    z = lambda o: o.groupby(level=0)["p_beat_raw"].transform(  # noqa: E731
+        lambda s: norm.ppf(s.rank(pct=True).clip(0.005, 0.995)))
+    scores = {"63-day target (current)": z(o3), "126-day target": z(o6), "50/50 blend": 0.5 * z(o3) + 0.5 * z(o6)}
+    L = [f"# 63-day vs 126-day targets ({variant}, {common.get_level_values(0).nunique()} dates from "
+         f"{common.get_level_values(0).min().date()})", "",
+         "| Score | 3-month: IC (t) | 3-month size-neutral top fifth (t) | 6-month: IC (t) | "
+         "6-month size-neutral top fifth (t) |", "|---|---|---|---|---|"]
+    for name, sc in scores.items():
+        r = []
+        for o, key in ((o3, "3m"), (o6, "6m")):
+            x = o.assign(p_beat_raw=sc)
+            m = selection(x, F.HORIZONS[key], 0.004)
+            sn = selection(_size_neutral(x), F.HORIZONS[key], 0.004)
+            r.append(f"{m['ic']:+.3f} ({m['ic_t']:.1f}) | {sn['top_vs_avg']:+.2%} ({sn['top_vs_avg_t']:.1f})")
+        L.append(f"| {name} | " + " | ".join(r) + " |")
+    from .forecast_cli import load_daily
+    sp = _spec(variant, "3m")
+    data, bc, _, uni = load_daily(sp["universe"])
+    L += ["", "Portfolio the plan runs (tax-aware optimiser, crash guard; 0.20% a side; taxed, sold at the end):", "",
+          "| Score | Before tax | After tax | Sharpe | Max drawdown | Turnover |", "|---|---|---|---|---|---|"]
+    for name, sc in scores.items():
+        oo = o3.assign(p_beat_raw=sc)
+        kw = dict(tax_aware=True, crash="half")
+        pre = run(oo, data, bc, dict(uni.sectors), target_opt, tax=False, **kw)
+        post = run(oo, data, bc, dict(uni.sectors), target_opt, tax=True, **kw)
+        a = perf_stats(pre["returns"])
+        L.append(f"| {name} | {_cagr(pre['returns']):+.1%} | {_cagr(post['returns']):+.1%} | {a['Sharpe']:.2f} | "
+                 f"{a['MaxDrawdown']:.1%} | {pre['turnover']:.1f}x |")
+        _log(f"{name} done")
+    text = "\n".join(L)
+    (UP_OUT / f"horizon_blend_{variant}.md").write_text(text)
+    return text

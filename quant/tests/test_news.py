@@ -77,3 +77,19 @@ def test_deal_size_in_raw_units_across_a_later_split():
     assert len(ev) == 1
     assert abs(ev["size_pct"].iloc[0] + 0.0098) < 1e-6           # -1% of market cap (490 vs 500), not -0.2%
     assert abs(ev["discount"].iloc[0] + 0.02) < 1e-9
+
+
+def test_bhavcopy_parse_keeps_company_equities_only():
+    import io
+    import zipfile
+
+    from quantmodel.pituniverse import parse
+    csv = ("SYMBOL,SERIES,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP,TOTALTRADES,ISIN\n"
+           "SAIL,EQ,100,101,99,100.5,100.5,99,1000,100500,02-JAN-2020,10,INE114A01011\n"
+           "NIFTYBEES,EQ,150,151,149,150,150,149,5000,750000,02-JAN-2020,50,INF204KB14I2\n"
+           "ABC,BE,10,10,10,10,10,10,5,50,02-JAN-2020,1,INE000A01010\n")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("cm02JAN2020bhav.csv", csv)
+    df = parse(buf.getvalue())
+    assert list(df["symbol"]) == ["SAIL"] and df["isin"].iloc[0] == "INE114A01011"

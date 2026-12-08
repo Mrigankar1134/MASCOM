@@ -12,10 +12,11 @@ else standalone. Measures, all from the quarterly statements:
 * margin change: trailing-four-quarter net margin minus the same a year earlier;
 * profit growth: trailing-four-quarter profit vs a year earlier (capped at +/-100%);
 * promoter holding change over the last two shareholding filings (a rising or steady promoter
-  stake is the better sign; pledges are current-only and shown as a live flag).
-
-Not available from quarterly filings: equity (for ROE) and cash flow (for accruals). Those come
-from half-yearly and annual filings and are a later step.
+  stake is the better sign; pledges are current-only and shown as a live flag);
+* ROE: trailing-four-quarter profit / equity attributable to owners (equity is reported in the
+  September and March filings, and carried forward between them);
+* cash backing (accruals): year-to-date operating cash flow / year-to-date profit, from the same
+  half-year and year filings (not for financials, whose cash flow means something else).
 """
 
 from __future__ import annotations
@@ -48,7 +49,12 @@ def _facts(v: dict, bank: bool) -> dict:
         own = g("ProfitOrLossAttributableToOwnersOfParent")
         pat = own if np.isfinite(own) else pat
     paid, face = g("PaidUpValueOfEquityShareCapital"), g("FaceValueOfEquityShareCapital")
-    return {"revenue": revenue, "pat": pat, "shares": paid / face if face and face > 0 else np.nan}
+    # Balance sheet and cash flow: only in the half-year (Sep) and year (Mar) filings
+    equity = g("EquityAttributableToOwnersOfParent", "Equity", "EquityAttributableToEquityHoldersOfParent")
+    cfo_ytd = np.nan if bank else g("CashFlowsFromUsedInOperatingActivities@ytd")
+    pat_ytd = g("ProfitLossForPeriod@ytd", "ProfitLossForThePeriod@ytd")
+    return {"revenue": revenue, "pat": pat, "shares": paid / face if face and face > 0 else np.nan,
+            "equity": equity, "cfo_ytd": cfo_ytd, "pat_ytd": pat_ytd}
 
 
 def collect(tickers: list[str], start: str = "2015-01-01") -> None:
@@ -120,6 +126,12 @@ def _load(sym: str) -> pd.DataFrame | None:
     df["margin4"] = df["pat4"] / df["rev4"]
     df["margin_chg"] = df["margin4"] - df["margin4"].shift(4)
     df["growth"] = (df["pat4"] / df["pat4"].shift(4).abs() - 1).clip(-1, 1)
+    for c in ("equity", "cfo_ytd", "pat_ytd"):
+        if c not in df:
+            df[c] = np.nan
+    eq = df["equity"].where(df["equity"] > 0).ffill(limit=2)          # half-yearly, carried forward
+    df["roe"] = (df["pat4"] / eq).clip(-1, 1)
+    df["cfo_pat"] = (df["cfo_ytd"] / df["pat_ytd"].where(df["pat_ytd"] > 0)).clip(-2, 3)  # accruals: high = cash-backed
     return df
 
 
@@ -158,7 +170,7 @@ def split_factor_panel(tickers: list[str], dates: pd.DatetimeIndex) -> pd.DataFr
 
 
 def panels(tickers: list[str], dates: pd.DatetimeIndex, close: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    out = {k: {} for k in ("earnings_yield", "margin_chg", "growth", "promoter_chg")}
+    out = {k: {} for k in ("earnings_yield", "margin_chg", "growth", "promoter_chg", "roe", "cfo_pat")}
     for t in tickers:
         sym = t.removesuffix(".NS")
         df = _load(sym)
@@ -167,6 +179,8 @@ def panels(tickers: list[str], dates: pd.DatetimeIndex, close: pd.DataFrame) -> 
             out["earnings_yield"][t] = pat4 / (sh * close[t].reindex(dates))
             out["margin_chg"][t] = _asof(df, "margin_chg", dates)
             out["growth"][t] = _asof(df, "growth", dates)
+            out["roe"][t] = _asof(df, "roe", dates)
+            out["cfo_pat"][t] = _asof(df, "cfo_pat", dates)
         p = DIR / f"shp_{sym}.csv"
         if p.exists():
             s = pd.read_csv(p, parse_dates=["date", "broadcast"]).sort_values("date")
@@ -207,7 +221,7 @@ def quality_value(tickers, dates, close, sectors: dict | None = None) -> pd.Data
     pn = panels(tickers, dates, close)
     zs = []
     for k, df in pn.items():
-        if k in ("margin_chg", "growth"):
+        if k in ("margin_chg", "growth", "cfo_pat"):
             df = df.copy()
             df[fin] = np.nan
         zs.append(_within_sector_z(df, sec))

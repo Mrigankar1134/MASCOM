@@ -40,27 +40,37 @@ OUT = FC_OUT.parent / "news"
 CLASSES = ("HARD_VETO", "CATALYST_NEG", "CATALYST_POS", "EARNINGS", "MATERIAL", "ROUTINE", "OTHER")
 
 RULES: list[tuple[str, str, float, str]] = [
-    # (class, regex on lower-cased subject + text, sentiment, severity)
+    # (class, regex on lower-cased subject + text, sentiment, severity). First match wins.
+    # Tightened after reading samples (8 Dec 2026): standard Reg 30 litigation disclosures, debt-security
+    # suspensions, foreign-exchange delistings, borrowers' frauds or insolvencies, subsidiaries' strike-offs
+    # and union strike notices are routine for large caps and are excluded first.
     ("ROUTINE", r"trading window|newspaper|news paper|copy of (the )?advertisement|postal ballot|loss of share|"
                 r"duplicate share|share certificate|compliance certificate|74\s*\(5\)|annual general meeting|"
-                r"\bagm\b|book closure|e-voting|change in (the )?registrar|investor grievance", 0.0, "LOW"),
-    ("HARD_VETO", r"show cause|sebi.{0,40}(order|investigation|probe|penalt)|resignation of (the )?(statutory )?auditor|"
-                  r"auditor.{0,20}resign|\bfraud\b|default in (re)?payment|\bdefault(ed)?\b.{0,30}(loan|interest|"
-                  r"debenture|ncd)|insolvency|\bcirp\b|\bnclt\b.{0,40}(admit|initiat)|income tax search|\bsearch\b.{0,30}"
-                  r"(premises|operation)|\braid\b|invocation of pledge|pledge.{0,20}invoked|delist|suspension of trading",
+                r"\bagm\b|book closure|e-voting|change in (the )?registrar|investor grievance|"
+                r"pendency of litigation|settlement of litigation|strike.?off|struck off|dissolution of|"
+                r"(ncds?|non.?convertible|debentures?|bonds?|commercial paper|warrants|partly paid)\b.{0,80}suspen|"
+                r"suspen.{0,80}(ncds?|non.?convertible|debentures?|bonds?|commercial paper|warrants|partly paid)\b|"
+                r"delist.{0,60}(calcutta|london|luxembourg|singapore|nyse|nasdaq|gdr|adr)|"
+                r"(calcutta|london|luxembourg|singapore|gdr|adr).{0,60}delist|"
+                r"borrowal fraud|borrower|resolution plan|against m/s|notice of strike|e-way bill", 0.0, "LOW"),
+    ("HARD_VETO", r"resignation of (the )?(statutory )?auditor|statutory auditor.{0,20}resign|"
+                  r"sebi.{0,15}(order|show cause|interim order)|show cause notice.{0,40}sebi|"
+                  r"fraud (by|at|in) the company|forensic audit|default in (re)?payment of (interest|principal)|"
+                  r"income tax (search|survey)|search (and|&) seizure|\braid\b|invocation of pledge|"
+                  r"pledge.{0,20}invoked|suspension of trading in (the )?equity shares|voluntary delisting of (the )?equity",
      -1.0, "HIGH"),
     ("EARNINGS", r"financial result|quarterly result|audited result|unaudited result|results for the (quarter|year)",
      0.0, "MEDIUM"),
-    ("MATERIAL", r"warning letter|import alert|form 483|plant.{0,30}(shut|fire|closure|accident)|fire at|"
-                 r"credit rating.{0,40}downgrad|downgrad|penalty|adverse|litigation|strike|lock.?out|"
+    ("MATERIAL", r"warning letter|import alert|form 483|oai\b|plant.{0,30}(shut|fire|closure|accident)|fire at|"
+                 r"explosion|credit rating.{0,40}downgrad|rating.{0,20}downgrad|"
                  r"cancell?ation of (the )?(order|contract|lo[ai])|termination of (the )?(contract|agreement|order)|"
                  r"loss of (the )?(order|contract)|not (been )?(awarded|selected)|short.?clos", -0.6, "HIGH"),
     ("MATERIAL", r"bags? .{0,20}order|order (win|received|worth)|receipt of order|award(ed|s)? .{0,30}(contract|order)|"
-                 r"letter of (award|intent)|usfda.{0,30}(approv|nod)|final approval|eir\b|credit rating.{0,40}upgrad|"
-                 r"upgrad", 0.6, "MEDIUM"),
+                 r"letter of (award|intent)|usfda.{0,30}(approv|nod)|final approval|\beir\b|"
+                 r"credit rating.{0,40}upgrad|rating.{0,20}upgrad", 0.6, "MEDIUM"),
     ("MATERIAL", r"acquisition|acquire|amalgamation|merger|demerger|scheme of arrangement|buy.?back|bonus|split|"
                  r"block deal|bulk deal|stake sale|offer for sale|qip|preferential (issue|allotment)|guidance|"
-                 r"joint venture|capex|commission(ing|ed)", 0.0, "MEDIUM"),
+                 r"joint venture|capex|commission(ing|ed)|litigation|penalty|strike|lock.?out", 0.0, "MEDIUM"),
 ]
 
 
@@ -185,6 +195,24 @@ def backfill(tickers: list[str], start: str = "2023-01-01", end: str | None = No
             _log(f"backfill {i}/{len(weeks)} to {b.date()}: +{n}")
 
 
+def reclassify() -> int:
+    """Re-run the current rules over every stored row (rules change; the text does not)."""
+    n = 0
+    for f in sorted(OUT.glob("ledger_*.csv")):
+        df = pd.read_csv(f)
+        if df.empty:
+            continue
+        text = df["text"].fillna(df["summary"]).astype(str)
+        res = [classify(x) for x in text]
+        old = df["event_class"].copy()
+        df["event_class"], df["sentiment"], df["severity"] = zip(*res)
+        corp = df["feed"].eq("Corporate_action") & df["event_class"].isin(["OTHER", "ROUTINE"])
+        df.loc[corp, ["event_class", "severity"]] = ["MATERIAL", "MEDIUM"]
+        n += int((old != df["event_class"]).sum())
+        df.to_csv(f, index=False)
+    return n
+
+
 def ledger() -> pd.DataFrame:
     files = sorted(OUT.glob("ledger_*.csv"))
     if not files:
@@ -247,12 +275,13 @@ def guardrails(tickers, w_prev: dict, day: pd.Timestamp, lookback: int = 10) -> 
         last5 = g[pd.to_datetime(g["session"]) >= day - pd.offsets.BDay(5)]
         neg = last5[(last5["event_class"] == "CATALYST_NEG") | ((last5["severity"] == "HIGH") & (last5["sentiment"] < -0.5))]
         if len(veto):
-            caps[t] = 0.0
-            flags[t] = f"HARD_VETO: {veto['summary'].iloc[-1][:90]}"
-        elif len(neg):
+            # Event study (2023-2026, from the first possible trade): no post-filing drift, so a veto does
+            # not force a sale. It blocks adding and asks for a human read of the filing.
             caps[t] = float(w_prev.get(t, 0.0))
-            mult[t] = 0.5
-            flags[t] = f"Negative filing: {neg['summary'].iloc[-1][:90]}"
+            flags[t] = f"HARD_VETO, review before holding: {veto['summary'].iloc[-1][:90]}"
+        elif len(neg):
+            # CATALYST_NEG showed no negative drift (t +1.1 at 5 days): flag only.
+            flags[t] = f"Negative filing (flag only): {neg['summary'].iloc[-1][:90]}"
         else:
             mat = g[g["event_class"].isin(["EARNINGS", "MATERIAL", "CATALYST_POS"])]
             if len(mat):
@@ -347,6 +376,8 @@ def add_commands(sub) -> None:
     b.add_argument("--start", default="2023-01-01")
     b.add_argument("--end", default=None)
     b.set_defaults(func=cmd_backfill)
+    rc = sub.add_parser("news-reclassify", help="apply the current rules to every stored filing")
+    rc.set_defaults(func=lambda a: print(f"{reclassify()} rows changed class"))
     e = sub.add_parser("news-study", help="returns after each class of filing")
     e.set_defaults(func=cmd_study)
     r = sub.add_parser("news-report", help="today's material filings; logs the forward news features")

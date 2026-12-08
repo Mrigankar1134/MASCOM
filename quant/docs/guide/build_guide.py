@@ -328,9 +328,9 @@ def fig_sheet():
 def fig_news():
     w, h = CONTENT_W, 200
     d = Drawing(w, h)
-    steps = [("NSE RSS", "announcements and corporate actions, every 15 min", C_DATA),
-             ("Map to tickers", "company names via NSE's equity list", C_DATA),
-             ("Rule classifier", "HARD_VETO, EARNINGS, MATERIAL, ROUTINE; no LLM", C_FEAT),
+    steps = [("NSE filings", "announcements API every 15 min; RSS fallback", C_DATA),
+             ("Deals", "bulk and block deals; institutions and promoters only, round trips dropped", C_DATA),
+             ("Rule classifier", "HARD_VETO, CATALYST_NEG/POS, EARNINGS, ROUTINE; no LLM", C_FEAT),
              ("Ledger", "published and ingested times; after 15:30 → next session", C_FEAT)]
     bw = (w - 3 * 14) / 4
     for i, (t, sub, pal) in enumerate(steps):
@@ -341,7 +341,7 @@ def fig_news():
     lx = 3 * (bw + 14) + bw / 2
     half = (w - 14) / 2
     box(d, 0, h - 128, half, 50, "Lane 1: event gate (live now)",
-        "caps and vetoes inside the optimiser; badges in the rebalance sheet; can only remove risk", C_OUT)
+        "no adding after a veto or a large institutional sale; flags in the sheet; can only remove risk", C_OUT)
     box(d, half + 14, h - 128, half, 50, "Lane 2: features, logged forward",
         "attention shock, decayed sentiment, news-price divergence; not used by the model yet", C_MODEL)
     arrow(d, [(lx, h - 52), (lx, h - 66), (half / 2, h - 66), (half / 2, h - 78)])
@@ -360,7 +360,7 @@ def fig_tracker():
     w, h = CONTENT_W, 262
     d = Drawing(w, h)
     lw = 150
-    box(d, 0, h - 48, lw, 42, "09:05  Train", "last 120 sessions of 5-minute bars, snapshots at 09:45 ... 14:45",
+    box(d, 0, h - 48, lw, 42, "09:05  Train", "last 500 sessions (recent ones count more), snapshots 09:45 ... 14:45",
         C_MODEL)
     note(d, 0, h - 62, "EVERY 30 MINUTES, 09:46 - 14:46", bold=True, color=C_DATA[1])
     box(d, 0, h - 112, lw * 0.48, 42, "Upstox", "all 183 stocks + NIFTY, seconds", C_DATA)
@@ -780,15 +780,33 @@ def build():
              "sparse and decay in days, and mixing them would dilute the model. Instead, two lanes:"),
            figure(fig_news(), "Figure 8. Company news: a live risk gate now, a forward-only test of news "
                   "features later."),
+           P("Rules were tightened after reading samples. The first version matched routine filings: debt-security "
+             "suspensions, foreign delistings, borrowers' insolvencies, standard litigation disclosures. All 102,000 "
+             "stored filings were reclassified, and each class was then tested from the first trade a 20:15 plan "
+             "run could make:"),
            table([
-               ["Class", "Examples", "Effect"],
-               ["HARD_VETO", "SEBI order, auditor resignation, fraud, default, insolvency, raid, pledge invocation, "
-                "delisting", "Cannot be held for 10 sessions; sold even between rebalances"],
-               ["MATERIAL, negative", "USFDA warning letter, plant shutdown, rating downgrade, penalty",
-                "No adding for 5 sessions; expected return halved"],
-               ["EARNINGS / MATERIAL", "Results, orders, approvals, M&A, buybacks, splits", "Flag in the sheet"],
-               ["ROUTINE", "Trading window, newspaper copies, AGM procedure", "Dropped"],
-           ], [30 * mm, 80 * mm, cw - 110 * mm]),
+               ["Class (2023-2026)", "Events", "Already gone", "5 days after first possible trade",
+                "Share < −5% (control)", "Rule in plan"],
+               ["HARD_VETO: auditor resignation, SEBI order, fraud, default, raid, pledge invocation", "37",
+                "−1.40% (t −1.8)", "+0.5% (t 0.6)", "13.5% (6.5%)", "No adding; review the filing. No forced sale"],
+               ["CATALYST_NEG: warning letter, plant shutdown, downgrade, order cancellation", "22", "−0.41%",
+                "−0.2% (t −0.5)", "0% (5.5%)", "Flag only"],
+               ["CATALYST_POS: order wins, approvals, upgrades", "714", "+0.46% (t 5.6)", "−0.3%", "", "Flag only"],
+               ["EARNINGS", "4,751", "+0.08%", "−0.1%", "11.5% (7.4%)", "Flag only"],
+           ], [55 * mm, 16 * mm, 22 * mm, 26 * mm, 24 * mm, cw - 143 * mm]),
+           P("The damage from a filing happens before the system could trade, and there is no drift after it to "
+             "avoid. A veto still marks a fatter short-term left tail (about 5 events), so it stops new buying and "
+             "asks for a human read.", "small"),
+           P("Bulk and block deals", "h2"),
+           *bullets([
+               "History since 2016 and the daily snapshot. Each client is classed as institution, promoter, "
+               "prop or HFT desk, or other; a client buying and selling the same day is a round trip and dropped.",
+               "Sizes are in traded units: raw quantity × raw price, over the share count reported at the time × "
+               "the raw close. Splits and bonuses after the deal cannot shrink it.",
+               "Rule under test: a net institutional or promoter sale of at least 0.5% of market cap in 10 "
+               "sessions, at least 1% below the previous close, blocks adding for 15 sessions. It is kept only if the "
+               "event study shows weakness after the first possible trade; otherwise it becomes a flag.",
+           ]),
            P("Details and the step-by-step plan: docs/NEWS.md.", "small")]
     st.append(PageBreak())
 
@@ -823,10 +841,20 @@ def build():
                "<b>Corporate actions.</b> Broker bars are not adjusted for splits, bonuses or demergers. Each "
                "session's last bar is compared with Yahoo's adjusted close, and wherever that ratio steps by more "
                "than 4%, the earlier bars are rescaled.",
-               "<b>Plan timing.</b> Each snapshot also checks the sheet's pending buys: a stock stretched more than "
-               "1% above VWAP is marked 'wait'.",
+               "<b>Plan timing.</b> Each snapshot checks the sheet's pending buys. A stock more than 1.5 ATR above "
+               "VWAP with an intraday rank of 5 or lower is marked 'wait for the afternoon'; if its rank is strong, "
+               "'buy half now, half later'.",
+               "<b>Filings.</b> Each snapshot row records whether the stock has a fresh material filing, so "
+               "news-driven moves can be separated from the rest.",
            ]),
-           TRACKER_TEST,
+           P("Training window and features", "h2"),
+           table([
+               ["250 sessions, Dec 2025 - Dec 2026", "IC (t)", "Top fifth − bottom fifth (t)", "Status"],
+               ["120 sessions of training (old)", "+0.037 (6.9)", "t 4.2", ""],
+               ["500 sessions, half-life 120", "+0.041 (6.9)", "t 4.8", "Adopted"],
+               ["Sector-relative moves + VWAP × volume conviction, no NIFTY-level inputs", "pending", "pending",
+                "Adopted only if both t-statistics are higher"],
+           ], [80 * mm, 24 * mm, 36 * mm, cw - 140 * mm]),
            figure(fig_fyers_login(), "Figure 11. The daily Fyers login, kept out of chat and code.")]
     st.append(CondPageBreak(110 * mm))
 
@@ -851,6 +879,21 @@ def build():
                 "Positive, but short of the 95% bar once the number of things tried is counted."],
            ], [52 * mm, 34 * mm, cw - 86 * mm]),
            Spacer(1, 8),
+           P("Round 3: closing the gaps", "h2"),
+           table([
+               ["Addition", "Test", "Result", "Status"],
+               ["Stock-specific macro tailwinds (copper, Brent, gold, USD/INR, US 10y)", "v10 walk-forward, 3m and 1m",
+                "Size-neutral +2.18% vs +2.20% (3m); feature IC 0.00-0.01, t ≤ 1", "Rejected"],
+               ["Company filings gate", "Event study from the first possible trade", "No drift after any class",
+                "Veto blocks adding; rest flags"],
+               ["Institutional block-sale overhang", "Event study, raw units", "Pending (data downloading)",
+                "Cap only if supported"],
+               ["Quality-value score from NSE filings (earnings yield, margin change, profit growth, promoter "
+                "change; ranked within sector)", "0.75 v3 + 0.25 quality, 3m and 1m",
+                "Pending (data downloading)", "Adopted only if both horizons improve with no sector tilt > 3 pts"],
+               ["Intraday sector-relative features", "Tracker walk-forward", "Pending", "See section 10"],
+           ], [52 * mm, 34 * mm, 50 * mm, cw - 136 * mm]),
+           Spacer(1, 6),
            P("What this adds up to: the 3-month engine is a disciplined momentum-plus tilt within liquid Indian "
              "stocks. Built into the tax-aware plan, it has beaten an equal-weight liquid basket by about 3.6 points "
              "a year after tax, in a backtest still flattered by survivorship, but not a momentum index fund built "
@@ -864,7 +907,8 @@ def build():
            table([
                ["Time (IST)", "Job", "What happens"],
                ["08:00-14:59, every minute", "fyers-auto", "Picks up today's Fyers login from SSM if you saved one"],
-               ["09:05", "track-train", "Trains the intraday tracker on the last 120 sessions"],
+               ["09:05", "track-train", "Trains the intraday tracker on the last 500 sessions (recent ones count "
+                "more)"],
                ["09:00-15:45, every 15 min; 16:05-21:05 hourly", "news", "NSE filings into the news ledger"],
                ["09:46, 10:16 ... 14:46", "track-snapshot", "Upstox bars (Fyers as fallback), predictions recorded"],
                ["15:45", "collect", "Adds the day's 5-minute bars to the store"],
@@ -898,17 +942,21 @@ def build():
                ["picks --universe india", "Today's calls for all stocks, horizons that are proven only"],
                ["review --universe india", "What it said a month ago vs what happened"],
                ["audit --universe india", "The 74-stock audit checklist (docs/AUDIT.md)"],
-               ["upgrade-run / upgrade-report", "The model-upgrade variants v0-v9 and their comparison"],
+               ["upgrade-run / upgrade-report", "The model-upgrade variants v0-v10 and their comparison"],
                ["plan [--capital N] [--force]", "The rebalance sheet: status, orders against holdings.json, "
                 "rationale, guardrails, scorecard"],
                ["construct-backtest / construct-finetune", "Portfolio construction with costs and tax; after-tax "
                 "comparison with index funds, tax-aware and crash-guard variants, account sizes"],
                ["news-collect / news-report", "NSE filings into the ledger; today's material events"],
+               ["news-backfill / news-reclassify / news-study", "Filing history; re-apply rules; event study"],
+               ["deals-collect / deals-study", "Bulk and block deals; overhang event study"],
+               ["fund-collect / fund-test", "Quarterly results and shareholding from NSE; quality-value test"],
                ["robustness", "Factor alpha, probability of backtest overfitting, deflated Sharpe"],
                ["intraday-collect --source upstox", "Grows the 5-minute bar store"],
                ["intraday-test", "Walk-forward test of the intraday setups"],
                ["track-snapshot --source auto", "Live tracker snapshot (Upstox; Fyers as fallback)"],
-               ["track-backtest [--train-sessions N --half-life H --no-market]", "Walk-forward test of the tracker"],
+               ["track-backtest [--train-sessions N --half-life H --no-market --feature-set sector]",
+                "Walk-forward test of the tracker"],
                ["track-report [--all]", "Predicted vs actual for today, or all days"],
                ["track-replay --date YYYY-MM-DD", "Replays a past session snapshot by snapshot"],
                ["nse-collect", "Downloads NSE delivery and futures files (run on the server)"],
@@ -924,12 +972,14 @@ def build():
                "<b>Survivorship.</b> Free data gives today's stocks, not the stocks that existed then. Delisted and "
                "dropped companies are missing, which flatters any backtest by about 7% a year. Liquidity filters "
                "at each date reduce this but cannot remove it.",
-               "<b>No point-in-time fundamentals.</b> Quality factors (ROE, cash flow, accruals, promoter pledges) "
-               "and FII/DII shareholding are the most promising missing inputs. They need a paid point-in-time "
-               "feed.",
+               "<b>Fundamentals are partial.</b> Quarterly results and promoter holdings now come from NSE's own "
+               "filings, point in time. ROE, cash flow, accruals and the FII/MF split of holdings are still missing.",
                "<b>Costs and size.</b> The plan holds 30-40 stocks. With ₹10,000, most cannot be bought in whole "
                "shares, and per-stock depository charges would take 5-6%. From about ₹3 lakh it works almost as "
                "well as with unlimited money.",
+               "<b>Next data steps.</b> ROE and accruals need the half-yearly and annual filings (balance sheet and "
+               "cash flow). A point-in-time universe can be rebuilt from NSE's daily bhavcopy archive, which "
+               "includes stocks later delisted; this would remove most of the survivorship bias.",
                "<b>The benchmark to beat is a momentum index fund.</b> After tax, the plan has not clearly beaten "
                "one. Price-only research is frozen at v3; the next real improvements need point-in-time index "
                "membership and quality fundamentals, and the news features' forward record.",

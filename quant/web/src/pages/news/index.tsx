@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react'
 import { sum } from '@/lib/stats'
 import type { News, PlanFile } from '@/data/types'
 import { readyOr, useData, type DataState } from '@/data/useData'
-import { DataBoundary, Page, Reveal, Section, Skeleton } from '@/components/ui'
+import { DataBoundary, EmptyState, ErrorState, Page, Reveal, Section, Skeleton } from '@/components/ui'
+import { ICON, Newspaper } from '@/components/ui/icons'
 import { Feed, NO_FILTERS, type FeedFilters } from './components/Feed'
 import { NoMonthlyHistory, RareClassesChart, RoutineVolumeChart } from './components/MonthlyCharts'
 import { NewsKpis } from './components/NewsKpis'
@@ -49,7 +50,7 @@ function NewsContent({ news, plan }: { news: News; plan: DataState<PlanFile> }) 
 
       <div className="grid gap-3 lg:grid-cols-12 lg:gap-4">
         {/* On wide screens the feed takes the height of the side column and scrolls inside it. */}
-        <Reveal className="relative min-w-0 lg:col-span-8 lg:min-h-[720px]" delay={0.06}>
+        <Reveal className={items.length > 0 ? 'relative min-w-0 lg:col-span-8 lg:min-h-[720px]' : 'min-w-0 lg:col-span-8'} delay={0.06}>
           <Feed
             items={items}
             classes={classes}
@@ -57,7 +58,7 @@ function NewsContent({ news, plan }: { news: News; plan: DataState<PlanFile> }) 
             onChange={setFilters}
             planKnown={held !== null}
             windowDays={days}
-            className="lg:absolute lg:inset-0"
+            className={items.length > 0 ? 'lg:absolute lg:inset-0' : undefined}
           />
         </Reveal>
         <div className="flex min-w-0 flex-col gap-3 lg:col-span-4 lg:gap-4">
@@ -104,9 +105,28 @@ export default function NewsPage() {
   const plan = useData('plan')
   return (
     <Page title="News and filings" description="NSE corporate announcements, classified by transparent rules. Flags inform the sheet; they never trade by themselves.">
-      <DataBoundary state={news} file="news" skeleton={<NewsSkeleton />}>
-        {(n) => <NewsContent news={n} plan={plan} />}
-      </DataBoundary>
+      {news.status === 'error' ? (
+        // The feed is gone, but how filings act on the plan is fixed copy: keep it on the page.
+        <div className="flex flex-col gap-3 lg:gap-4">
+          <ErrorState error={news.error} onRetry={news.retry} file="news" />
+          <div className="grid gap-3 lg:grid-cols-12 lg:gap-4">
+            <EmptyState
+              variant="card"
+              className="lg:col-span-8"
+              icon={<Newspaper {...ICON} size={18} />}
+              title="The feed and the monthly counts are unavailable"
+              body="Both come from news.json. The rules for each class do not depend on it and are shown alongside."
+            />
+            <div className="lg:col-span-4">
+              <ClassEffects vetoTotal={null} since={null} />
+            </div>
+          </div>
+        </div>
+      ) : (
+        <DataBoundary state={news} file="news" skeleton={<NewsSkeleton />}>
+          {(n) => <NewsContent news={n} plan={plan} />}
+        </DataBoundary>
+      )}
     </Page>
   )
 }

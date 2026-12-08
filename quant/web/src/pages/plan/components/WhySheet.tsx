@@ -115,7 +115,7 @@ export function WhySheet({ row, open, onOpenChange }: WhySheetProps) {
             value={<TierBadge tier={o.tier} className="align-[-2px]" />}
             sub={o.tier === null ? 'Not ranked' : 'of 10 (10 = best)'}
           />
-          <Stat label="Size-neutral z" value={fmtSignedNum(o.z, 2)} sub="among the 100 most traded" />
+          <Stat label="Size-neutral z" value={fmtSignedNum(o.z, 2)} sub={o.z === null ? 'Not ranked' : 'z-score'} />
           <Stat label="Risk share" value={fmtPct(row.risk)} sub={row.risk === null ? 'Not held' : 'of portfolio risk'} />
         </dl>
 
@@ -133,7 +133,7 @@ export function WhySheet({ row, open, onOpenChange }: WhySheetProps) {
           {balancing ? (
             <p className="mt-3 flex items-start gap-2 text-small text-fg-2">
               <Scale {...ICON_SM} className="mt-[3px] shrink-0 text-fg-3" />
-              <span>Held mainly to balance risk against the equal-weight basket.</span>
+              <span>{o.target_qty > 0 ? 'Held' : 'Wanted'} mainly to balance risk against the equal-weight basket.</span>
             </p>
           ) : null}
         </Block>

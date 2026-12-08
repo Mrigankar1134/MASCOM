@@ -153,10 +153,13 @@ export interface DataFilesTableProps {
   now: Date
   /** plan.source: where the sheet came from. */
   source: string | null
+  /** The web job's time from meta.schedule ("20:40"), when known. */
+  webTime: string | null
 }
 
 /** Seven rows, one per file. A file that fails to load keeps its row, marked Missing with a retry. */
-export function DataFilesTable({ rows, now, source }: DataFilesTableProps) {
+export function DataFilesTable({ rows, now, source, webTime }: DataFilesTableProps) {
+  const daily = rows.filter((r) => r.cadence === 'daily').length
   const columns: Column<FileRow>[] = [
     { id: 'file', header: 'File', accessor: (r) => r.name, sortable: false, cell: (r) => <FileName row={r} /> },
     {
@@ -227,7 +230,7 @@ export function DataFilesTable({ rows, now, source }: DataFilesTableProps) {
       />
       <div className="flex flex-col gap-1.5 border-t border-line-subtle px-4 py-3 text-[12.5px] leading-[18px] text-fg-3 sm:px-5">
         <p>
-          The web job rebuilds the five daily files every evening at 20:40 IST, after the plan. On weekends and market holidays the build
+          The web job rebuilds the {daily} daily files every evening{webTime ? ` at ${webTime} IST` : ''}, after the plan. On weekends and market holidays the build
           is new but the market date under "As of" does not move; that is expected. Performance and research are rewritten only when the
           research is re-run.
         </p>

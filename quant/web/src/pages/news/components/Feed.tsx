@@ -208,10 +208,17 @@ export function Feed({ items, classes, filters, onChange, planKnown, windowDays,
   const inPlanCount = useMemo(() => items.filter((i) => i.inPlan).length, [items])
 
   const q = filters.query.trim().toLowerCase()
-  const shown = useMemo(
-    () => items.filter((i) => !filters.off.includes(i.cls) && (!filters.inPlanOnly || i.inPlan) && (q === '' || i.haystack.includes(q))),
-    [items, filters.off, filters.inPlanOnly, q],
-  )
+  const shown = useMemo(() => {
+    // A query that is exactly a ticker shows that stock only. Otherwise it matches part of a ticker,
+    // and the filing text once it is long enough not to hit every "Limited".
+    const exact = items.some((i) => i.ticker.toLowerCase() === q)
+    const matches = (i: FeedItem) => {
+      if (q === '') return true
+      const t = i.ticker.toLowerCase()
+      return exact ? t === q : t.includes(q) || (q.length >= 4 && i.haystack.includes(q))
+    }
+    return items.filter((i) => !filters.off.includes(i.cls) && (!filters.inPlanOnly || i.inPlan) && matches(i))
+  }, [items, filters.off, filters.inPlanOnly, q])
   const active = q !== '' || filters.inPlanOnly || classes.some((c) => filters.off.includes(c))
   const clear = () => onChange(NO_FILTERS)
 
@@ -303,7 +310,7 @@ export function Feed({ items, classes, filters, onChange, planKnown, windowDays,
           groups.map((g, gi) => (
             <section key={g.dayKey} aria-label={`${labelDay(g.dayKey, now)}, ${g.items.length} filings`}>
               <DayHeader group={g} now={now} sticky={cn('sticky top-[52px] lg:top-0', gi === 0 && 'border-t-0')} />
-              <ul>
+              <ul className={gi === groups.length - 1 ? 'lg:pb-5' : undefined}>
                 {g.items.map((it) => (
                   <FilingRow key={it.id} item={it} />
                 ))}
@@ -311,6 +318,10 @@ export function Feed({ items, classes, filters, onChange, planKnown, windowDays,
             </section>
           ))
         )}
+        {/* Wide screens: a soft fade says the list continues below. */}
+        {shown.length > 0 ? (
+          <div aria-hidden className="pointer-events-none sticky bottom-0 -mt-6 h-6 bg-linear-to-t from-surface-1 to-transparent max-lg:hidden" />
+        ) : null}
         {paged && hidden > 0 ? (
           <div className="border-t border-line-subtle p-3">
             <Button variant="soft" className="w-full" onClick={() => setShowAll(true)} iconRight={<ChevronDown {...ICON_SM} />}>

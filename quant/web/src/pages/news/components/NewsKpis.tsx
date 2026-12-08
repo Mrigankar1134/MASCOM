@@ -23,7 +23,8 @@ export function NewsKpis({ news, items, planKnown, windowDays }: NewsKpisProps) 
   const total = news.total_filings ?? null
   const material = news.material ?? null
   const share = total && material !== null ? material / total : null
-  const win = windowDays ? `${windowDays} days` : 'recent'
+  const win = windowDays ? ` · ${windowDays} days` : ''
+  const none = items.length === 0
 
   const onPlan = items.filter((i) => i.inPlan)
   const planTickers = [...new Set(onPlan.map((i) => i.ticker))]
@@ -47,11 +48,13 @@ export function NewsKpis({ news, items, planKnown, windowDays }: NewsKpisProps) 
         icon={<Layers {...ICON} />}
       />
       <KpiCard
-        label={`On plan stocks · ${win}`}
-        value={planKnown ? fmtInt(onPlan.length) : fmtInt(null)}
+        label={`On plan stocks${win}`}
+        value={planKnown && !none ? fmtInt(onPlan.length) : fmtInt(null)}
         tone={planKnown && onPlan.length > 0 ? 'accent' : undefined}
         sub={
-          !planKnown
+          none
+            ? 'No filings yet'
+            : !planKnown
             ? 'Plan not available'
             : onPlan.length === 0
               ? 'No filing touches the plan'
@@ -60,11 +63,13 @@ export function NewsKpis({ news, items, planKnown, windowDays }: NewsKpisProps) 
         icon={<Wallet {...ICON} />}
       />
       <KpiCard
-        label={`Hard vetoes · ${win}`}
-        value={fmtInt(vetoes.length)}
+        label={`Hard vetoes${win}`}
+        value={none ? fmtInt(null) : fmtInt(vetoes.length)}
         tone={vetoOnPlan.length > 0 ? 'warn' : undefined}
         sub={
-          vetoes.length === 0
+          none
+            ? 'No filings yet'
+            : vetoes.length === 0
             ? 'Nothing blocks adding'
             : vetoOnPlan.length > 0
               ? <><span className="font-mono text-[12px]">{listTickers(vetoOnPlan)}</span>: no adding for 10 sessions</>

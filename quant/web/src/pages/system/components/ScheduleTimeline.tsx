@@ -50,7 +50,6 @@ function Track({ axis, job, now, variant }: { axis: Axis; job?: Job; now: number
           className={cn(
             'absolute bg-neutral-soft',
             variant === 'head' ? 'bottom-0 top-[18px] rounded-t-sm' : 'inset-y-0',
-            variant === 'row' && 'max-@xl:rounded-none',
           )}
           style={{ left: `${pos(axis, MARKET.open)}%`, width: `${pos(axis, MARKET.close) - pos(axis, MARKET.open)}%` }}
         />
@@ -59,7 +58,7 @@ function Track({ axis, job, now, variant }: { axis: Axis; job?: Job; now: number
       {/* Hour gridlines (timeline layouts only) */}
       {variant === 'row'
         ? axis.hours.map((h) => (
-            <span key={h} className={cn('absolute inset-y-0 w-px bg-chart-grid max-@xl:!hidden', hourClass(axis, h))} style={left(h * 60)} />
+            <span key={h} className={cn('absolute inset-y-0 w-px bg-chart-grid @max-xl:hidden!', hourClass(axis, h))} style={left(h * 60)} />
           ))
         : null}
 
@@ -87,6 +86,10 @@ function Track({ axis, job, now, variant }: { axis: Axis; job?: Job; now: number
         </>
       ) : null}
 
+      {/* Now: drawn under the job marks, so a mark is never cut by the line */}
+      {nowIn && variant !== 'head' ? (
+        <span className={cn('absolute w-0.5 -translate-x-1/2 rounded-full bg-accent', variant === 'foot' ? 'top-0 h-2' : 'inset-y-0 @max-xl:-inset-y-0.5')} style={left(now as number)} />
+      ) : null}
       {/* The job itself */}
       {job && job.start !== null ? (
         job.end !== null ? (
@@ -105,10 +108,6 @@ function Track({ axis, job, now, variant }: { axis: Axis; job?: Job; now: number
         )
       ) : null}
 
-      {/* Now */}
-      {nowIn && variant !== 'head' ? (
-        <span className={cn('absolute w-px bg-accent', variant === 'foot' ? 'top-0 h-2' : 'inset-y-0 max-@xl:-inset-y-0.5')} style={left(now as number)} />
-      ) : null}
       {nowIn && variant === 'foot' ? (
         <span
           className={cn(
@@ -131,7 +130,7 @@ function Key({ children, mark }: { children: string; mark: 'dot' | 'bar' | 'acce
       {mark === 'bar' ? <span aria-hidden className="h-1.5 w-4 rounded-full bg-chart-muted" /> : null}
       {mark === 'accent' ? <span aria-hidden className="size-2 rounded-full bg-accent" /> : null}
       {mark === 'band' ? <span aria-hidden className="h-3 w-4 rounded-[2px] bg-neutral-soft shadow-[inset_0_0_0_1px_var(--line-subtle)]" /> : null}
-      {mark === 'now' ? <span aria-hidden className="h-3 w-px bg-accent" /> : null}
+      {mark === 'now' ? <span aria-hidden className="h-3 w-0.5 rounded-full bg-accent" /> : null}
       {children}
     </li>
   )

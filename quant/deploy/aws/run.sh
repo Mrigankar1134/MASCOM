@@ -43,7 +43,16 @@ case "$JOB" in
   paper)         run intraday-paper ;;
   intraday-test) run intraday-test ;;
   picks)         run picks --universe india ;;
-  plan)          run plan ;;                     # the rebalance sheet (uses output/upgrades/holdings.json)
+  plan)          run plan ;;
+  web)           QUANTMODEL_WEB_DATA=/var/www/quantmodel/data run web-export --daily ;;   # the site's daily data
+  web-deploy)                                                    # new site build from S3, then fresh data
+    tmp=$(mktemp -d)
+    if aws s3 cp --only-show-errors "s3://${QUANTMODEL_S3_BUCKET}/code/web.tar.gz" "$tmp/web.tar.gz" >> "$LOG" 2>&1; then
+      mkdir -p "$tmp/x" && tar -xzf "$tmp/web.tar.gz" -C "$tmp/x" && \
+        rsync -a --delete "$tmp/x/" /var/www/quantmodel/ >> "$LOG" 2>&1
+      QUANTMODEL_WEB_DATA=/var/www/quantmodel/data run web-export --daily
+    fi
+    rm -rf "$tmp" ;;                     # the rebalance sheet (uses output/upgrades/holdings.json)
   news)          run news-collect ;;
   news-report)   run news-report ;;
   review)        run review --universe india ;;

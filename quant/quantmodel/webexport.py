@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -21,7 +22,8 @@ import pandas as pd
 from .forecast_cli import OUT as FC_OUT
 
 ROOT = Path(__file__).resolve().parents[1]
-DEST = ROOT / "web" / "public" / "data"
+# On the server the site is served from /var/www/quantmodel; the nightly job writes straight into it.
+DEST = Path(os.environ.get("QUANTMODEL_WEB_DATA", ROOT / "web" / "public" / "data"))
 UP = FC_OUT.parent / "upgrades"
 
 
@@ -317,19 +319,27 @@ def export_meta(src: Path) -> None:
     })
 
 
-def run(src: Path | None = None, fast: bool = False) -> None:
+DAILY = ("meta", "plan", "news", "tracker", "universe")      # change every day; cheap
+STATIC = ("research", "performance")                          # change only when research is re-run
+
+
+def run(src: Path | None = None, fast: bool = False, only: tuple[str, ...] | None = None) -> None:
     src = src or FC_OUT.parent
-    export_meta(src)
-    export_plan(src)
-    export_news(src)
-    export_tracker(src)
-    export_universe()
-    export_research()
-    export_performance(fast)
+    want = set(only or DAILY + STATIC)
+    jobs = {"meta": lambda: export_meta(src), "plan": lambda: export_plan(src), "news": lambda: export_news(src),
+            "tracker": lambda: export_tracker(src), "universe": export_universe, "research": export_research,
+            "performance": lambda: export_performance(fast)}
+    for name, fn in jobs.items():
+        if name in want:
+            try:
+                fn()
+            except Exception as e:                 # noqa: BLE001 - one failed file must not stop the others
+                _log(f"{name} failed: {e}")
 
 
 def add_commands(sub) -> None:
     p = sub.add_parser("web-export", help="write the web frontend's data files (web/public/data)")
     p.add_argument("--src", default=None, help="output directory to read (default: this machine's output/)")
     p.add_argument("--fast", action="store_true", help="skip the slower construction variants")
-    p.set_defaults(func=lambda a: run(Path(a.src) if a.src else None, a.fast))
+    p.add_argument("--daily", action="store_true", help="only the files that change every day (" + ", ".join(DAILY) + ")")
+    p.set_defaults(func=lambda a: run(Path(a.src) if a.src else None, a.fast, DAILY if a.daily else None))

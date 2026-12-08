@@ -76,8 +76,8 @@ export function VariantsCompared({ comparison, currentKey }: { comparison: Track
             <li
               key={v.key}
               className={cn(
-                '-mx-2 rounded-sm px-2 py-3',
-                current ? 'bg-accent-soft/50 shadow-[inset_2px_0_0_var(--accent)]' : 'border-t border-line-subtle first:border-t-0',
+                '-mx-2 px-2 py-3',
+                current ? 'rounded-sm bg-accent-soft/50 shadow-[inset_2px_0_0_var(--accent)]' : 'border-t border-line-subtle first:border-t-0',
               )}
             >
               <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">

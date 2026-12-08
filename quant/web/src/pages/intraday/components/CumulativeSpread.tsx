@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { fmtDate, tToIso } from '@/lib/dates'
-import { fmtInt, fmtPct, fmtPts } from '@/lib/format'
+import { fmtInt, fmtNum, fmtPct, fmtPts } from '@/lib/format'
 import { toRows } from '@/lib/series'
 import type { TrackerCurrent } from '@/data/types'
 import { ChartCard, ChartLegend, fmtAxisPct } from '@/components/charts'
@@ -45,13 +45,21 @@ export function CumulativeSpread({ current, costFloor }: { current: TrackerCurre
       caption={
         <>
           A sum of daily average spreads, not a tradable return. The dashed line is one round trip a day at{' '}
-          {fmtPct(costFloor, { digits: 2 })}, summed the same way
-          {endTmb !== null && endCost !== null && below ? (
+          {fmtPct(costFloor, { digits: 2 })}, summed the same way.
+          {endTmb !== null && endCost !== null ? (
             <>
-              : after {fmtInt(n)} sessions the spread is <span className="tnum text-fg-2">{fmtPts(endTmb - endCost)}</span> short of it
+              {' '}After {fmtInt(n)} sessions the spread sums to <span className="tnum text-fg-2">{fmtPct(endTmb)}</span> against{' '}
+              <span className="tnum text-fg-2">{fmtPct(endCost)}</span> of costs
+              {below ? (
+                <>
+                  : <span className="tnum text-fg-2">{fmtNum(Math.abs(endTmb - endCost) * 100, 1)} pts</span> short. That gap is why this
+                  stays a tracker.
+                </>
+              ) : (
+                '.'
+              )}
             </>
           ) : null}
-          . The gap to the cost line is why this stays a tracker.
         </>
       }
       table={{

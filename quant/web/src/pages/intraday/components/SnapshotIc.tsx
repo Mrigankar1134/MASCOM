@@ -1,6 +1,6 @@
 import { fmtNum } from '@/lib/format'
 import type { TrackerCurrent } from '@/data/types'
-import { ChartCard, niceTicks } from '@/components/charts'
+import { ChartCard } from '@/components/charts'
 import { ColumnChart } from '@/components/charts/recharts'
 import { EmptyState } from '@/components/ui'
 import { useIsLg } from '@/lib/useMediaQuery'
@@ -19,7 +19,11 @@ export function SnapshotIc({ current }: { current: TrackerCurrent }) {
   const low = snaps.reduce((m, s) => (s.ic < m.ic ? s : m), first)
   const third = Math.max(1, Math.floor(snaps.length / 3))
   const rises = mean(snaps.slice(-third).map((s) => s.ic)) > mean(snaps.slice(0, third).map((s) => s.ic))
-  const ticks = niceTicks(0, Math.max(...snaps.map((s) => s.ic)) * 1.12, 4)
+  // Ticks on a step that prints exactly at two decimals; half a step of headroom for the top label.
+  const top = Math.max(...snaps.map((s) => s.ic), 1e-9)
+  const step = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5].find((s) => top / s <= 4) ?? 1
+  const ticks = Array.from({ length: Math.floor(top / step) + 2 }, (_, i) => Number((i * step).toFixed(4)))
+  const digits = desktop ? 3 : 2
 
   return (
     <ChartCard
@@ -45,9 +49,9 @@ export function SnapshotIc({ current }: { current: TrackerCurrent }) {
         data={snaps.map((s) => ({ snapshot: s.snapshot, ic: s.ic }))}
         xKey="snapshot"
         series={[{ key: 'ic', label: 'Average IC', color: 'var(--chart-muted)' }]}
-        yFormat={(v) => fmtNum(v, 3)}
+        yFormat={(v) => fmtNum(v, digits)}
         xTicks={snaps.filter((_, i) => i % 2 === 0).map((s) => s.snapshot)}
-        yDomain={[0, ticks[ticks.length - 1]]}
+        yDomain={[0, ticks[ticks.length - 1] + step / 2]}
         yTicks={ticks}
         tooltipFormat={(v) => fmtNum(v, 3)}
         tooltipLabelFormat={(x) => `${x} IST`}

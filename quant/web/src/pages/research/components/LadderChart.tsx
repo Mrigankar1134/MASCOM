@@ -178,12 +178,10 @@ export function LadderChart({ groups, domain, tiltDomain, currentVariant, per, c
                       </div>
                       <p className="mt-0.5 text-[12.5px] leading-[18px] text-fg-3">{d.text}</p>
                       {track(r, current, 'h-7')}
-                      <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[12px] leading-4 text-fg-3">
+                      <p className="flex items-center gap-x-3 font-mono text-[12px] leading-4 text-fg-3">
                         <span>raw {pct2(r.top_vs_avg)}</span>
-                        <span className="inline-flex items-center gap-1.5">
-                          size tilt {fmtSignedNum(r.size_exposure, 2)}
-                          {tiltBar(r.size_exposure, 'w-12')}
-                        </span>
+                        <span className="ml-auto">size tilt {fmtSignedNum(r.size_exposure, 2)}</span>
+                        {tiltBar(r.size_exposure, 'w-14')}
                       </p>
                     </li>
                   )

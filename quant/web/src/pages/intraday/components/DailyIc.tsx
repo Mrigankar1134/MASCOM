@@ -5,6 +5,7 @@ import { toRows } from '@/lib/series'
 import type { TrackerCurrent, TrackerVariant } from '@/data/types'
 import { ChartCard, ChartLegend } from '@/components/charts'
 import { TimeSeriesChart } from '@/components/charts/recharts'
+import { useIsLg } from '@/lib/useMediaQuery'
 
 // The daily columns sit behind the average: a lighter tint of the muted mark keeps the line readable.
 const BAR = 'color-mix(in oklab, var(--chart-muted) 62%, transparent)'
@@ -14,6 +15,8 @@ export function DailyIc({ current, cur }: { current: TrackerCurrent; cur: Tracke
   const dates = current.dates ?? []
   const ic = current.ic ?? []
   const roll = current.ic_roll20 ?? []
+  // On a narrow plot the mean label would sit on the line itself; the caption names it instead.
+  const desktop = useIsLg()
 
   const rows = useMemo(() => toRows(dates, { ic, roll }), [dates, ic, roll])
   // Tight tenths around the daily values, so the 20-day line is not flattened by an over-wide axis.
@@ -50,7 +53,11 @@ export function DailyIc({ current, cur }: { current: TrackerCurrent; cur: Tracke
       }
       caption={
         <>
-          {cur ? <>{fmtPct(cur.ic_pos_share, { digits: 0 })} of days above zero. </> : null}
+          {cur ? (
+            <>
+              {fmtPct(cur.ic_pos_share, { digits: 0 })} of days above zero; the thin line just above zero is the mean, {fmtNum(cur.ic, 3)}.{' '}
+            </>
+          ) : null}
           Single days swing widely either way; the edge only shows in the average.
           {firstRoll > 0 ? <> The average needs {fmtInt(firstRoll + 1)} sessions, so its line starts on {fmtDate(dates[firstRoll])}.</> : null}
         </>
@@ -73,7 +80,7 @@ export function DailyIc({ current, cur }: { current: TrackerCurrent; cur: Tracke
         yTicks={axis?.ticks}
         yFormat={(v) => fmtNum(v, 1)}
         tooltipFormat={(v) => fmtSignedNum(v, 3)}
-        refLines={[{ y: 0 }, ...(cur ? [{ y: cur.ic, label: `Mean ${fmtNum(cur.ic, 3)}` }] : [])]}
+        refLines={[{ y: 0 }, ...(cur ? [{ y: cur.ic, label: desktop ? `Mean ${fmtNum(cur.ic, 3)}` : undefined }] : [])]}
       />
     </ChartCard>
   )

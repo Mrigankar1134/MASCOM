@@ -126,16 +126,16 @@ export function VerdictBoard({ verdicts }: { verdicts: Verdict[] }) {
             const items = shown(area)
             return (
               <section key={area} aria-label={`${area}: ${plural(all.length, 'change', 'changes')}`} className="flex min-w-0 flex-col gap-3">
-                <header className="flex items-end justify-between gap-3 border-b border-line pb-2">
-                  <div className="min-w-0">
-                    <h3 className="flex items-center gap-2 text-h3 text-fg-1">
-                      {area}
-                      <span className="tnum rounded-xs bg-neutral-soft px-1.5 text-[11.5px] font-medium leading-[18px] text-fg-2">{all.length}</span>
-                    </h3>
-                    {AREA_NOTE[area] ? <p className="mt-0.5 truncate text-[12px] leading-4 text-fg-3">{AREA_NOTE[area]}</p> : null}
-                  </div>
+                <header className="border-b border-line pb-2">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h3 className="flex items-center gap-2 text-h3 text-fg-1">
+                    {area}
+                    <span className="tnum rounded-xs bg-neutral-soft px-1.5 text-[11.5px] font-medium leading-[18px] text-fg-2">{all.length}</span>
+                  </h3>
                   <p className="shrink-0 whitespace-nowrap text-[12px] leading-4 text-fg-3">{tally(all)}</p>
-                </header>
+                </div>
+                {AREA_NOTE[area] ? <p className="mt-0.5 truncate text-[12px] leading-4 text-fg-3">{AREA_NOTE[area]}</p> : null}
+              </header>
                 {items.length > 0 ? (
                   <ul className="flex flex-col gap-3">
                     {items.map((v) => (

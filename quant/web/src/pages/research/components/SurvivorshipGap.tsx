@@ -3,11 +3,13 @@ import type { SurvivorshipYear } from '@/data/types'
 import { ChartCard, fmtAxisPct } from '@/components/charts'
 import { ColumnChart } from '@/components/charts/recharts'
 import { EmptyState } from '@/components/ui'
+import { useIsLg } from '@/lib/useMediaQuery'
 
 const pct0 = (v: number) => fmtPct(v, { digits: 0 })
 
 /** Share of each year's 100 most traded stocks that today's list does not contain. */
 export function SurvivorshipGap({ years }: { years: SurvivorshipYear[] }) {
+  const desktop = useIsLg()
   if (years.length === 0) {
     return <EmptyState variant="card" title="No survivorship measurement yet" body="research.json has no survivorship rows." />
   }
@@ -17,6 +19,9 @@ export function SurvivorshipGap({ years }: { years: SurvivorshipYear[] }) {
   const high = years.reduce((m, y) => (y.share_missing > m.share_missing ? y : m), first)
   const hi = Math.max(0.5, Math.ceil(high.share_missing * 10) / 10)
   const examples = first === last ? [first] : [first, last]
+  // Year ticks counted back from the latest year, so the last column is always labelled.
+  const step = desktop ? 2 : 3
+  const xTicks = years.filter((_, i) => (years.length - 1 - i) % step === 0).map((y) => String(y.year))
 
   return (
     <ChartCard
@@ -48,6 +53,7 @@ export function SurvivorshipGap({ years }: { years: SurvivorshipYear[] }) {
         height={292}
         data={years.map((y) => ({ ...y, year: String(y.year) }))}
         xKey="year"
+        xTicks={xTicks}
         series={[{ key: 'share_missing', label: 'Share missing', color: 'var(--chart-muted)' }]}
         yFormat={fmtAxisPct}
         yDomain={[0, hi]}

@@ -206,15 +206,27 @@ def backfill(tickers: list[str], start: str, end: str | None = None, resolution:
     return I.merge_into_store(new, interval)
 
 
-def today_bars(tickers: list[str], resolution: str = "5", get=None) -> dict[str, pd.DataFrame]:
-    """Today's bars so far, for a live scan."""
+def today_bars(tickers: list[str], resolution: str = "5", get=None, pause: float = PAUSE) -> dict[str, pd.DataFrame]:
+    """Today's bars so far, for a live scan (about 4 minutes for 180 stocks at the safe pace).
+    A stock that stays rate-limited is skipped rather than stopping the scan."""
     from . import intraday as I
     cfg = config()
     tok = access_token()
     day = _today_ist()
-    frames = {t: history(cfg["FYERS_APP_ID"], tok, symbol(t), day, day, resolution, get=get, pause=0.5)
-              for t in tickers}
-    frames = {t: df for t, df in frames.items() if len(df)}
+    frames, skipped = {}, []
+    for t in tickers:
+        try:
+            df = history(cfg["FYERS_APP_ID"], tok, symbol(t), day, day, resolution, get=get, pause=pause)
+        except SystemExit as e:
+            if "rate-limiting" not in str(e):
+                raise                          # a rejected token stops the whole fetch
+            skipped.append(t)
+            time.sleep(5)
+            continue
+        if len(df):
+            frames[t] = df
+    if skipped:
+        _log(f"rate-limited, skipped {len(skipped)}: {', '.join(skipped[:10])}")
     return {f: pd.DataFrame({t: df[f] for t, df in frames.items()}) for f in I.FIELDS}
 
 

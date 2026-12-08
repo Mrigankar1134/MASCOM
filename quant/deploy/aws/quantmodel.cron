@@ -10,6 +10,13 @@ PATH=/usr/local/bin:/usr/bin:/bin:/snap/bin
 */5 10-13               * * 1-5  quant  quantmodel-run scan
 0,5,10,15,20,25,30 14   * * 1-5  quant  quantmodel-run scan
 
+# Intraday tracker: train before the open, predict every 30 minutes (09:46-14:46),
+# compare predictions with what happened after the close.
+5  9  * * 1-5           quant  quantmodel-run track-train
+46 9-14 * * 1-5         quant  quantmodel-run track-snapshot
+16 10-14 * * 1-5        quant  quantmodel-run track-snapshot
+50 15 * * 1-5           quant  quantmodel-run track-report
+
 # After the close: add the day's bars to the store, then score the paper trades.
 45 15 * * 1-5  quant  quantmodel-run collect
 5  16 * * 1-5  quant  quantmodel-run paper

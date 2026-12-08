@@ -46,6 +46,9 @@ case "$JOB" in
   review)        run review --universe india ;;
   forecast-test) run forecast-test --universe india ;;
   audit)         run audit --universe india ;;
+  track-train)   run track-train ;;
+  track-snapshot) run track-snapshot --source upstox ;;
+  track-report)  run track-report --source upstox && run track-report --all ;;
   update)
     if [ -n "${QUANTMODEL_CODE_S3:-}" ]; then      # code delivered as a tarball in S3
       tmp=$(mktemp -d)

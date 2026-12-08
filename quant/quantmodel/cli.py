@@ -343,6 +343,8 @@ def main(argv: list[str] | None = None) -> None:
     add_intraday(sub)
     from .fyers import add_commands as add_fyers
     add_fyers(sub)
+    from .tracker import add_commands as add_tracker
+    add_tracker(sub)
 
     args = p.parse_args(argv)
     args.func(args)

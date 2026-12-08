@@ -3,9 +3,9 @@
     python -m quantmodel deals-collect --start 2016-01-01    # server: monthly history, resumable
     python -m quantmodel deals-study                         # does an institutional dump predict weakness?
 
-A large institutional sale at a discount is a discrete supply shock, not a continuous signal, so
-it is used as an optimiser cap (no adding for 15 sessions) rather than as a model feature, and
-only if the event study supports it.
+A large institutional sale at a discount is a discrete supply shock, not a continuous signal. It
+was tested as an optimiser cap (no adding for 15 sessions). The event study (2016-2026) found no
+weakness after the first possible trade, so it is a flag in the rebalance sheet, not a cap.
 
 Classification by client name:
 * institutional: mutual funds and AMCs, insurers, foreign portfolio investors and funds,

@@ -9,8 +9,10 @@ regression would dilute the price model and add overfitting risk. Instead, two l
     python -m quantmodel news-collect     # server: every 15 minutes in market hours, hourly to 21:05
     python -m quantmodel news-report      # 20:05: today's material filings; logs the forward features
 
-**Source.** NSE's official RSS feeds (`content/RSS/Online_announcements.xml` and
-`Corporate_action.xml`): exchange filings with official timestamps, no login. On 8 December 2026
+**Source.** NSE's corporate-announcements API is the main source. It gives the symbol, a `seq_id`
+for de-duplication, and the exchange dissemination time. The official RSS feeds
+(`Online_announcements.xml`, `Corporate_action.xml`) are the fallback. There is no login.
+History since 2023 is backfilled for the event study. On 8 December 2026
 the announcement feed held 1,294 items, 329 of them for our 183 stocks. Company names are mapped
 to tickers through NSE's equity list.
 
@@ -26,8 +28,8 @@ moved, which is look-ahead bias. Rules can be read line by line and cannot know 
 
 | Class | Examples | Effect in `plan` |
 |---|---|---|
-| HARD_VETO | SEBI order or show cause, auditor resignation, fraud, default, insolvency, search or raid, pledge invocation, delisting, suspension | Weight capped at 0 for 10 sessions: no buying, and a held stock is sold even between rebalances |
-| MATERIAL, negative and HIGH severity | USFDA warning letter or import alert, plant shutdown or fire, rating downgrade, penalty | For 5 sessions: no adding (cap = current weight), expected return halved |
+| HARD_VETO | SEBI order or show cause, auditor resignation, fraud by the company, default, search or raid, pledge invocation, delisting of the equity, suspension of the equity | No adding for 10 sessions; review the filing (no forced sale, after the event study) |
+| CATALYST_NEG | USFDA warning letter or import alert, plant shutdown or fire, rating downgrade, order cancellation | Flag only (after the event study) |
 | EARNINGS | results, board outcomes with results | Flag only (rules cannot tell a beat from a miss) |
 | MATERIAL, other | orders, approvals, M&A, buybacks, bonuses, splits, block deals | Flag only |
 | ROUTINE | trading-window notices, newspaper copies, AGM procedure, lost certificates | Dropped before scoring |
@@ -35,6 +37,36 @@ moved, which is look-ahead bias. Rules can be read line by line and cannot know 
 The gate is a risk control, not an alpha claim. It has no backtest, because free historical filings
 with reliable timestamps are not available. It only ever removes or caps positions, so it cannot
 add model risk.
+
+## What the event study changed (8 December 2026)
+
+**Tightened rules.** Reading samples showed the first rules matched routine filings, which are now
+excluded first:
+* debt-security suspensions;
+* delistings from foreign exchanges;
+* borrowers' frauds or insolvencies reported by banks;
+* standard litigation disclosures;
+* subsidiaries' strike-offs.
+
+All stored filings were re-classified. Material filings with a clear direction are now
+CATALYST_POS or CATALYST_NEG.
+
+**Event study.** Returns are measured from the first open after a 20:15 plan run that could have
+seen the filing, against the other stocks. Tails are compared with those stocks' same windows.
+
+| Class, 2023-2026 | Events | Already gone | 5 days after (t) | Fell > 5% (others) | Rule |
+|---|---|---|---|---|---|
+| HARD_VETO | 37 | −1.40% | +0.5% (0.6) | 13.5% (6.5%) | No adding; review the filing. No forced sale |
+| CATALYST_NEG | 22 | −0.41% | −0.2% (−0.5) | 0% (5.5%) | Flag only |
+| CATALYST_POS | 714 | +0.46% (t 5.6) | −0.3% | | Flag only |
+| EARNINGS | 4,751 | +0.08% | −0.1% | 11.5% (7.4%) | Flag only |
+
+Bulk and block deals were tested the same way: 38 events at the 0.5%-of-market-cap rule, no
+weakness after the first possible trade. They are now a flag only (docs/ROBUSTNESS.md).
+
+**What this means.** The price reaction to a filing happens before the system can trade, and
+nothing is left to avoid afterwards. The gate's job is limited to not adding to a stock whose
+filing a person should read first.
 
 ## Lane 2: news features, logged forward (built, not used by the model)
 

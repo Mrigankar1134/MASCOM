@@ -409,3 +409,71 @@ the estimation window, not the horizon.
 The gain comes from the new features, not from dropping NIFTY's. The spread is still
 +0.06-0.11% per snapshot, below the ~0.15% round trip, so the tracker remains a tracking and
 buy-timing tool.
+
+## Quality-value score from NSE filings: tested, not adopted
+
+Inputs, ranked within sector (financials: no margin, growth or cash-flow inputs):
+* earnings yield;
+* change in trailing net margin;
+* profit growth;
+* promoter holding change;
+* ROE;
+* operating cash flow / profit.
+
+Each filing is used from the session after NSE published it. Coverage is enough from August 2019
+(363 dates).
+
+| 2019-2026 | 3 months: IC (t) | 3m size-neutral top fifth (t) | 1 month: IC (t) | 1m size-neutral top fifth (t) |
+|---|---|---|---|---|
+| v3 alone | +0.061 (2.7) | +3.04% (5.0) | +0.041 (3.5) | +0.67% (4.0) |
+| quality-value alone | +0.009 (0.6) | +0.34% (0.7) | +0.004 (0.6) | −0.00% (0.0) |
+| 0.75 v3 + 0.25 quality-value | +0.061 (2.7) | +2.86% (4.7) | +0.041 (3.3) | +0.67% (3.9) |
+
+* **No sector tilt:** the within-sector ranking works. In the top fifth, no sector's share moves by
+  more than 0.6 points.
+* **No help in crashes:** in the 39 crash-risk dates, quality's IC is −0.023, no better than v3's
+  −0.022.
+* **Weakly opposite to v3** (rank correlation −0.06), but with no signal of its own, so blending
+  only dilutes.
+
+**Verdict.** Not adopted. The collector and score stay, to re-test as more half-year and
+annual history accumulates (ROE and cash flow start mid-2019 here).
+
+## Survivorship gap, measured from NSE's bhavcopy
+
+The bhavcopy archive covers 3,424 sessions since 2013 (equities only, keyed on ISIN, delisted
+stocks included). For each year, the share of stocks that were ever in the top 100 by 63-day
+traded value but are not in today's 183-stock list:
+
+| 2013 | 2014 | 2015 | 2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 37% | 38% | 38% | 38% | 34% | 35% | 25% | 18% | 19% | 22% | 22% | 28% | 37% | 43% |
+
+* **Before 2020:** the gaps are merged, delisted or faded companies (HDFC, Ranbaxy, Reliance
+  Capital, Mindtree, Essar Oil). This is the survivorship bias in every backtest here.
+* **2025-26:** the gaps are mostly recent listings and risers that the hand-made list lacks
+  (Swiggy, Tejas Networks, Hero Motors). The live universe should be built from this ranking too.
+
+The next step is to rebuild the panel from the bhavcopy (prices from NSE's adjusted previous
+close, delisted stocks included until their last day) and re-run v3 and the plan on it.
+
+## Institutional block-sale overhang: tested, flag only
+
+**Data.** NSE bulk and block deals since 2016 come from the history endpoint's CSV form; the JSON
+form stops at 70 rows per request, and the first download was truncated. After dropping same-day
+round trips there are 58,775 rows: institutions 12,962, promoters 1,579, prop or HFT desks 2,828,
+others 41,406. Sizes are in traded units, against market cap from the share count reported at
+the time.
+
+**Measurement.** Returns are counted from the first trade a 20:15 plan run could make.
+
+| Net institutional or promoter sale in 10 sessions, ≥ 1% below the previous close | Events | 5 days after (t) | 15 days after (t) | Share falling > 5% in 5 days (other stocks) |
+|---|---|---|---|---|
+| ≥ 0.25% of market cap | 42 | −0.5% (−0.5) | +0.3% (0.1) | 19.0% (8.4%), p 0.02 |
+| **≥ 0.5% (the rule tested)** | 38 | +0.5% (0.5) | +1.9% (0.6) | 15.8% (8.3%), p 0.09 |
+| ≥ 1% | 21 | +1.1% (0.6) | +6.3% (1.4) | 14.3% (8.6%) |
+
+**Verdict.** There is no supply overhang on average: prices do not lag after these sales. The
+tails are wider in both directions, which is higher volatility, not a predictable fall. The
+optimiser's risk model already penalises volatility. By the pre-agreed rule (mean t ≤ −2, or a
+clearly worse tail with N ≥ 30), the overhang is a flag in the sheet, not a cap.

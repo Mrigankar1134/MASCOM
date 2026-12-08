@@ -234,9 +234,11 @@ def build_sheet(capital: float | None = None, force: bool = False, variant: str 
         tk = list(c.columns)
         dcaps, dflags = live_caps(set(eligible) | set(positions), w_prev, day, c, raw_shares_panel(tk, c.index),
                                   k=split_factor_panel(tk, c.index))
-        for t, v in dcaps.items():
-            caps[t] = min(caps.get(t, 1.0), v)
-            flags[t] = (flags.get(t, "") + " " + dflags[t]).strip()
+        # Event study (2016-2026, 38 events at this size): no weakness after the first possible trade
+        # (+0.5% at 5 days, t 0.5); the 5-day tail was fatter (15.8% vs 8.3% fell over 5%) but not
+        # clearly (p 0.09). So the overhang is a flag, not a cap.
+        for t in dcaps:
+            flags[t] = (flags.get(t, "") + " " + dflags[t] + " (flag only)").strip()
     except Exception as e:                       # noqa: BLE001 - no deal data yet: the check is skipped
         _log(f"deal overhang check skipped: {e}")
     exclude = set(chk["missing"]) | set(chk["mismatch"]) | set(chk["bands"]) | set((chk["surveillance"] or {}))

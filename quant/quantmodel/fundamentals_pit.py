@@ -263,6 +263,7 @@ def cmd_test(args) -> None:
         dates = pd.DatetimeIndex(sorted(set(oos.index.get_level_values(0))))
         qv = quality_value(list(data.close.columns), dates, data.close)
         q = qv.stack().rename("qv")
+        q.index = q.index.set_names(oos.index.names)
         o = oos.join(q, how="left")
         o = o[o.index.get_level_values(0) >= pd.Timestamp(args.start)]
         has = o["qv"].notna().groupby(level=0).mean()

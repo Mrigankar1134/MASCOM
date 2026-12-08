@@ -298,7 +298,7 @@ def fig_sheet():
     lw = 150
     ins = [("Data gate", "closes present; Yahoo vs NSE bhavcopy ≤ 0.5%; price bands; ASM/GSM lists", C_CHECK),
            ("Regime gate", "NIFTY < 200-day avg AND 20-day vol > 80th pctile → crash-risk state", C_CHECK),
-           ("News and deals gate", "HARD_VETO or a large institutional sale → no adding; other filings flagged", C_CHECK),
+           ("News and deals gate", "HARD_VETO → no adding and review; other filings and large deals flagged", C_CHECK),
            ("Holdings", "holdings.json: shares, cost, date → current weights and tax state", C_DATA),
            ("Model stability", "Ridge coefficients vs last run: sign flips, size", C_CHECK)]
     for i, (t, sub, pal) in enumerate(ins):
@@ -341,7 +341,7 @@ def fig_news():
     lx = 3 * (bw + 14) + bw / 2
     half = (w - 14) / 2
     box(d, 0, h - 128, half, 50, "Lane 1: event gate (live now)",
-        "no adding after a veto or a large institutional sale; flags in the sheet; can only remove risk", C_OUT)
+        "no adding after a HARD_VETO; other filings and large deals flagged; can only remove risk", C_OUT)
     box(d, half + 14, h - 128, half, 50, "Lane 2: features, logged forward",
         "attention shock, decayed sentiment, news-price divergence; not used by the model yet", C_MODEL)
     arrow(d, [(lx, h - 52), (lx, h - 66), (half / 2, h - 66), (half / 2, h - 78)])
@@ -810,9 +810,10 @@ def build():
                "prop or HFT desk, or other; a client buying and selling the same day is a round trip and dropped.",
                "Sizes are in traded units: raw quantity × raw price, over the share count reported at the time × "
                "the raw close. Splits and bonuses after the deal cannot shrink it.",
-               "Rule under test: a net institutional or promoter sale of at least 0.5% of market cap in 10 "
-               "sessions, at least 1% below the previous close, blocks adding for 15 sessions. It is kept only if the "
-               "event study shows weakness after the first possible trade; otherwise it becomes a flag.",
+               "Tested: a net institutional or promoter sale of at least 0.5% of market cap in 10 sessions, at "
+               "least 1% below the previous close (38 events since 2016). No weakness after the first possible "
+               "trade (+0.5% at 5 days, t 0.5); a wider tail in both directions (15.8% vs 8.3% fell over 5%, "
+               "p 0.09). So it is a flag, not a cap. The JSON history stops at 70 rows; the CSV form is complete.",
            ]),
            P("Details and the step-by-step plan: docs/NEWS.md.", "small")]
     st.append(PageBreak())
@@ -897,11 +898,15 @@ def build():
                 "Size-neutral +2.18% vs +2.20% (3m); feature IC 0.00-0.01, t ≤ 1", "Rejected"],
                ["Company filings gate", "Event study from the first possible trade", "No drift after any class",
                 "Veto blocks adding; rest flags"],
-               ["Institutional block-sale overhang", "Event study, raw units", "Pending (data downloading)",
-                "Cap only if supported"],
+               ["Institutional block-sale overhang (58,775 deal rows since 2016)", "Event study, raw units, "
+                "from the first possible trade", "38 events: +0.5% after 5 days (t 0.5); tail 15.8% vs 8.3% "
+                "(p 0.09)", "Flag only"],
                ["Quality-value score from NSE filings (earnings yield, margin change, profit growth, promoter "
-                "change; ranked within sector)", "0.75 v3 + 0.25 quality, 3m and 1m",
-                "Pending (data downloading)", "Adopted only if both horizons improve with no sector tilt > 3 pts"],
+                "change, ROE, cash backing; ranked within sector)", "0.75 v3 + 0.25 quality, 3m and 1m, 2019-2026",
+                "Alone IC +0.009 (t 0.6); blend +2.86% vs +3.04% (3m); no help in crashes; no sector tilt",
+                "Rejected"],
+               ["Point-in-time universe (bhavcopy since 2013)", "Today's list vs each year's top 100",
+                "18-43% of each year's top 100 missing from today's list", "Rebuild the panel next"],
                ["Intraday sector-relative + VWAP × volume features", "Tracker walk-forward, 250 sessions",
                 "IC +0.048 (t 9.0) vs +0.041 (t 6.9); top-bottom t 5.9 vs 4.8", "Adopted (still below the cost floor)"],
                ["63-day + 126-day target blend", "Selection and the after-tax plan",
@@ -990,15 +995,16 @@ def build():
                "<b>Survivorship.</b> Free data gives today's stocks, not the stocks that existed then. Delisted and "
                "dropped companies are missing, which flatters any backtest by about 7% a year. Liquidity filters "
                "at each date reduce this but cannot remove it.",
-               "<b>Fundamentals are partial.</b> Quarterly results and promoter holdings now come from NSE's own "
-               "filings, point in time. ROE, cash flow, accruals and the FII/MF split of holdings are still missing.",
+               "<b>Quality did not help.</b> A point-in-time quality-value score from NSE's own filings (with ROE "
+               "and cash backing from 2019) showed no signal and no crash protection; it is kept for re-testing "
+               "as history grows.",
                "<b>Costs and size.</b> The plan holds 30-40 stocks. With ₹10,000, most cannot be bought in whole "
                "shares, and per-stock depository charges would take 5-6%. From about ₹3 lakh it works almost as "
                "well as with unlimited money.",
-               "<b>Next data steps (under way).</b> ROE and cash backing from the September and March filings "
-               "(parser ready; the files are cached). A point-in-time universe from NSE's daily bhavcopy archive "
-               "since 2013: equities only (ETFs dropped by ISIN), keyed on ISIN, delisted stocks included. "
-               "Re-running the plan on it will remove most of the survivorship bias.",
+               "<b>Next: the point-in-time universe.</b> NSE's bhavcopy since 2013 is downloaded (equities only, "
+               "keyed on ISIN, delisted stocks included). 18-43% of each year's top 100 is missing from today's "
+               "list. Re-running v3 and the plan on that universe is the next step and will show how much of "
+               "the backtest edge survives.",
                "<b>The benchmark to beat is a momentum index fund.</b> After tax, the plan has not clearly beaten "
                "one. Price-only research is frozen at v3; the next real improvements need point-in-time index "
                "membership and quality fundamentals, and the news features' forward record.",

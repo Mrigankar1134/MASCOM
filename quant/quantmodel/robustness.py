@@ -45,6 +45,10 @@ TRIALS = (
     + [f"upgrade {v} x {h}" for v in VARIANTS for h in ("1m", "3m")]
     + [f"decision layer {s}" for s in ("S0", "S1", "S2", "S3", "S4", "S1L")]
     + [f"construction {c}" for c in ("S1L", "H", "OPT", "H20", "H45", "OPT g3", "OPT g30", "OPT lam0", "OPT lam3")]
+    + [f"fine-tune {c}" for c in ("tax-aware", "crash gamma 30", "crash half", "tax-aware + crash half",
+                                  "immediate crash trim", "OPT-15 stocks")]
+    + [f"round 3 {c}" for c in ("v10 macro x 1m", "v10 macro x 3m", "6m target", "63/126 blend",
+                                "quality-value blend x 1m", "quality-value blend x 3m")]
 )
 
 

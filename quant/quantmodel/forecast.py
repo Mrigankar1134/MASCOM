@@ -1,0 +1,535 @@
+"""Multi-horizon forecasts with calibrated confidence, and BUY / AVOID calls.
+
+Horizons (all predictions use only data available at the prediction time):
+
+    next_session  next trading session, open to close (an intraday trade)
+    1d            next day, close to close
+    1w            5 trading days
+    1m            21 trading days
+    3m            63 trading days
+    1y            252 trading days
+    intraday      rest of today, from the latest hourly bar (`hourly.py`)
+
+For each stock and horizon the model gives:
+
+* P(beat index): probability the stock beats the benchmark (NIFTYBEES for India)
+  over the horizon;
+* P(up): probability the stock's own return is positive;
+* a 10-90% range of the return relative to the benchmark.
+
+Where the confidence comes from
+-------------------------------
+1. A walk-forward test per horizon (`run_walk_forward`): at each date the
+   models are trained only on rows whose labels had closed before that date,
+   so every prediction is out of sample.
+2. Calibration (`calibrate_rolling`): the raw model probabilities are mapped
+   to observed frequencies with isotonic regression, fitted each period only
+   on earlier out-of-sample predictions. "60%" should then mean that such
+   calls were right about 60% of the time.
+3. A skill verdict per horizon (`evaluate`):
+   - PROVEN: the ranking skill is statistically clear in both halves of the
+     test, and BUY calls beat the index after a round trip of trading costs;
+   - WEAK: real ranking skill, but smaller than the trading costs;
+   - NONE: no reliable skill.
+   Only PROVEN horizons issue BUY or AVOID calls. The others say NO CALL and
+   show the model's lean for information only.
+
+The models are gradient-boosted trees with the same heavy regularisation as
+the main model (`model._gbm_params`).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import warnings
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from sklearn.ensemble import (
+    HistGradientBoostingClassifier,
+    HistGradientBoostingRegressor,
+)
+from sklearn.isotonic import IsotonicRegression
+
+from .config import TRADING_DAYS
+from .features import FEATURES, compute_features, cross_sectional_rank
+from .model import _gbm_params
+
+# --------------------------------------------------------------------------- #
+# Horizons and costs
+# --------------------------------------------------------------------------- #
+
+@dataclass(frozen=True)
+class Horizon:
+    key: str
+    label: str
+    h: int                  # steps from prediction to label end (days, or bars for hourly)
+    kind: str               # "cc" close->close, "oc" next open->close, "hourly"
+    refit: int              # steps between model refits
+    sample: int             # training rows taken every `sample` steps
+    eval_every: int         # out-of-sample predictions every `eval_every` steps
+    train_years: float      # rolling training window
+    min_train_years: float  # history needed before the first prediction
+    embargo: int            # extra steps between the last training label and t
+    intraday: bool = False  # costs of an intraday round trip
+
+    @property
+    def label_end(self) -> int:
+        """Steps from the prediction date to the date its label is known."""
+        return 1 if self.kind == "oc" else self.h
+
+
+HORIZONS: dict[str, Horizon] = {
+    "next_session": Horizon("next_session", "Next session (open to close)", 1, "oc",
+                            21, 2, 1, 8, 4, 1, intraday=True),
+    "1d": Horizon("1d", "Next day", 1, "cc", 21, 2, 1, 8, 4, 1),
+    "1w": Horizon("1w", "1 week", 5, "cc", 21, 2, 1, 8, 4, 2),
+    "1m": Horizon("1m", "1 month", 21, "cc", 63, 5, 5, 8, 4, 5),
+    "3m": Horizon("3m", "3 months", 63, "cc", 63, 5, 5, 8, 4, 5),
+    "1y": Horizon("1y", "1 year", 252, "cc", 126, 10, 5, 10, 5, 10),
+}
+DAILY_ORDER = ["next_session", "1d", "1w", "1m", "3m", "1y"]
+
+# Round-trip cost of an intraday trade (buy and sell the same session), as a
+# fraction. India: STT 0.025% on the sell side, stamp duty, exchange and SEBI
+# fees, GST, a discount broker's fee and about 0.02% of spread on a large cap.
+INTRADAY_COST = {"india": 0.0010, "us": 0.0005, "asx": 0.0015}
+
+
+def round_trip_cost(hz: Horizon, market: str, cost_bps: float) -> float:
+    """Cost of buying and later selling, as a fraction of the amount traded."""
+    if hz.intraday:
+        return INTRADAY_COST.get(market, 0.0010)
+    return 2 * cost_bps / 1e4
+
+
+# Confidence bands on the calibrated P(beat index).
+BANDS = [  # (lower bound inclusive, name)
+    (0.60, "BUY-High"), (0.55, "BUY-Medium"), (0.52, "BUY-Low"),
+    (0.48, "NEUTRAL"), (0.45, "AVOID-Low"), (0.40, "AVOID-Medium"), (-1.0, "AVOID-High"),
+]
+BAND_ORDER = [b for _, b in BANDS]
+
+
+def band(p: float) -> str:
+    if not np.isfinite(p):
+        return "NEUTRAL"
+    for lo, name in BANDS:
+        if p >= lo:
+            return name
+    return "AVOID-High"
+
+
+# --------------------------------------------------------------------------- #
+# Features
+# --------------------------------------------------------------------------- #
+
+SHORT_INFO = {
+    "ret_1d": "Last day's return",
+    "ret_5d": "Last week's return",
+    "gap_1d": "Today's opening gap",
+    "oc_1d": "Today's open-to-close move",
+    "range_1d": "Today's high-low range relative to price",
+    "clv_1d": "Where the close sits in today's range (-1 low, +1 high)",
+    "relvol_1d": "Today's volume relative to its 50-day median",
+    "dist_20d_high": "Distance from the 20-day high",
+    "dist_20d_low": "Distance from the 20-day low",
+    "vol_21": "1-month volatility",
+}
+MARKET_INFO = {
+    "mkt_ret_1d": "Index return, last day",
+    "mkt_ret_5d": "Index return, last week",
+    "mkt_ret_21d": "Index return, last month",
+    "mkt_ret_252d": "Index return, last year",
+    "mkt_vol_21": "Index volatility, last month",
+    "mkt_trend_200": "Index relative to its 200-day average",
+    "dow": "Day of the week",
+}
+DAILY_FEATURES = FEATURES + list(SHORT_INFO) + list(MARKET_INFO)
+RAW_DAILY = frozenset(MARKET_INFO)      # the same for every stock on a date: not ranked
+
+
+def daily_features(data, bench: pd.Series) -> dict[str, pd.DataFrame]:
+    """All daily features; every window looks backwards from the close at t."""
+    c = data.close.astype(float)
+    f = compute_features(c, data.volume, bench)
+    o = data.open if data.open is not None else c.shift(1)
+    hi = data.high if data.high is not None else c
+    lo = data.low if data.low is not None else c
+    v = data.volume if data.volume is not None else pd.DataFrame(np.nan, index=c.index, columns=c.columns)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        f["ret_1d"] = c / c.shift(1) - 1
+        f["ret_5d"] = c / c.shift(5) - 1
+        f["gap_1d"] = o / c.shift(1) - 1
+        f["oc_1d"] = c / o - 1
+        rng = (hi - lo).where(hi > lo)
+        f["range_1d"] = (hi - lo) / c
+        f["clv_1d"] = ((c - lo) - (hi - c)) / rng
+        f["relvol_1d"] = v / v.shift(1).rolling(50, min_periods=20).median()
+        f["dist_20d_high"] = c / hi.rolling(20, min_periods=15).max() - 1
+        f["dist_20d_low"] = c / lo.rolling(20, min_periods=15).min() - 1
+        f["vol_21"] = np.log(c).diff().rolling(21, min_periods=15).std() * np.sqrt(TRADING_DAYS)
+    b = bench.reindex(c.index).ffill().astype(float)
+    bl = np.log(b).diff()
+    mkt = {
+        "mkt_ret_1d": b / b.shift(1) - 1,
+        "mkt_ret_5d": b / b.shift(5) - 1,
+        "mkt_ret_21d": b / b.shift(21) - 1,
+        "mkt_ret_252d": b / b.shift(252) - 1,
+        "mkt_vol_21": bl.rolling(21, min_periods=15).std() * np.sqrt(TRADING_DAYS),
+        "mkt_trend_200": b / b.rolling(200, min_periods=180).mean() - 1,
+        "dow": pd.Series(c.index.dayofweek.astype(float), index=c.index),
+    }
+    for k, s in mkt.items():
+        f[k] = pd.DataFrame(np.repeat(s.to_numpy()[:, None], c.shape[1], axis=1),
+                            index=c.index, columns=c.columns)
+    return {k: f[k] for k in DAILY_FEATURES}
+
+
+def daily_labels(data, bench_close: pd.Series, bench_open: pd.Series | None,
+                 hz: Horizon) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(stock return, return in excess of the benchmark) over the horizon."""
+    c = data.close.astype(float)
+    b = bench_close.reindex(c.index).ffill().astype(float)
+    if hz.kind == "cc":
+        fwd = c.shift(-hz.h) / c - 1
+        bfwd = b.shift(-hz.h) / b - 1
+    elif hz.kind == "oc":
+        o = data.open if data.open is not None else c.shift(1)
+        fwd = c.shift(-1) / o.shift(-1) - 1
+        bo = bench_open.reindex(c.index) if bench_open is not None else b.shift(1)
+        bfwd = b.shift(-1) / bo.shift(-1) - 1
+    else:
+        raise ValueError(hz.kind)
+    # A holiday-filled bar has no real trade: no label for it.
+    if getattr(data, "repaired", None) is not None:
+        rep = data.repaired.reindex_like(c).fillna(False).astype(bool)
+        nxt = rep.shift(-hz.label_end, fill_value=False) | rep
+        fwd = fwd.mask(nxt)
+    return fwd, fwd.sub(bfwd, axis=0)
+
+
+def long_panel(features: dict[str, pd.DataFrame], raw: frozenset[str], dates: pd.DatetimeIndex,
+               fwd: pd.DataFrame | None = None, excess: pd.DataFrame | None = None) -> pd.DataFrame:
+    """(date, ticker) frame: ranked features (raw ones as they are) and labels."""
+    first = next(iter(features.values()))
+    tickers = list(first.columns)
+    dates = pd.DatetimeIndex(sorted(set(dates)))
+    idx = pd.MultiIndex.from_product([dates, tickers], names=["date", "ticker"])
+    cols = {}
+    for name, fr in features.items():
+        x = fr.reindex(dates)
+        cols[name] = (x if name in raw else cross_sectional_rank(x)).to_numpy().ravel()
+    if fwd is not None:
+        cols["fwd"] = fwd.reindex(dates).to_numpy().ravel()
+        cols["excess"] = excess.reindex(dates).to_numpy().ravel()
+    p = pd.DataFrame(cols, index=idx)
+    if "mom_12_1" in features:       # daily: a stock needs a 12-month history
+        p = p[features["mom_12_1"].reindex(dates).notna().to_numpy().ravel()]
+    return p
+
+
+# --------------------------------------------------------------------------- #
+# The model for one horizon
+# --------------------------------------------------------------------------- #
+
+class HorizonModel:
+    """Five heavily regularised boosted-tree models for one horizon:
+    P(beat index), P(up), and the 10/50/90% quantiles of the excess return."""
+
+    def __init__(self, seed: int = 7, max_iter: int = 100):
+        self.seed, self.max_iter = seed, max_iter
+
+    def fit(self, X: pd.DataFrame, fwd: pd.Series, excess: pd.Series) -> HorizonModel:
+        p = _gbm_params(self.seed, self.max_iter)
+        p["min_samples_leaf"] = max(50, min(300, len(X) // 200))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            self.beat = HistGradientBoostingClassifier(**p).fit(X, (excess > 0).astype(int))
+            self.up = HistGradientBoostingClassifier(**p).fit(X, (fwd > 0).astype(int))
+            ye = excess.clip(excess.quantile(0.005), excess.quantile(0.995))
+            self.q = {q: HistGradientBoostingRegressor(loss="quantile", quantile=q, **p).fit(X, ye)
+                      for q in (0.1, 0.5, 0.9)}
+        self.features_ = list(X.columns)
+        return self
+
+    def predict(self, X: pd.DataFrame) -> pd.DataFrame:
+        X = X[self.features_]
+        out = pd.DataFrame(index=X.index)
+        out["p_beat_raw"] = self.beat.predict_proba(X)[:, 1]
+        out["p_up_raw"] = self.up.predict_proba(X)[:, 1]
+        qs = np.sort(np.column_stack([self.q[q].predict(X) for q in (0.1, 0.5, 0.9)]), axis=1)
+        out["q10"], out["q50"], out["q90"] = qs[:, 0], qs[:, 1], qs[:, 2]
+        return out
+
+
+def _train_mask(row_pos: np.ndarray, labelled: np.ndarray, pt: int, hz: Horizon,
+                steps_per_year: float) -> np.ndarray:
+    """Rows whose label was known before step `pt` (purge + embargo), inside the
+    rolling window, every `sample` steps."""
+    max_pos = pt - hz.label_end - hz.embargo
+    min_pos = pt - int(hz.train_years * steps_per_year)
+    return (row_pos <= max_pos) & (row_pos >= min_pos) & labelled & (row_pos % hz.sample == 0)
+
+
+def run_walk_forward(panel: pd.DataFrame, steps: pd.DatetimeIndex, hz: Horizon,
+                     features: list[str], start: pd.Timestamp | None = None,
+                     checkpoint: str | os.PathLike | None = None,
+                     steps_per_year: float = TRADING_DAYS, seed: int = 7,
+                     max_iter: int = 100, min_rows: int = 3000,
+                     warmup_years: float = 1.0) -> pd.DataFrame:
+    """Out-of-sample predictions for every `eval_every`-th step, with labels.
+
+    The first prediction comes `warmup_years` (feature history) plus
+    `hz.min_train_years` (training history) after the first step.
+
+    With `checkpoint`, progress is saved at every refit and resumed exactly.
+    """
+    pos = pd.Series(np.arange(len(steps)), index=steps)
+    dates = panel.index.get_level_values(0)
+    row_pos = pos.reindex(dates).to_numpy()
+    labelled = panel["excess"].notna().to_numpy() & panel["fwd"].notna().to_numpy()
+    first_ok = steps[0] + pd.DateOffset(days=int(365.25 * (hz.min_train_years + warmup_years)))
+    t0 = max(first_ok, start) if start is not None else first_ok
+    eval_steps = [t for i, t in enumerate(steps) if t >= t0 and i % hz.eval_every == 0]
+    eval_set = set(dates.unique())
+
+    ck = Path(checkpoint) if checkpoint else None
+    state = {"preds": [], "model": None, "fit_pos": -10**9, "done": set()}
+    if ck is not None and ck.exists():
+        state = pd.read_pickle(ck)
+
+    def save():
+        if ck is not None:
+            tmp = ck.with_suffix(".tmp")
+            pd.to_pickle(state, tmp)
+            os.replace(tmp, ck)
+
+    min_span = int(hz.min_train_years * steps_per_year)
+    for t in eval_steps:
+        if t in state["done"] or t not in eval_set:
+            continue
+        pt = int(pos[t])
+        if pt - state["fit_pos"] >= hz.refit or state["model"] is None:
+            m = _train_mask(row_pos, labelled, pt, hz, steps_per_year)
+            if m.sum() >= min_rows and (pt - np.nanmin(row_pos[m]) >= min_span):
+                tr = panel[m]
+                state["model"] = HorizonModel(seed, max_iter).fit(tr[features], tr["fwd"], tr["excess"])
+                state["fit_pos"] = pt
+                save()
+        if state["model"] is None:
+            continue
+        rows = panel.xs(t, level=0, drop_level=False)
+        out = state["model"].predict(rows[features])
+        out["fwd"], out["excess"] = rows["fwd"], rows["excess"]
+        out["fit_date"] = steps[state["fit_pos"]]
+        le = pt + hz.label_end
+        out["label_end"] = steps[le] if le < len(steps) else pd.NaT
+        state["preds"].append(out)
+        state["done"].add(t)
+    save()
+    if not state["preds"]:
+        return pd.DataFrame()
+    return pd.concat(state["preds"]).sort_index()
+
+
+def fit_latest(panel: pd.DataFrame, steps: pd.DatetimeIndex, hz: Horizon, features: list[str],
+               steps_per_year: float = TRADING_DAYS, seed: int = 7, max_iter: int = 100,
+               min_rows: int = 3000) -> HorizonModel | None:
+    """Model trained on all purged history before the last step, for live use."""
+    pos = pd.Series(np.arange(len(steps)), index=steps)
+    row_pos = pos.reindex(panel.index.get_level_values(0)).to_numpy()
+    labelled = panel["excess"].notna().to_numpy() & panel["fwd"].notna().to_numpy()
+    m = _train_mask(row_pos, labelled, len(steps) - 1, hz, steps_per_year)
+    if m.sum() < min_rows:
+        return None
+    tr = panel[m]
+    return HorizonModel(seed, max_iter).fit(tr[features], tr["fwd"], tr["excess"])
+
+
+# --------------------------------------------------------------------------- #
+# Calibration and evaluation
+# --------------------------------------------------------------------------- #
+
+def _iso(p: np.ndarray, y: np.ndarray) -> IsotonicRegression:
+    return IsotonicRegression(y_min=0.01, y_max=0.99, out_of_bounds="clip").fit(p, y)
+
+
+def calibrate_rolling(oos: pd.DataFrame, period: str = "Y", min_rows: int = 2000) -> pd.DataFrame:
+    """Add p_beat / p_up: raw probabilities mapped by isotonic regression fitted,
+    for each period, only on earlier rows whose labels had closed before the
+    period starts. Also adds the matching base rates (for the Brier skill)."""
+    oos = oos.copy()
+    d = oos.index.get_level_values(0)
+    per = d.to_period(period)
+    for col in ("p_beat", "p_up", "base_beat", "base_up"):
+        oos[col] = np.nan
+    y_beat = (oos["excess"] > 0).astype(float).to_numpy()
+    y_up = (oos["fwd"] > 0).astype(float).to_numpy()
+    ok = oos["excess"].notna().to_numpy() & oos["fwd"].notna().to_numpy()
+    le = pd.DatetimeIndex(oos["label_end"])
+    for pr in per.unique().sort_values():
+        start = pr.start_time
+        train = ok & np.asarray(le < start)
+        if train.sum() < min_rows:
+            continue
+        here = np.asarray(per == pr)
+        for raw, y, col, base in (("p_beat_raw", y_beat, "p_beat", "base_beat"),
+                                  ("p_up_raw", y_up, "p_up", "base_up")):
+            iso = _iso(oos[raw].to_numpy()[train], y[train])
+            oos.loc[here, col] = iso.predict(oos[raw].to_numpy()[here])
+            oos.loc[here, base] = y[train].mean()
+    return oos
+
+
+def calibrator(oos: pd.DataFrame) -> dict[str, IsotonicRegression]:
+    """Isotonic maps fitted on every labelled out-of-sample row, for live use."""
+    ok = oos["excess"].notna() & oos["fwd"].notna()
+    o = oos[ok]
+    return {"p_beat": _iso(o["p_beat_raw"].to_numpy(), (o["excess"] > 0).to_numpy(float)),
+            "p_up": _iso(o["p_up_raw"].to_numpy(), (o["fwd"] > 0).to_numpy(float))}
+
+
+def nw_t(x: pd.Series | np.ndarray, lag: int) -> float:
+    """Newey-West t-statistic of the mean of a time series."""
+    a = np.asarray(x, float)
+    a = a[np.isfinite(a)]
+    n = len(a)
+    if n < 10:
+        return np.nan
+    e = a - a.mean()
+    lag = int(max(0, min(lag, n // 4)))
+    s = e @ e / n
+    for k in range(1, lag + 1):
+        s += 2 * (1 - k / (lag + 1)) * (e[k:] @ e[:-k]) / n
+    return float(a.mean() / np.sqrt(s / n)) if s > 0 else np.nan
+
+
+def _xs_ic(g: pd.DataFrame) -> float:
+    g = g[["p_beat_raw", "excess"]].dropna()
+    if len(g) < 8:
+        return np.nan
+    return float(g["p_beat_raw"].rank().corr(g["excess"].rank()))
+
+
+def evaluate(oos: pd.DataFrame, hz: Horizon, cost: float, cluster: str | None = None) -> dict:
+    """Skill of one horizon on its calibrated out-of-sample predictions.
+
+    `cluster` groups dates into independent units for the t-statistics (for
+    hourly predictions, the trading session)."""
+    o = oos.dropna(subset=["p_beat", "excess", "fwd"])
+    if o.empty:
+        return {"verdict": "NONE", "reason": "not enough out-of-sample history", "n": 0}
+    d = o.index.get_level_values(0)
+    key = d if cluster is None else pd.Index(o[cluster])
+    lag = 0 if cluster is not None else max(1, int(np.ceil(hz.label_end / hz.eval_every)))
+
+    ic = o.groupby(level=0).apply(_xs_ic).dropna()
+    if cluster is not None:
+        ic = ic.groupby(o.groupby(level=0)[cluster].first().reindex(ic.index)).mean()
+    half = len(ic) // 2
+    y = (o["excess"] > 0).astype(float)
+    brier = float(((o["p_beat"] - y) ** 2).mean())
+    brier0 = float(((o["base_beat"] - y) ** 2).mean())
+    from sklearn.metrics import roc_auc_score
+    try:
+        auc = float(roc_auc_score(y, o["p_beat_raw"]))
+    except ValueError:
+        auc = np.nan
+
+    o = o.assign(band=[band(p) for p in o["p_beat"]], _key=np.asarray(key))
+    rows = {}
+    for b in BAND_ORDER:
+        g = o[o["band"] == b]
+        if g.empty:
+            rows[b] = {"n": 0}
+            continue
+        per = g.groupby("_key")["excess"].mean()
+        buy = b.startswith("BUY")
+        right = (g["excess"] > 0) if buy or b == "NEUTRAL" else (g["excess"] < 0)
+        rows[b] = {"n": len(g), "periods": len(per), "hit": float(right.mean()),
+                   "mean_excess": float(g["excess"].mean()),
+                   "net_excess": float(g["excess"].mean() - cost) if buy else np.nan,
+                   "mean_return": float(g["fwd"].mean()),
+                   "up_rate": float((g["fwd"] > 0).mean()),
+                   "t": nw_t(per.sort_index(), lag)}
+
+    buy = o[o["band"].str.startswith("BUY")]
+    buy_net = buy.groupby("_key")["excess"].mean().sort_index() - cost
+    avoid = o[o["band"].str.startswith("AVOID")]
+    avoid_ex = avoid.groupby("_key")["excess"].mean().sort_index()
+    rel = (o.assign(bin=pd.qcut(o["p_beat"].rank(method="first"), 10, labels=False))
+           .groupby("bin").agg(predicted=("p_beat", "mean"), observed=("excess", lambda s: (s > 0).mean()),
+                               n=("excess", "size")))
+
+    res = {
+        "horizon": hz.key, "label": hz.label, "cost_round_trip": cost,
+        "n": len(o), "dates": int(d.nunique()),
+        "start": str(d.min().date()), "end": str(d.max().date()),
+        "ic_mean": float(ic.mean()), "ic_t": nw_t(ic, lag),
+        "ic_first_half": float(ic.iloc[:half].mean()), "ic_second_half": float(ic.iloc[half:].mean()),
+        "auc": auc, "brier_skill": 1 - brier / brier0 if brier0 > 0 else np.nan,
+        "buy_n": len(buy), "buy_net_excess": float(buy_net.mean()) if len(buy_net) else np.nan,
+        "buy_net_t": nw_t(buy_net, lag) if len(buy_net) else np.nan,
+        "avoid_n": len(avoid), "avoid_excess": float(avoid_ex.mean()) if len(avoid_ex) else np.nan,
+        "avoid_t": nw_t(avoid_ex, lag) if len(avoid_ex) else np.nan,
+        "bands": rows,
+        "reliability": rel.reset_index(drop=True).to_dict(orient="list"),
+    }
+    real = (res["ic_t"] >= 2.0 and res["ic_first_half"] > 0 and res["ic_second_half"] > 0)
+    pays = (np.isfinite(res["buy_net_t"]) and res["buy_net_excess"] > 0 and res["buy_net_t"] >= 2.0)
+    if real and pays:
+        res["verdict"], res["reason"] = "PROVEN", "clear ranking skill, and BUY calls beat the index after costs"
+    elif real:
+        res["verdict"], res["reason"] = "WEAK", "real ranking skill, but BUY calls do not clear trading costs"
+    else:
+        why = (f"ranking skill t = {res['ic_t']:.1f}" if np.isfinite(res["ic_t"]) else "no skill")
+        if np.isfinite(res["ic_t"]) and res["ic_t"] >= 2.0:
+            why += ", not stable across the two halves of the test"
+        res["verdict"], res["reason"] = "NONE", f"no reliable edge ({why})"
+    return res
+
+
+# --------------------------------------------------------------------------- #
+# Calls
+# --------------------------------------------------------------------------- #
+
+def make_call(p_beat: float, verdict: str) -> tuple[str, str]:
+    """(call, confidence) from a calibrated probability and the horizon's verdict."""
+    b = band(p_beat)
+    if verdict != "PROVEN":
+        return "NO CALL", "—"
+    if b == "NEUTRAL":
+        return "HOLD / NEUTRAL", "—"
+    action, conf = b.split("-")
+    return action, conf
+
+
+def track_record(skill: dict, p_beat: float) -> str:
+    """One line on how past calls in the same band turned out."""
+    b = band(p_beat)
+    r = skill.get("bands", {}).get(b, {})
+    if not r or not r.get("n"):
+        return "no past calls in this band"
+    what = "beat the index" if b.startswith("BUY") or b == "NEUTRAL" else "lagged the index"
+    return (f"past {b} calls: {r['n']:,}, {r['hit']:.0%} {what}, "
+            f"average {r['mean_excess']:+.2%} vs index")
+
+
+def save_skill(skill: dict, path: Path) -> None:
+    def conv(x):
+        if isinstance(x, (np.floating, float)):
+            return None if not np.isfinite(x) else float(x)
+        if isinstance(x, (np.integer,)):
+            return int(x)
+        if isinstance(x, dict):
+            return {k: conv(v) for k, v in x.items()}
+        if isinstance(x, (list, tuple)):
+            return [conv(v) for v in x]
+        return x
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(conv(skill), indent=1))
+    os.replace(tmp, path)

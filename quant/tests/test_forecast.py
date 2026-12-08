@@ -1,0 +1,159 @@
+"""Multi-horizon forecasts: no look-ahead, honest calibration, honest verdicts."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from quantmodel import forecast as F
+from quantmodel import hourly as H
+from quantmodel.data import PriceData, synthetic_prices
+
+
+@pytest.fixture(scope="module")
+def market():
+    return synthetic_prices(n_assets=30, n_days=252 * 9, seed=3, signal=3.0)
+
+
+def _cut(data: PriceData, n: int) -> PriceData:
+    f = lambda df: None if df is None else df.iloc[:n]  # noqa: E731
+    return PriceData(f(data.close), f(data.volume), f(data.open), f(data.high), f(data.low), f(data.repaired))
+
+
+def test_labels_are_the_future_returns(market):
+    data, bench, _ = market
+    c = data.close
+    t, tk = c.index[300], c.columns[0]
+    fwd, ex = F.daily_labels(data, bench, None, F.HORIZONS["1w"])
+    assert fwd.at[t, tk] == pytest.approx(c[tk].iloc[305] / c[tk].iloc[300] - 1)
+    b = bench.reindex(c.index)
+    assert ex.at[t, tk] == pytest.approx(fwd.at[t, tk] - (b.iloc[305] / b.iloc[300] - 1))
+    fwd, _ = F.daily_labels(data, bench, None, F.HORIZONS["next_session"])
+    assert fwd.at[t, tk] == pytest.approx(c[tk].iloc[301] / data.open[tk].iloc[301] - 1)
+
+
+def test_daily_features_do_not_look_ahead(market):
+    data, bench, _ = market
+    n = 900
+    full = F.daily_features(data, bench)
+    cut = F.daily_features(_cut(data, n), bench.iloc[:n])
+    t = data.close.index[n - 1]
+    for k in F.DAILY_FEATURES:
+        a, b = full[k].loc[t], cut[k].loc[t]
+        assert np.allclose(a.to_numpy(float), b.to_numpy(float), equal_nan=True), k
+
+
+def test_training_rows_end_before_the_prediction():
+    steps = pd.bdate_range("2020-01-01", periods=400)
+    row_pos = np.repeat(np.arange(400), 3)
+    labelled = np.ones_like(row_pos, bool)
+    for hz in F.HORIZONS.values():
+        pt = 380
+        m = F._train_mask(row_pos, labelled, pt, hz, 252)
+        assert (row_pos[m] + hz.label_end < pt).all(), hz.key
+        assert len(steps)  # keep the index in scope
+
+
+def test_calibration_uses_only_earlier_labels():
+    rng = np.random.default_rng(0)
+    dates = pd.bdate_range("2015-01-01", "2018-12-31")
+    idx = pd.MultiIndex.from_product([dates, range(20)], names=["date", "ticker"])
+    n = len(idx)
+    raw = rng.uniform(0.3, 0.7, n)
+    d = idx.get_level_values(0)
+    # Until 2017 a high raw score means a win; from 2017 the relation flips.
+    flip = np.where(d.year >= 2017, -1, 1)
+    excess = flip * (raw - 0.5) + rng.normal(0, 0.05, n)
+    oos = pd.DataFrame({"p_beat_raw": raw, "p_up_raw": raw, "excess": excess, "fwd": excess,
+                        "label_end": d + pd.Timedelta(days=7)}, index=idx)
+    cal = F.calibrate_rolling(oos, "Y", min_rows=1000)
+    y15 = cal.loc[cal.index.get_level_values(0).year == 2015]
+    assert y15["p_beat"].isna().all()                       # nothing earlier to learn from
+    y17 = cal.loc[cal.index.get_level_values(0).year == 2017]
+    # 2017 is calibrated on 2015-16 only, so it still maps high raw scores high.
+    assert np.corrcoef(y17["p_beat_raw"], y17["p_beat"])[0, 1] > 0.9
+
+
+def _run(signal: float, seed: int) -> dict:
+    data, bench, _ = synthetic_prices(n_assets=30, n_days=252 * 9, seed=seed, signal=signal)
+    hz = F.Horizon("t1m", "test month", 21, "cc", 63, 5, 5, 4, 2, 5)
+    feats = F.daily_features(data, bench)
+    steps = data.close.index
+    fwd, ex = F.daily_labels(data, bench, None, hz)
+    panel = F.long_panel(feats, F.RAW_DAILY, steps, fwd, ex)
+    oos = F.run_walk_forward(panel, steps, hz, F.DAILY_FEATURES, max_iter=40, min_rows=1000)
+    oos = F.calibrate_rolling(oos, "Y", min_rows=500)
+    return F.evaluate(oos, hz, cost=0.0)
+
+
+def test_finds_a_planted_edge():
+    s = _run(signal=3.0, seed=1)
+    assert s["ic_mean"] > 0.03 and s["ic_t"] > 2.0
+
+
+def test_does_not_invent_an_edge_in_noise():
+    s = _run(signal=0.0, seed=5)
+    assert s["verdict"] != "PROVEN"
+    assert abs(s["ic_mean"]) < 0.04
+
+
+def test_walk_forward_resumes_identically(market, tmp_path):
+    data, bench, _ = market
+    hz = F.Horizon("t1m", "test", 21, "cc", 63, 5, 5, 4, 2, 5)
+    feats = F.daily_features(data, bench)
+    steps = data.close.index
+    fwd, ex = F.daily_labels(data, bench, None, hz)
+    panel = F.long_panel(feats, F.RAW_DAILY, steps, fwd, ex)
+    kw = dict(max_iter=20, min_rows=1000)
+    full = F.run_walk_forward(panel, steps, hz, F.DAILY_FEATURES, **kw)
+    ck = tmp_path / "c.pkl"
+    F.run_walk_forward(panel, steps[: len(steps) * 3 // 4], hz, F.DAILY_FEATURES, checkpoint=ck, **kw)
+    again = F.run_walk_forward(panel, steps, hz, F.DAILY_FEATURES, checkpoint=ck, **kw)
+    pd.testing.assert_frame_equal(full.drop(columns="label_end"), again.drop(columns="label_end"))
+
+
+def test_calls_only_from_proven_horizons():
+    assert F.make_call(0.70, "WEAK") == ("NO CALL", "—")
+    assert F.make_call(0.70, "PROVEN") == ("BUY", "High")
+    assert F.make_call(0.56, "PROVEN") == ("BUY", "Medium")
+    assert F.make_call(0.50, "PROVEN")[0] == "HOLD / NEUTRAL"
+    assert F.make_call(0.42, "PROVEN") == ("AVOID", "Medium")
+    assert F.band(0.30) == "AVOID-High"
+
+
+def _bars(n_sessions=40, seed=0):
+    rng = np.random.default_rng(seed)
+    days = pd.bdate_range("2024-01-01", periods=n_sessions)
+    idx = pd.DatetimeIndex([d + pd.Timedelta(hours=9, minutes=15) + pd.Timedelta(hours=k)
+                            for d in days for k in range(7)])
+    cols = ["A", "B", "C", "IDX"]
+    c = pd.DataFrame(100 * np.exp(np.cumsum(rng.normal(0, 0.004, (len(idx), 4)), axis=0)), index=idx, columns=cols)
+    o = c.shift(1).fillna(100.0)
+    h = np.maximum(o, c) * 1.001
+    lo = np.minimum(o, c) * 0.999
+    v = pd.DataFrame(rng.lognormal(10, 0.3, c.shape), index=idx, columns=cols)
+    return {"open": o, "high": h, "low": lo, "close": c, "volume": v}
+
+
+def test_hourly_features_do_not_look_ahead():
+    bars = _bars()
+    full = H.hourly_features(bars, "IDX")
+    n = 7 * 30 + 3                       # stop mid-session
+    cut = H.hourly_features({k: v.iloc[:n] for k, v in bars.items()}, "IDX")
+    t = bars["close"].index[n - 1]
+    for k in H.HOURLY_FEATURES:
+        assert np.allclose(full[k].loc[t].to_numpy(float), cut[k].loc[t].to_numpy(float), equal_nan=True), k
+
+
+def test_hourly_labels_run_to_the_session_close():
+    bars = _bars()
+    fwd, ex = H.hourly_labels(bars, "IDX")
+    c = bars["close"]
+    t = c.index[7 * 5 + 2]               # third bar of the sixth session
+    close_t = c.index[7 * 5 + 6]
+    assert fwd.at[t, "A"] == pytest.approx(c.at[close_t, "A"] / c.at[t, "A"] - 1)
+    assert np.isnan(fwd.at[close_t, "A"])            # nothing left of the session
+    part = {k: v.iloc[:-3] for k, v in bars.items()}  # last session incomplete
+    fwd2, _ = H.hourly_labels(part, "IDX")
+    assert fwd2.iloc[-4:].isna().all().all()

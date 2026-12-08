@@ -335,6 +335,9 @@ def main(argv: list[str] | None = None) -> None:
     g.add_argument("--start", default="2006-01-01")
     g.set_defaults(func=cmd_regime)
 
+    from .forecast_cli import add_commands
+    add_commands(sub)
+
     args = p.parse_args(argv)
     args.func(args)
 

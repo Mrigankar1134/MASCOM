@@ -66,6 +66,13 @@ python -m quantmodel rank --universe india
 python -m quantmodel rank --universe asx
 python -m quantmodel rank --universe book        # every company named in the guide
 
+# Forecasts by horizon (intraday, next session, next day, 1 week, 1 month,
+# 3 months, 1 year), with calibrated confidence and BUY / AVOID calls only where
+# the horizon has a proven out-of-sample edge. See docs/FORECAST.md.
+python -m quantmodel forecast-test --universe india    # build the track record (slow, once)
+python -m quantmodel predict RELIANCE.NS --universe india
+python -m quantmodel picks --universe india
+
 # Full report on one stock, ranked against a universe
 python -m quantmodel analyze RELIANCE.NS --universe india
 python -m quantmodel analyze WBC.AX --universe asx
@@ -124,4 +131,7 @@ portfolio respects its caps.
 | `quantmodel/technical.py` | NSE workbook: indicators, causal pivots, zones, pattern detectors, TA features, checklist |
 | `quantmodel/ta_params.py` | Frozen, hashed parameters for the TA study |
 | `quantmodel/ta_study.py` | Pre-registered event study, feature IC, paired model test, hold-out unseal |
+| `quantmodel/forecast.py` | Multi-horizon models, walk-forward, calibration, skill verdicts, calls |
+| `quantmodel/hourly.py` | Hourly bars, intraday features and labels |
+| `quantmodel/forecast_cli.py` | `forecast-test`, `predict` and `picks` commands and reports |
 | `quantmodel/universes.py` | India (NSE), US, ASX and "book" universes with sectors and market defaults |

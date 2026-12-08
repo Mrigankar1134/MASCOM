@@ -59,6 +59,25 @@ def merge_sources(up: dict | None, fy: dict | None, tol: float = TOL) -> tuple[d
     return out, stats
 
 
+def today_bars_auto(tickers: list[str], min_cover: float = 0.9) -> tuple[dict, dict]:
+    """Live snapshots: Upstox alone (seconds), so the prediction is not delayed by Fyers'
+    slow pacing. Fyers is asked only if Upstox fails or covers under 90% of the stocks.
+    The full Upstox-vs-Fyers reconciliation runs after the close (`track-report --source combined`)."""
+    from .upstox import today_bars as up_bars
+    try:
+        up = up_bars(tickers)
+        cover = up["close"].notna().any().sum() / max(len(tickers), 1) if not up["close"].empty else 0.0
+    except (Exception, SystemExit) as e:          # noqa: BLE001
+        up, cover = None, 0.0
+        _log(f"Upstox failed: {e}")
+    if up is not None and cover >= min_cover:
+        return up, {"sources": "upstox only", "bars_upstox": int(up["close"].notna().sum().sum()),
+                    "notes": f"Upstox covered {cover:.0%} of stocks; Fyers cross-check runs after the close"}
+    bars, stats = today_bars(tickers)
+    stats["notes"] = (stats.get("notes", "") + f" | Upstox covered only {cover:.0%}: Fyers used live").strip(" |")
+    return bars, stats
+
+
 def today_bars(tickers: list[str]) -> tuple[dict, dict]:
     def upstox():
         from .upstox import today_bars as f

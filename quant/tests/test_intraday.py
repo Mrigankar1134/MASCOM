@@ -84,3 +84,25 @@ def test_batch_setups_match_single_session_scan():
     assert len(b) == len(single) > 0
     for f in ["rvol5", "rvol15", "gap_atr", "net", "direction"]:
         assert np.allclose(b[f].astype(float), single[f].astype(float), equal_nan=True), f
+
+
+def test_corporate_action_adjustment_removes_a_bonus_step():
+    import numpy as np
+    import pandas as pd
+
+    from quantmodel import intraday as I
+    days = pd.bdate_range("2025-01-01", periods=40)
+    idx = pd.DatetimeIndex([d + pd.Timedelta(minutes=9 * 60 + 15 + 5 * k) for d in days for k in range(75)])
+    rng = np.random.default_rng(0)
+    true = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 0.001, len(idx)))), index=idx)
+    raw = true.copy()
+    raw[idx.normalize() < days[25]] *= 1.2          # before the 1:5 bonus... a 16.7% step in raw prices
+    close5 = pd.DataFrame({"A.NS": raw, "B.NS": true})
+    daily = close5.groupby(close5.index.normalize()).last() * (1 + rng.normal(0, 0.002, (40, 2)))
+    daily["A.NS"] = true.groupby(true.index.normalize()).last() * (1 + rng.normal(0, 0.002, 40))
+    bars = {f: close5.copy() for f in I.FIELDS}
+    adj = I.adjust_corporate_actions(bars, daily)
+    r = adj["close"]["A.NS"]
+    assert abs(r.iloc[-1] / true.iloc[-1] - 1) < 1e-9
+    assert (r / true).std() < 0.01                    # the step is gone
+    assert (adj["close"]["B.NS"] == true).all()       # untouched stock unchanged

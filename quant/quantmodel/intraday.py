@@ -221,6 +221,55 @@ def load_store(interval: str = "5m") -> dict[str, pd.DataFrame]:
     return {f: v.reindex(index=idx, columns=cols) for f, v in out.items()}
 
 
+def corporate_action_factors(close5: pd.DataFrame, daily_close: pd.DataFrame, jump: float = 0.04) -> pd.DataFrame:
+    """Per (session, stock) price factors that put broker bars (not adjusted for splits, bonuses
+    or demergers) on the same basis as Yahoo's adjusted daily closes.
+
+    The ratio of Yahoo's close to the session's last bar is about 1 and steady, except that it
+    steps when a corporate action is adjusted in one series and not the other. The ratio is
+    median-filtered over 5 sessions, cut into segments wherever it steps by more than 4%, and
+    each segment's median becomes its factor (relative to the latest segment). Factors are
+    constant between steps, so no day-to-day noise is added; any step, including a 1:5 bonus
+    (-16.7%) or a 10-18% demerger that the 20%-gap guard would miss, is removed."""
+    sess = close5.groupby(close5.index.normalize()).last()
+    yc = daily_close.reindex(index=sess.index, columns=sess.columns)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lvl = np.log(yc / sess).rolling(5, center=True, min_periods=1).median()
+    out = pd.DataFrame(1.0, index=sess.index, columns=sess.columns)
+    for t in sess.columns:
+        x = lvl[t].dropna()
+        if len(x) < 5:
+            continue
+        seg = (x.diff().abs() > jump).cumsum()
+        if seg.iloc[-1] == 0:
+            continue
+        level = x.groupby(seg).transform("median")
+        out[t] = np.exp(level - level.iloc[-1]).reindex(out.index).ffill().bfill()
+    return out
+
+
+def adjust_corporate_actions(bars: dict, daily_close: pd.DataFrame | None = None) -> dict:
+    """Bars with prices multiplied (and volumes divided) by `corporate_action_factors`."""
+    c = bars["close"]
+    stocks = [t for t in c.columns if t != INDEX]
+    if daily_close is None:
+        start = (c.index.min() - pd.Timedelta(days=10)).strftime("%Y-%m-%d")
+        try:
+            daily_close = download_prices(stocks, start=start, min_obs=20).close
+        except Exception as e:                      # noqa: BLE001 - no daily data: leave bars as they are
+            _log(f"corporate-action adjustment skipped: {e}")
+            return bars
+    fac = corporate_action_factors(c[stocks], daily_close)
+    steps = int((fac.diff().abs() > 1e-9).sum().sum())
+    if steps:
+        _log(f"corporate actions adjusted: {steps} step(s) in {int((fac != 1).any().sum())} stock(s)")
+    F = fac.reindex(c.index.normalize()).set_axis(c.index).reindex(columns=c.columns).fillna(1.0)
+    out = {}
+    for f, v in bars.items():
+        out[f] = v / F if f == "volume" else v * F
+    return out
+
+
 def daily_context(tickers: list[str], end: pd.Timestamp,
                   first: pd.Timestamp | None = None) -> dict[str, pd.DataFrame]:
     """Daily ATR(14), 20-day median traded value, 5/20-day returns (all known

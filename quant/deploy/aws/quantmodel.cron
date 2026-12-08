@@ -3,14 +3,10 @@
 SHELL=/bin/bash
 PATH=/usr/local/bin:/usr/bin:/bin:/snap/bin
 
-# Intraday: scan completed 5-minute bars every 5 minutes, 09:25-14:30, Mon-Fri.
-# The scan exits quietly on NSE holidays. Signals are logged to the paper ledger;
-# no orders are ever placed.
-25,30,35,40,45,50,55 9  * * 1-5  quant  quantmodel-run scan
-*/5 10-13               * * 1-5  quant  quantmodel-run scan
-0,5,10,15,20,25,30 14   * * 1-5  quant  quantmodel-run scan
+# Intraday setups (ORB / VWAP) are not scanned live any more: 5 years of tests showed no edge
+# after costs (docs/INTRADAY.md). `quantmodel-run scan` still works by hand.
 
-# Intraday tracker (Upstox + Fyers bars, cross-checked): train before the open, predict every 30 minutes (09:46-14:46),
+# Intraday tracker: train before the open, predict every 30 minutes from Upstox (09:46-14:46, Fyers as fallback),
 # compare predictions with what happened after the close.
 # Fyers: after you log in and save the redirect address to SSM, this picks it up within a minute.
 * 8-14 * * 1-5          quant  quantmodel-run fyers-auto
@@ -19,9 +15,8 @@ PATH=/usr/local/bin:/usr/bin:/bin:/snap/bin
 16 10-14 * * 1-5        quant  quantmodel-run track-snapshot
 50 15 * * 1-5           quant  quantmodel-run track-report
 
-# After the close: add the day's bars to the store, then score the paper trades.
+# After the close: add the day's bars to the store.
 45 15 * * 1-5  quant  quantmodel-run collect
-5  16 * * 1-5  quant  quantmodel-run paper
 
 # Daily horizons: picks after the close; look-back every Saturday.
 30 18 * * 1-5  quant  quantmodel-run picks

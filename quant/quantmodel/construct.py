@@ -44,6 +44,8 @@ COST = 0.002          # one-way: brokerage, STT, exchange, stamp duty and slippa
 IC = 0.05             # assumed information coefficient, for scaling scores into expected returns
 OPT_MAX_NAME = 0.10
 CUT = pd.Timestamp("2024-07-23")
+DP_CHARGE = 15.93     # rupees per stock sold per day (CDSL fee + broker's share + GST; check your broker)
+TER = 0.004           # yearly expense ratio assumed for index funds and ETFs
 
 
 def _log(m: str) -> None:
@@ -68,7 +70,8 @@ def _fy_end(d: pd.Timestamp) -> pd.Timestamp:
 class Account:
     """Holdings in rupees (per 1 rupee at the start); the rest sits in the index fund."""
 
-    def __init__(self, cost: float = COST, tax: bool = True):
+    def __init__(self, cost: float = COST, tax: bool = True, capital: float | None = None, dp: float = DP_CHARGE):
+        self.capital, self.dp, self.px = capital, dp, None
         self.h: dict[str, float] = {}
         self.basis: dict[str, float] = {}
         self.since: dict[str, pd.Timestamp] = {}
@@ -93,12 +96,18 @@ class Account:
         for t in names:
             cur = self.h.get(t, 0.0)
             tgt = float(w.get(t, 0.0)) * V
+            if self.capital and self.px is not None:            # whole shares only
+                p = float(self.px.get(t, np.nan))
+                if np.isfinite(p) and p > 0:
+                    tgt = np.floor(tgt * self.capital / p) * p / self.capital
             trade = tgt - cur
             if abs(trade) < 1e-9 * V:
                 continue
             self.traded += abs(trade) / V
             fee = abs(trade) * self.cost
             if trade < 0:                                   # sell
+                if self.capital:
+                    fee += self.dp / self.capital               # depository charge per stock sold
                 f = -trade / cur
                 gain = f * (cur - self.basis[t])
                 held_long = (d - self.since[t]).days >= 365
@@ -119,6 +128,17 @@ class Account:
                 self.h[t] += trade
                 self.basis[t] += trade
             self.index -= trade + fee
+
+    def liquidate(self, d: pd.Timestamp) -> None:
+        """Sell everything (so unrealised gains are taxed too) and settle the year's tax."""
+        cap, self.capital = self.capital, None
+        self.rebalance(pd.Series(dtype=float), d)
+        self.capital = cap
+        self.year_end(_fy_end(d))
+
+    def info(self, d: pd.Timestamp) -> dict:
+        """Per holding: (unrealised gain as a share of value, days held)."""
+        return {t: ((v - self.basis[t]) / v if v > 0 else 0.0, (d - self.since[t]).days) for t, v in self.h.items()}
 
     def year_end(self, fy_end: pd.Timestamp) -> None:
         if not self.tax:
@@ -149,12 +169,27 @@ def _context(data, sectors):
     hi, lo = data.high, data.low
     tr = pd.concat([hi - lo, (hi - c.shift()).abs(), (lo - c.shift()).abs()]).groupby(level=0).max()
     return {"atr": tr.reindex(c.index).rolling(20, min_periods=15).mean() / c,
-            "liq": liquidity_rank(data), "rets": c.pct_change(), "sectors": sectors}
+            "liq": liquidity_rank(data), "rets": c.pct_change(), "sectors": sectors, "close": c}
+
+
+def crash_flag(bench: pd.Series) -> pd.Series:
+    """Momentum-crash risk state, known at the close: the index below its 200-day average
+    AND its 20-day realised volatility above the 80th percentile of the last 3 years."""
+    b = bench.astype(float)
+    vol = np.log(b).diff().rolling(20, min_periods=15).std() * np.sqrt(252)
+    hi = vol.rolling(756, min_periods=252).quantile(0.8)
+    return (b < b.rolling(200, min_periods=180).mean()) & (vol > hi)
 
 
 def _eligible(scores: pd.Series, d, ctx) -> pd.Series:
     s = scores.dropna()
-    return s[ctx["liq"].loc[d].reindex(s.index) <= LIQ_TOP].sort_values(ascending=False)
+    s = s[ctx["liq"].loc[d].reindex(s.index) <= LIQ_TOP]
+    if ctx.get("price_cap"):                       # a stock must cost at most 5% of the account per share
+        px = ctx["close"].loc[d].reindex(s.index)
+        s = s[px <= ctx["price_cap"]]
+    if ctx.get("exclude"):
+        s = s[~s.index.isin(ctx["exclude"])]
+    return s.sort_values(ascending=False)
 
 
 def _inv_atr(names, d, ctx) -> pd.Series:
@@ -175,18 +210,29 @@ def target_h(scores, d, ctx, held, hold_rank: int = HOLD_RANK) -> pd.Series:
     return _inv_atr(keep + fill, d, ctx)
 
 
-def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0, ic: float = IC) -> pd.Series:
+def target_ew(scores, d, ctx, held) -> pd.Series:
+    """Benchmark: equal weight across the eligible stocks (the 100 most traded)."""
+    s = _eligible(scores, d, ctx)
+    return pd.Series(1.0 / len(s), index=s.index)
+
+
+def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0, ic: float = IC,
+               tax_aware: bool = False, crash: str | None = None, max_names: int | None = None,
+               _names: list | None = None) -> pd.Series:
     import cvxpy as cp
     from scipy.stats import norm
     from sklearn.covariance import LedoitWolf
     s = _eligible(scores, d, ctx)
-    names = list(s.index)
+    names = list(s.index) if _names is None else [t for t in _names if t in s.index]
+    in_crash = bool(crash and ctx.get("crash") is not None and ctx["crash"].get(d, False))
+    if in_crash and crash == "gamma":
+        gamma = 30.0
     hist = ctx["rets"].loc[:d, names].tail(252)
     ok = hist.notna().mean() > 0.8
     names = [t for t in names if ok[t]]
     hist = hist[names].fillna(0.0)
     n = len(names)
-    if n < N_NAMES:
+    if n < (N_NAMES if _names is None else 5):
         return target_s1l(scores, d, ctx, held)
     S = LedoitWolf().fit(hist.to_numpy()).covariance_ * 20
     S = (S + S.T) / 2
@@ -197,9 +243,24 @@ def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0,
     b = np.full(n, 1.0 / n)
     sec = pd.Series([ctx["sectors"].get(t, "Other") for t in names])
     w = cp.Variable(n)
+    buy, sell = cp.Variable(n, nonneg=True), cp.Variable(n, nonneg=True)
     a = w - b
-    obj = alpha @ w - gamma * cp.quad_form(a, cp.psd_wrap(S)) - lam_mult * COST * cp.norm1(w - w_prev)
-    cons = [cp.sum(w) == 1, w >= 0, w <= OPT_MAX_NAME]
+    sell_cost = np.full(n, COST)
+    if tax_aware and ctx.get("acct") is not None:
+        # Selling a winner brings its tax forward; selling within ~3 months of the 1-year mark
+        # also turns a 12.5% long-term gain into a 20% short-term one.
+        info = ctx["acct"].info(d)
+        st, lt = tax_rates(_fy_end(d))
+        for i, t in enumerate(names):
+            g, days = info.get(t, (0.0, 0))
+            if g > 0:
+                pen = 0.25 * (st if days < 365 else lt) * g          # value of deferring the tax
+                if 270 <= days < 365:
+                    pen += (st - lt) * g                              # the long-term cliff
+                sell_cost[i] += pen
+    obj = alpha @ w - gamma * cp.quad_form(a, cp.psd_wrap(S)) - lam_mult * (COST * cp.sum(buy) + sell_cost @ sell)
+    cap = OPT_MAX_NAME if _names is None else max(OPT_MAX_NAME, 1.5 / max(n, 1))
+    cons = [cp.sum(w) == 1, w >= 0, w <= cap, w - w_prev == buy - sell]
     for g in sec.unique():
         idx = np.flatnonzero((sec == g).to_numpy())
         cons.append(cp.sum(w[idx]) <= MAX_SECTOR)
@@ -208,19 +269,30 @@ def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0,
         return target_s1l(scores, d, ctx, held)
     x = pd.Series(np.clip(w.value, 0, None), index=names)
     x[x < 1e-4] = 0.0
-    return x[x > 0] / x.sum()
+    x = x[x > 0] / x.sum()
+    if max_names and _names is None and len(x) > max_names:
+        keep = list(x.sort_values(ascending=False).index[:max_names])
+        x = target_opt(scores, d, ctx, held, gamma=gamma, lam_mult=lam_mult, ic=ic, tax_aware=tax_aware,
+                       crash=None, _names=keep)
+    if in_crash and crash == "half":
+        x = x * 0.5                                       # the other half waits in NIFTYBEES
+    return x
 
 
 def run(oos: pd.DataFrame, data, bench: pd.Series, sectors: dict, target_fn, tax: bool = True,
-        every: int = 20, **kw) -> dict:
+        every: int = 20, capital: float | None = None, start=None, liquidate: bool = True, **kw) -> dict:
     ctx = _context(data, sectors)
+    ctx["crash"] = crash_flag(bench).reindex(data.close.index).fillna(False)
+    if start is not None:
+        oos = oos[oos.index.get_level_values(0) >= pd.Timestamp(start)]
     c = data.close
     rets = ctx["rets"]
     brets = bench.pct_change().reindex(c.index).fillna(0)
     dates = sorted(set(oos.index.get_level_values(0)))
     rebal = set(d for i, d in enumerate(dates) if i % max(1, every // 5) == 0)
     first = min(rebal)
-    acct = Account(tax=tax)
+    acct = Account(tax=tax, capital=capital)
+    ctx["acct"] = acct
     vals, n_names, prev_fy = [], [], _fy_end(first)
     days = c.index[c.index >= first]
     for d in days:
@@ -233,10 +305,16 @@ def run(oos: pd.DataFrame, data, bench: pd.Series, sectors: dict, target_fn, tax
         if d in rebal:
             V = acct.value()
             held = {t: v / V for t, v in acct.h.items()}
+            if capital:
+                acct.px = c.loc[d]
+                ctx["price_cap"] = 0.05 * V * capital
             w = target_fn(oos.xs(d, level=0)["p_beat_raw"], d, ctx, held, **kw)
             acct.rebalance(w, d)
             n_names.append(len(w))
         vals.append(acct.value())
+    if tax and liquidate:                     # sell everything at the end: unrealised gains are taxed too
+        acct.liquidate(days[-1])
+        vals[-1] = acct.value()
     v = pd.Series(vals, index=days)
     years = (days[-1] - days[0]).days / 365.25
     return {"returns": v.pct_change().fillna(0), "turnover": acct.traded / 2 / years, "tax_paid": acct.paid,
@@ -299,6 +377,156 @@ def backtest(variant: str = "v3", key: str = "3m", sensitivity: bool = True) -> 
     return text, res
 
 
+# --------------------------------------------------------------------------- #
+# Benchmarks a real investor could hold instead, after costs and tax
+# --------------------------------------------------------------------------- #
+
+def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, cost: float = 0.001) -> pd.Series:
+    """Daily returns of an approximation of the NIFTY 200 Momentum 30 index, built on the same
+    universe: at the end of June and December, 6- and 12-month returns divided by 1-year
+    volatility, z-scored and averaged; the top 30 held with weights tilted by score x traded
+    value (a proxy for free-float market cap), at most 5% each. Fund costs: expense ratio and
+    trading on its own turnover. Same survivorship as the strategies, so a fair comparison."""
+    c = data.close
+    rets = c.pct_change()
+    lr = np.log(c).diff()
+    vol = lr.rolling(252, min_periods=200).std() * np.sqrt(252)
+    r6, r12 = c / c.shift(126) - 1, c / c.shift(252) - 1
+    tv = (c * data.volume).rolling(63, min_periods=40).mean()
+    days = c.index
+    ends = [d for d, nxt in zip(days[:-1], days[1:]) if d.month in (6, 12) and nxt.month != d.month]
+    out = pd.Series(np.nan, index=days)
+    w_prev = pd.Series(dtype=float)
+    for k, d in enumerate(ends):
+        z = lambda x: (x - x.mean()) / x.std()  # noqa: E731
+        a, b = (r6.loc[d] / vol.loc[d]).dropna(), (r12.loc[d] / vol.loc[d]).dropna()
+        sc = z(pd.concat([z(a), z(b)], axis=1).mean(axis=1).dropna())
+        top = sc.sort_values(ascending=False).head(n)
+        norm = top.where(top >= 0, 0).add(1).where(top >= 0, 1 / (1 - top))
+        raw = (norm * tv.loc[d].reindex(top.index)).dropna()
+        w = capped_weights(raw, {t: t for t in raw.index}, cap, 1.0)
+        end = ends[k + 1] if k + 1 < len(ends) else days[-1]
+        period = days[(days > d) & (days <= end)]
+        if len(period) == 0:
+            continue
+        allk = w.index.union(w_prev.index)
+        turn = (w.reindex(allk, fill_value=0) - w_prev.reindex(allk, fill_value=0)).abs().sum()
+        g = (1 + rets.loc[period, w.index].fillna(0)).cumprod()
+        val = g.mul(w, axis=1).sum(axis=1)
+        daily = val / pd.concat([pd.Series([1.0], index=[d]), val.iloc[:-1]]).to_numpy() - 1
+        daily.iloc[0] -= turn * cost
+        out.loc[period] = daily.to_numpy() - ter / 252
+        w_prev = g.iloc[-1] * w / val.iloc[-1]
+    return out.dropna()
+
+
+def after_tax_hold(r: pd.Series, lt_rate: float = 0.125) -> pd.Series:
+    """A fund bought once and sold at the end: its internal rebalancing triggers no tax for the
+    investor; long-term gains tax is paid on the whole gain at the sale (exemption ignored)."""
+    v = (1 + r.fillna(0)).cumprod()
+    gain = max(float(v.iloc[-1]) - 1, 0.0)
+    out = r.fillna(0).copy()
+    out.iloc[-1] = (v.iloc[-1] - lt_rate * gain) / v.iloc[-2] - 1
+    return out
+
+
+def _cagr(r: pd.Series) -> float:
+    v = float((1 + r.fillna(0)).prod())
+    yrs = (r.index[-1] - r.index[0]).days / 365.25
+    return v ** (1 / yrs) - 1 if yrs > 0 else np.nan
+
+
+VARIANTS2 = {
+    "S1L: top 15, capped (old plan)": (target_s1l, {}),
+    "H: top 15, hold while in top 30": (target_h, {}),
+    "OPT: optimiser": (target_opt, {}),
+    "OPT, tax-aware selling": (target_opt, {"tax_aware": True}),
+    "OPT, crash guard: risk aversion 30": (target_opt, {"crash": "gamma"}),
+    "OPT, crash guard: half in NIFTYBEES": (target_opt, {"crash": "half"}),
+    "Equal-weight top 100 (monthly, same costs and tax)": (target_ew, {}),
+}
+
+
+def fine_tune(variant: str = "v3", key: str = "3m") -> str:
+    from .data import download_series
+    oos = pd.read_pickle(UP_OUT / f"oos_{key}_{variant}.pkl")
+    sp = _spec(variant, key)
+    data, bc, _, uni = load_daily(sp["universe"])
+    sectors = dict(uni.sectors)
+    rows, series = [], {}
+    for name, (fn, kw) in VARIANTS2.items():
+        pre = run(oos, data, bc, sectors, fn, tax=False, **kw)
+        post = run(oos, data, bc, sectors, fn, tax=True, **kw)
+        series[name] = (pre, post)
+        _log(f"{name}: pre {_cagr(pre['returns']):+.1%}, after tax {_cagr(post['returns']):+.1%}")
+    idx = series["OPT: optimiser"][0]["returns"].index
+    mom = momentum30_replica(data).reindex(idx).fillna(0)
+    nb = bc.pct_change().reindex(idx).fillna(0)
+    ew_post = _cagr(series["Equal-weight top 100 (monthly, same costs and tax)"][1]["returns"])
+    mom_post = _cagr(after_tax_hold(mom))
+    crash = crash_flag(bc).reindex(idx).fillna(False)
+    L = [f"# Fine-tuning: after-tax, apples-to-apples ({variant}, {key} scores, {idx[0].date()} to {idx[-1].date()})", "",
+         f"Every row pays {COST:.2%} per rupee traded each way (a {2 * COST:.2%} round trip) and is taxed on realised gains by "
+         "financial year, then **sold at the end so unrealised gains are taxed too**. Funds bought once pay long-term "
+         f"gains tax (12.5%) on the whole gain at the end and nothing on their internal rebalancing; the momentum fund "
+         f"also pays a {TER:.2%} yearly expense ratio. The crash guard was active on {crash.mean():.0%} of days.", "",
+         "| Strategy | CAGR before tax | CAGR after tax | vs equal-weight top 100 (after tax) | "
+         "vs Momentum 30 fund (after tax) | Sharpe (before tax) | Max drawdown | Turnover a year | Stocks |",
+         "|---|---|---|---|---|---|---|---|---|"]
+    from .metrics import perf_stats
+    for name, (pre, post) in series.items():
+        a = perf_stats(pre["returns"])
+        ca, cb = _cagr(pre["returns"]), _cagr(post["returns"])
+        L.append(f"| {name} | {ca:+.1%} | {cb:+.1%} | {cb - ew_post:+.1%} | {cb - mom_post:+.1%} | {a['Sharpe']:.2f} | "
+                 f"{a['MaxDrawdown']:.1%} | {pre['turnover']:.1f}x | {pre['names']:.0f} |")
+    for name, r in (("NIFTY 200 Momentum 30 fund (replica on the same stocks)", mom), ("NIFTYBEES", nb)):
+        a = perf_stats(r)
+        cb = _cagr(after_tax_hold(r))
+        L.append(f"| {name} | {_cagr(r):+.1%} | {cb:+.1%} | {cb - ew_post:+.1%} | {cb - mom_post:+.1%} | "
+                 f"{a['Sharpe']:.2f} | {a['MaxDrawdown']:.1%} | | |")
+
+    # The live ETF window
+    etf = download_series("MOMENTUM.NS", start="2022-08-01").pct_change()
+    start = pd.Timestamp("2022-09-01")
+    L += ["", f"## Since a real Momentum 30 ETF has traded ({start.date()} onward)", "",
+          "Aditya Birla Sun Life Nifty 200 Momentum 30 ETF (MOMENTUM.NS), priced net of its own expenses. "
+          "Strategies start with an empty account on that date.", "",
+          "| Strategy or fund | CAGR before tax | CAGR after tax |", "|---|---|---|"]
+    for name in ("OPT: optimiser", "Equal-weight top 100 (monthly, same costs and tax)"):
+        fn, kw = VARIANTS2[name]
+        pre = run(oos, data, bc, sectors, fn, tax=False, start=start, **kw)["returns"]
+        post = run(oos, data, bc, sectors, fn, tax=True, start=start, **kw)["returns"]
+        L.append(f"| {name} | {_cagr(pre):+.1%} | {_cagr(post):+.1%} |")
+    for name, r in (("Momentum 30 ETF (MOMENTUM.NS, actual)", etf), ("Momentum 30 replica", mom), ("NIFTYBEES", nb)):
+        r = r[r.index >= start].dropna()
+        L.append(f"| {name} | {_cagr(r):+.1%} | {_cagr(after_tax_hold(r)):+.1%} |")
+
+    # Account size
+    L += ["", "## Real account sizes: whole shares, per-sale DP charges, stocks priced under 5% of the account", "",
+          f"DP charge ₹{DP_CHARGE} per stock sold per day; brokerage assumed zero for delivery (set to your broker's). "
+          "Historical prices are split-adjusted, so old share prices look lower than they were: whole-share "
+          "rounding is, if anything, understated.", "",
+          "| Account | Construction | CAGR before tax | CAGR after tax | Stocks held | Turnover a year |",
+          "|---|---|---|---|---|---|"]
+    opt_post = _cagr(series["OPT: optimiser"][1]["returns"])
+    L.append(f"| Unlimited (fractional) | OPT | {_cagr(series['OPT: optimiser'][0]['returns']):+.1%} | {opt_post:+.1%} | "
+             f"{series['OPT: optimiser'][0]['names']:.0f} | {series['OPT: optimiser'][0]['turnover']:.1f}x |")
+    for capital in (1e5, 3e5, 1e6):
+        for name, kw in (("OPT", {}), ("OPT, 15 stocks", {"max_names": 15})):
+            pre = run(oos, data, bc, sectors, target_opt, tax=False, capital=capital, **kw)
+            post = run(oos, data, bc, sectors, target_opt, tax=True, capital=capital, **kw)
+            L.append(f"| ₹{capital / 1e5:.0f} lakh | {name} | {_cagr(pre['returns']):+.1%} | {_cagr(post['returns']):+.1%} | "
+                     f"{pre['names']:.0f} | {pre['turnover']:.1f}x |")
+            _log(f"capital {capital:.0f} {name} done")
+    text = "\n".join(L)
+    (UP_OUT / f"fine_tune_{variant}_{key}.md").write_text(text)
+    return text
+
+
+def cmd_fine_tune(args) -> None:
+    print(fine_tune(args.variant, args.horizon))
+
+
 def cmd_backtest(args) -> None:
     print(backtest(args.variant, args.horizon, not args.no_sensitivity)[0])
 
@@ -309,3 +537,8 @@ def add_commands(sub) -> None:
     b.add_argument("--horizon", default="3m")
     b.add_argument("--no-sensitivity", action="store_true")
     b.set_defaults(func=cmd_backtest)
+    f = sub.add_parser("construct-finetune", help="after-tax comparison with index funds, tax-aware and crash-guard "
+                                                  "variants, real account sizes")
+    f.add_argument("--variant", default="v3")
+    f.add_argument("--horizon", default="3m")
+    f.set_defaults(func=cmd_fine_tune)

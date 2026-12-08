@@ -48,8 +48,8 @@ case "$JOB" in
   forecast-test) run forecast-test --universe india ;;
   audit)         run audit --universe india ;;
   track-train)   run track-train ;;
-  track-snapshot) run track-snapshot --source combined ;;
-  track-report)  run track-report --source combined && run track-report --all ;;
+  track-snapshot) run track-snapshot --source auto ;;       # Upstox (seconds); Fyers only as a fallback
+  track-report)  run track-report --source combined && run track-report --all ;;   # full Upstox-vs-Fyers check
   update)
     if [ -n "${QUANTMODEL_CODE_S3:-}" ]; then      # code delivered as a tarball in S3
       tmp=$(mktemp -d)

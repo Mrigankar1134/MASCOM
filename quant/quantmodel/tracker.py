@@ -140,9 +140,10 @@ def build(bars: dict, days: list | None = None, partial_day: pd.Timestamp | None
     return out
 
 
-def _design(df: pd.DataFrame) -> pd.DataFrame:
-    X = df[FEATURES].copy()
-    for c in FEATURES:
+def _design(df: pd.DataFrame, features: list[str] | None = None) -> pd.DataFrame:
+    features = features or FEATURES
+    X = df[features].copy()
+    for c in features:
         if c not in RAW:
             X[c] = df.groupby(["date", "minute"])[c].rank(pct=True)
     return X
@@ -164,20 +165,30 @@ def _snap_time(minute: int) -> str:
 
 
 class TrackerModel:
+    def __init__(self, features: list[str] | None = None, half_life: float | None = None):
+        self.features = list(features or FEATURES)
+        self.half_life = half_life
+
     def fit(self, rows: pd.DataFrame) -> "TrackerModel":
         from sklearn.ensemble import HistGradientBoostingClassifier
-        X = _design(rows)
+        X = _design(rows, self.features)
         p = dict(max_iter=200, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=200,
                  l2_regularization=1.0, random_state=7)
-        self.m60 = HistGradientBoostingClassifier(**p).fit(X[rows["ex60"].notna()],
-                                                          (rows.loc[rows["ex60"].notna(), "ex60"] > 0).astype(int))
-        self.mc = HistGradientBoostingClassifier(**p).fit(X, (rows["exc"] > 0).astype(int))
+        w = None
+        if self.half_life:                      # exponential time decay: recent sessions count more
+            d = pd.to_datetime(rows["date"])
+            age = d.rank(method="dense", ascending=False) - 1
+            w = np.power(0.5, age.to_numpy() / self.half_life)
+        has60 = rows["ex60"].notna().to_numpy()
+        self.m60 = HistGradientBoostingClassifier(**p).fit(
+            X[has60], (rows.loc[has60, "ex60"] > 0).astype(int), sample_weight=None if w is None else w[has60])
+        self.mc = HistGradientBoostingClassifier(**p).fit(X, (rows["exc"] > 0).astype(int), sample_weight=w)
         self.trained_through = str(pd.Timestamp(rows["date"].max()).date())
         self.n = len(rows)
         return self
 
     def predict(self, rows: pd.DataFrame) -> pd.DataFrame:
-        X = _design(rows)
+        X = _design(rows, getattr(self, "features", None))
         out = rows[["date", "minute", "ticker", "price", "dso", "relvol", "m_dso"]].copy()
         out["p60"] = self.m60.predict_proba(X)[:, 1]
         out["pclose"] = self.mc.predict_proba(X)[:, 1]
@@ -193,13 +204,14 @@ class TrackerModel:
         return out
 
 
-def train(bars: dict, before: pd.Timestamp, full: dict | None = None) -> TrackerModel:
+def train(bars: dict, before: pd.Timestamp, full: dict | None = None, sessions: int = TRAIN_SESSIONS,
+          half_life: float | None = None, features: list[str] | None = None) -> TrackerModel:
     full = full if full is not None else _sessions(bars)
-    days = sorted(d for d in full if d < before)[-TRAIN_SESSIONS:]
+    days = sorted(d for d in full if d < before)[-sessions:]
     rows = build(bars, days, full=full).dropna(subset=["exc"])
     if len(rows) < MIN_TRAIN_ROWS:
         raise SystemExit(f"Not enough history to train ({len(rows)} rows).")
-    m = TrackerModel().fit(rows)
+    m = TrackerModel(features, half_life).fit(rows)
     _log(f"trained on {len(days)} sessions to {m.trained_through} ({m.n:,} snapshot rows)")
     return m
 
@@ -452,13 +464,14 @@ def multi_day_report(rec: pd.DataFrame, title: str, cost: float = 0.0015) -> str
     return "\n".join(L)
 
 
-def backtest(bars: dict, sessions: int = 250, refit_every: int = 21) -> pd.DataFrame:
+def backtest(bars: dict, sessions: int = 250, refit_every: int = 21, train_sessions: int = TRAIN_SESSIONS,
+             half_life: float | None = None, features: list[str] | None = None) -> pd.DataFrame:
     """Walk-forward replay of the last `sessions` sessions: each predicted by a
     model trained only on the TRAIN_SESSIONS sessions before its refit date,
     with features from bars up to each snapshot only."""
     idx = bars["close"].index
     days_all = sorted(set(idx.normalize()))
-    keep = days_all[-(sessions + TRAIN_SESSIONS + 25):]
+    keep = days_all[-(sessions + train_sessions + 25):]
     m = idx.normalize().isin(keep)
     bars = {f: v.loc[m] for f, v in bars.items()}
     full = _sessions(bars)
@@ -466,7 +479,7 @@ def backtest(bars: dict, sessions: int = 250, refit_every: int = 21) -> pd.DataF
     model, out = None, []
     for i, d in enumerate(test_days):
         if model is None or i % refit_every == 0:
-            model = train(bars, d, full)
+            model = train(bars, d, full, train_sessions, half_life, features)
         rows = build(bars, [d], full=full)
         if rows.empty:
             continue
@@ -491,15 +504,16 @@ def report_all() -> str:
 # --------------------------------------------------------------------------- #
 
 def _live_bars(source: str) -> dict:
-    if source == "combined":
+    if source in ("combined", "auto"):
         from . import livefeed
-        live, stats = livefeed.today_bars(I.universe() + [I.INDEX])
+        fetch = livefeed.today_bars if source == "combined" else livefeed.today_bars_auto
+        live, stats = fetch(I.universe() + [I.INDEX])
         msg = livefeed.describe(stats)
         print(msg + "\n")
         _log_sources(stats)
         if live["close"].empty:
             raise SystemExit("No bars today: the market is closed.")
-        return I.merge_into_store(live)
+        return I.adjust_corporate_actions(I.merge_into_store(live))
     if source == "upstox":
         from .upstox import today_bars
     elif source == "fyers":
@@ -509,7 +523,7 @@ def _live_bars(source: str) -> dict:
     live = today_bars(I.universe() + [I.INDEX])
     if live["close"].empty:
         raise SystemExit("No bars today: the market is closed.")
-    return I.merge_into_store(live)
+    return I.adjust_corporate_actions(I.merge_into_store(live))
 
 
 def _log_sources(stats: dict) -> None:
@@ -521,7 +535,7 @@ def _log_sources(stats: dict) -> None:
 
 
 def cmd_train(args) -> None:
-    bars = I.load_store()
+    bars = I.adjust_corporate_actions(I.load_store())
     today = pd.Timestamp.now("Asia/Kolkata").tz_localize(None).normalize()
     _model_for(bars, today)
 
@@ -577,7 +591,7 @@ def cmd_report(args) -> None:
         print(text)
         return
     day = pd.Timestamp(args.date) if args.date else pd.Timestamp.now("Asia/Kolkata").tz_localize(None).normalize()
-    bars = _live_bars(args.source) if args.source and not args.date else I.load_store()
+    bars = _live_bars(args.source) if args.source and not args.date else I.adjust_corporate_actions(I.load_store())
     print(_report_day(day, bars))
 
 
@@ -586,7 +600,7 @@ def cmd_replay(args) -> None:
     earlier sessions, features only from bars up to each snapshot), then compare."""
     OUT.mkdir(parents=True, exist_ok=True)
     day = pd.Timestamp(args.date)
-    bars = I.load_store()
+    bars = I.adjust_corporate_actions(I.load_store())
     model = train(bars, day)
     rows = build(bars, [day])
     if rows.empty:
@@ -600,15 +614,21 @@ def cmd_replay(args) -> None:
 
 def cmd_backtest(args) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    path = OUT / "backtest_records.csv.gz"
+    tag = f"_{args.tag}" if args.tag else ""
+    path = OUT / f"backtest_records{tag}.csv.gz"
+    feats = [f for f in FEATURES if f not in RAW] if args.no_market else None
     if args.report_only and path.exists():
         rec = pd.read_csv(path, parse_dates=["date"])
     else:
-        rec = backtest(I.load_store(), args.sessions)
+        rec = backtest(I.adjust_corporate_actions(I.load_store()), args.sessions, train_sessions=args.train_sessions,
+                       half_life=args.half_life, features=feats)
         rec.to_csv(path, index=False)
+    desc = (f"training {args.train_sessions} sessions" + (f", half-life {args.half_life:g}" if args.half_life else "")
+            + (", no market-level features" if args.no_market else ""))
     text = multi_day_report(rec, f"Intraday tracker, walk-forward backtest ({rec['date'].nunique()} sessions, "
-                                 f"{pd.Timestamp(rec['date'].min()).date()} to {pd.Timestamp(rec['date'].max()).date()})")
-    (OUT / "backtest_report.md").write_text(text)
+                                 f"{pd.Timestamp(rec['date'].min()).date()} to {pd.Timestamp(rec['date'].max()).date()}; "
+                                 f"{desc})")
+    (OUT / f"backtest_report{tag}.md").write_text(text)
     print(text)
 
 
@@ -616,15 +636,19 @@ def add_commands(sub) -> None:
     b = sub.add_parser("track-backtest", help="walk-forward replay of the tracker over past sessions")
     b.add_argument("--sessions", type=int, default=250)
     b.add_argument("--report-only", action="store_true", help="rebuild the report from saved records")
+    b.add_argument("--train-sessions", type=int, default=TRAIN_SESSIONS)
+    b.add_argument("--half-life", type=float, default=None, help="time-decay half-life in sessions")
+    b.add_argument("--no-market", action="store_true", help="drop market-level and time features")
+    b.add_argument("--tag", default="", help="suffix for the output files")
     b.set_defaults(func=cmd_backtest)
     t = sub.add_parser("track-train", help="fit the intraday tracker on recent sessions (morning)")
     t.set_defaults(func=cmd_train)
     s = sub.add_parser("track-snapshot", help="predict now (60 min and to the close) and record it")
-    s.add_argument("--source", choices=["upstox", "fyers", "combined", "yahoo"], default="upstox")
+    s.add_argument("--source", choices=["upstox", "fyers", "combined", "auto", "yahoo"], default="upstox")
     s.set_defaults(func=cmd_snapshot)
     r = sub.add_parser("track-report", help="recorded predictions vs what happened")
     r.add_argument("--date", default=None)
-    r.add_argument("--source", choices=["upstox", "fyers", "combined", "yahoo"], default="upstox")
+    r.add_argument("--source", choices=["upstox", "fyers", "combined", "auto", "yahoo"], default="upstox")
     r.add_argument("--all", action="store_true", help="summary across every compared session")
     r.set_defaults(func=cmd_report)
     p = sub.add_parser("track-replay", help="replay a past session snapshot by snapshot, then compare")

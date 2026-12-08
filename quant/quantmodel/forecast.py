@@ -264,12 +264,14 @@ class HorizonModel:
     """Five heavily regularised boosted-tree models for one horizon:
     P(beat index), P(up), and the 10/50/90% quantiles of the excess return."""
 
-    def __init__(self, seed: int = 7, max_iter: int = 100):
-        self.seed, self.max_iter = seed, max_iter
+    def __init__(self, seed: int = 7, max_iter: int = 100, max_depth: int | None = None):
+        self.seed, self.max_iter, self.max_depth = seed, max_iter, max_depth
 
     def fit(self, X: pd.DataFrame, fwd: pd.Series, excess: pd.Series) -> HorizonModel:
         p = _gbm_params(self.seed, self.max_iter)
         p["min_samples_leaf"] = max(50, min(300, len(X) // 200))
+        if self.max_depth:
+            p["max_depth"] = self.max_depth
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             self.beat = HistGradientBoostingClassifier(**p).fit(X, (excess > 0).astype(int))
@@ -290,11 +292,53 @@ class HorizonModel:
         return out
 
 
+class LinearHorizonModel:
+    """Regularised linear baseline with the same outputs as `HorizonModel`:
+    logistic regressions for P(beat) and P(up), a ridge regression for the
+    excess return, and a normal band around it for the quantiles."""
+
+    def __init__(self, seed: int = 7, C: float = 0.05, alpha: float = 50.0, **_):
+        self.C, self.alpha = C, alpha
+
+    def _prep(self, X: pd.DataFrame, fit: bool = False) -> np.ndarray:
+        A = X.to_numpy(float)
+        if fit:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                self.mu_ = np.nanmean(A, axis=0)
+                self.sd_ = np.nanstd(A, axis=0)
+            self.sd_[~np.isfinite(self.sd_) | (self.sd_ == 0)] = 1.0
+            self.mu_[~np.isfinite(self.mu_)] = 0.0
+        Z = (A - self.mu_) / self.sd_
+        return np.nan_to_num(Z, nan=0.0, posinf=0.0, neginf=0.0)
+
+    def fit(self, X: pd.DataFrame, fwd: pd.Series, excess: pd.Series) -> LinearHorizonModel:
+        from sklearn.linear_model import LogisticRegression, Ridge
+        Z = self._prep(X, fit=True)
+        self.beat = LogisticRegression(C=self.C, max_iter=500).fit(Z, (excess > 0).astype(int))
+        self.up = LogisticRegression(C=self.C, max_iter=500).fit(Z, (fwd > 0).astype(int))
+        ye = excess.clip(excess.quantile(0.005), excess.quantile(0.995))
+        self.reg = Ridge(alpha=self.alpha).fit(Z, ye)
+        self.resid_sd_ = float(np.std(ye - self.reg.predict(Z)))
+        self.features_ = list(X.columns)
+        return self
+
+    def predict(self, X: pd.DataFrame) -> pd.DataFrame:
+        Z = self._prep(X[self.features_])
+        out = pd.DataFrame(index=X.index)
+        out["p_beat_raw"] = self.beat.predict_proba(Z)[:, 1]
+        out["p_up_raw"] = self.up.predict_proba(Z)[:, 1]
+        m = self.reg.predict(Z)
+        out["q10"], out["q50"], out["q90"] = m - 1.2816 * self.resid_sd_, m, m + 1.2816 * self.resid_sd_
+        return out
+
+
 def _train_mask(row_pos: np.ndarray, labelled: np.ndarray, pt: int, hz: Horizon,
-                steps_per_year: float) -> np.ndarray:
+                steps_per_year: float, purge: bool = True) -> np.ndarray:
     """Rows whose label was known before step `pt` (purge + embargo), inside the
-    rolling window, every `sample` steps."""
-    max_pos = pt - hz.label_end - hz.embargo
+    rolling window, every `sample` steps. `purge=False` (audit only) keeps
+    rows whose label window runs past `pt`: that leaks the future."""
+    max_pos = pt - hz.label_end - hz.embargo if purge else pt - 1
     min_pos = pt - int(hz.train_years * steps_per_year)
     return (row_pos <= max_pos) & (row_pos >= min_pos) & labelled & (row_pos % hz.sample == 0)
 
@@ -304,7 +348,8 @@ def run_walk_forward(panel: pd.DataFrame, steps: pd.DatetimeIndex, hz: Horizon,
                      checkpoint: str | os.PathLike | None = None,
                      steps_per_year: float = TRADING_DAYS, seed: int = 7,
                      max_iter: int = 100, min_rows: int = 3000,
-                     warmup_years: float = 1.0) -> pd.DataFrame:
+                     warmup_years: float = 1.0, model_factory=None,
+                     purge: bool = True) -> pd.DataFrame:
     """Out-of-sample predictions for every `eval_every`-th step, with labels.
 
     The first prediction comes `warmup_years` (feature history) plus
@@ -338,10 +383,11 @@ def run_walk_forward(panel: pd.DataFrame, steps: pd.DatetimeIndex, hz: Horizon,
             continue
         pt = int(pos[t])
         if pt - state["fit_pos"] >= hz.refit or state["model"] is None:
-            m = _train_mask(row_pos, labelled, pt, hz, steps_per_year)
+            m = _train_mask(row_pos, labelled, pt, hz, steps_per_year, purge)
             if m.sum() >= min_rows and (pt - np.nanmin(row_pos[m]) >= min_span):
                 tr = panel[m]
-                state["model"] = HorizonModel(seed, max_iter).fit(tr[features], tr["fwd"], tr["excess"])
+                mk = model_factory or (lambda: HorizonModel(seed, max_iter))
+                state["model"] = mk().fit(tr[features], tr["fwd"], tr["excess"])
                 state["fit_pos"] = pt
                 save()
         if state["model"] is None:

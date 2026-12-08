@@ -362,8 +362,14 @@ def _report_day(day: pd.Timestamp, bars: dict, note: str = "") -> str:
     pred = pd.read_csv(led, parse_dates=["date"])
     act = _actuals(bars, day)
     text = report(day, pred, act, note)
-    per, _ = compare(pred, act)
+    per, merged = compare(pred, act)
     per.to_csv(OUT / f"compare_{day.date()}.csv", index=False)
+    rec = merged.assign(snapshot=[f"{pd.Timestamp('2000-01-01 09:15') + pd.Timedelta(minutes=int(m)):%H:%M}"
+                                  for m in merged["minute"]],
+                        right_to_close=np.where(merged["exc"].notna(),
+                                                (merged["pclose"] >= 0.5) == (merged["exc"] > 0), np.nan))
+    rec[["snapshot", "ticker", "price", "pclose", "tierclose", "exc", "right_to_close", "p60", "ex60"]].to_csv(
+        OUT / f"record_{day.date()}.csv", index=False)
     (OUT / f"report_{day.date()}.md").write_text(text)
     return text
 

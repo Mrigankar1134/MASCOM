@@ -79,6 +79,7 @@ python -m quantmodel audit --universe india           # model audit checklist (d
 python -m quantmodel intraday-collect      # grow the local bar store (run at least monthly)
 python -m quantmodel intraday-test         # walk-forward test: ORB5, ORB15, VWAP fade, meta-labelling
 python -m quantmodel intraday-scan         # during market hours: setups, scored, paper ledger
+python -m quantmodel fyers-login           # free Fyers account: daily login, then --source fyers for years of bars
 
 # Full report on one stock, ranked against a universe
 python -m quantmodel analyze RELIANCE.NS --universe india

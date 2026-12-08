@@ -6,8 +6,9 @@
     python -m quantmodel intraday-paper        # how the paper trades turned out
 
 Data (free): Yahoo Finance 5-minute bars (the last 60 sessions; the local store
-keeps everything ever collected, so history grows with every run), daily bars,
-NIFTY 50 and India VIX. No broker feed, no order placement.
+keeps everything ever collected, so history grows with every run), or Fyers
+(free with an account: years of history, see `fyers.py`); daily bars, NIFTY 50
+and India VIX. No order placement.
 
 Design:
 1. **Stocks in play.** A liquid universe wider than the 74 large caps, filtered
@@ -169,11 +170,15 @@ def _read_field(interval: str, field: str) -> pd.DataFrame | None:
 
 
 def collect(tickers: list[str] | None = None, interval: str = "5m") -> dict[str, pd.DataFrame]:
-    """Merge the latest Yahoo bars into the store (new values win on overlap).
-    Only the months the download touches are rewritten."""
+    """Merge the latest Yahoo bars into the store (new values win on overlap)."""
     tickers = tickers or universe() + [INDEX]
+    return merge_into_store(_download(tickers, interval), interval)
+
+
+def merge_into_store(new: dict[str, pd.DataFrame], interval: str = "5m") -> dict[str, pd.DataFrame]:
+    """Merge bars (field -> DataFrame, IST timestamps x tickers) into the
+    monthly store; only the months they touch are rewritten."""
     (STORE / interval).mkdir(parents=True, exist_ok=True)
-    new = _download(tickers, interval)
     months = sorted(set(new["close"].index.to_period("M")))
     for f in FIELDS:
         for m in months:
@@ -544,7 +549,14 @@ def _context_for(bars) -> dict:
 
 
 def cmd_collect(args) -> None:
-    collect()
+    if getattr(args, "source", "yahoo") == "fyers":
+        if args.resolution != "5":
+            raise SystemExit("The intraday model is built on 5-minute bars (its opening windows count "
+                             "5-minute bars); use --resolution 5.")
+        from .fyers import backfill
+        backfill(universe() + [INDEX], args.start, args.end, args.resolution)
+    else:
+        collect()
 
 
 def cmd_test(args) -> None:
@@ -569,7 +581,11 @@ def cmd_scan(args) -> None:
     """Today's setups on completed bars, scored by a model trained on every
     labelled session in the store, logged to the paper ledger."""
     OUT.mkdir(parents=True, exist_ok=True)
-    bars = collect()
+    if getattr(args, "source", "yahoo") == "fyers":
+        from .fyers import today_bars
+        bars = merge_into_store(today_bars(universe() + [INDEX]))
+    else:
+        bars = collect()
     ctx = _context_for(bars)
     today = bars["close"].index.max().normalize()
     hist = build_setups({f: v[v.index.normalize() < today] for f, v in bars.items()}, ctx).dropna(subset=["net"])
@@ -642,4 +658,11 @@ def add_commands(sub) -> None:
                           ("intraday-scan", cmd_scan, "today's intraday setups, logged to the paper ledger"),
                           ("intraday-paper", cmd_paper, "how the paper trades turned out")):
         sp = sub.add_parser(name, help=hlp)
+        if name in ("intraday-collect", "intraday-scan"):
+            sp.add_argument("--source", choices=["yahoo", "fyers"], default="yahoo",
+                            help="yahoo (no account; last 60 sessions) or fyers (your account; years)")
+        if name == "intraday-collect":
+            sp.add_argument("--start", default="2023-01-01", help="first day to download (fyers)")
+            sp.add_argument("--end", default=None, help="last day (fyers; default today)")
+            sp.add_argument("--resolution", default="5", help="minutes per bar (fyers)")
         sp.set_defaults(func=fn)

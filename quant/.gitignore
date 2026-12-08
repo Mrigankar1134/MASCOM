@@ -3,3 +3,6 @@ output/
 __pycache__/
 *.pyc
 .pytest_cache/
+fyers.env
+fyers_token.json
+*.env

@@ -341,6 +341,8 @@ def main(argv: list[str] | None = None) -> None:
     add_audit(sub)
     from .intraday import add_commands as add_intraday
     add_intraday(sub)
+    from .fyers import add_commands as add_fyers
+    add_fyers(sub)
 
     args = p.parse_args(argv)
     args.func(args)

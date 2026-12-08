@@ -19,10 +19,51 @@ python -m quantmodel intraday-paper     # after the close: how the paper setups 
 | Universe | The 74 large caps plus about 110 liquid F&O names | NSE's index lists are not reachable from this environment, so the extra names are listed in `intraday.py`. Tickers Yahoo does not serve are dropped automatically. |
 | Order book, live ticks, bid-ask spread | Not available free | Liquidity is guarded by a 20-day median traded value of at least ₹50 crore instead of a spread filter. |
 
-Free broker APIs (Upstox, Fyers) offer years of 1-minute data and live ticks.
-They need your own account and a daily login, and their hosts are blocked in
-this environment. The store can take their data later without changing the
-model.
+Free broker APIs offer years of minute data. A **Fyers** adapter is built (next section); it runs on your own computer.
+
+## Fyers: years of free history (run on your own computer)
+
+A free Fyers API app gives years of 5-minute NSE history, plus today's bars for
+live scans, and its 09:15 bar carries real volume. Your app secret and the
+daily login stay on your machine.
+
+1. **Create the app.** In the Fyers API dashboard, create an app with a redirect URL such as `https://127.0.0.1/`.
+2. **Save the credentials** in `~/.quantmodel/fyers.env`. This file is never committed.
+
+   ```
+   FYERS_APP_ID=XXXXXXXX-100
+   FYERS_SECRET_KEY=...
+   FYERS_REDIRECT_URI=https://127.0.0.1/
+   ```
+
+3. **Log in each trading day:**
+
+   ```bash
+   cd quant && pip install -r requirements.txt
+   python -m quantmodel fyers-login
+   ```
+
+   Open the printed link and log in. You'll land on the redirect address, and the page may not load. Paste that whole address into the terminal. The token is saved, readable only by you, in `~/.quantmodel/fyers_token.json` until the end of the day.
+4. **Download history and test.** The download resumes if interrupted.
+
+   ```bash
+   python -m quantmodel intraday-collect --source fyers --start 2023-01-01
+   python -m quantmodel intraday-test
+   python -m quantmodel intraday-scan --source fyers      # during market hours
+   ```
+
+**Where the data goes:** set `QUANTMODEL_INTRADAY_STORE` to keep the bar store
+outside `.cache/`. It holds one file per month and field, about 6 MB a month
+for the 185 stocks.
+
+The adapter follows the official `fyers-apiv3` SDK:
+- login at `/api/v3/generate-authcode`;
+- token from `/api/v3/validate-authcode`, with `appIdHash = sha256("APP_ID:SECRET")`;
+- candles from `/data/history`, with the header `Authorization: APP_ID:ACCESS_TOKEN`, requested in 90-day windows.
+
+The Fyers hosts are blocked in this cloud environment, so the adapter has been
+tested against simulated responses only (`tests/test_fyers.py`). Its first real
+run will be on your machine.
 
 ## The model
 

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# quantmodel-run <job>: run one scheduled job with the right environment,
+# a lock so the same job never overlaps itself, and a timestamped log.
+set -uo pipefail
+set -a; . /etc/quantmodel.env; set +a
+
+JOB="${1:?usage: quantmodel-run <job>}"
+cd "$QUANTMODEL_APP/repo/quant"
+PY="$QUANTMODEL_APP/venv/bin/python"
+LOG="/var/log/quantmodel/$JOB.log"
+export OMP_NUM_THREADS=2
+# Outputs (reports, ledgers, model files) live on the data disk, not in the repo checkout.
+mkdir -p "$QUANTMODEL_DATA/output"
+[ -L output ] || { rm -rf output; ln -s "$QUANTMODEL_DATA/output" output; }
+
+# Fyers credentials, only if a job asks for them (stored in SSM Parameter Store).
+fyers_env() {
+  mkdir -p "$HOME/.quantmodel" && chmod 700 "$HOME/.quantmodel"
+  {
+    for k in APP_ID SECRET_KEY REDIRECT_URI; do
+      v=$(aws ssm get-parameter --with-decryption --name "/quantmodel/fyers/$k" --query Parameter.Value --output text)
+      echo "FYERS_$k=$v"
+    done
+  } > "$HOME/.quantmodel/fyers.env"
+  chmod 600 "$HOME/.quantmodel/fyers.env"
+}
+
+run() {
+  echo "=== $(date '+%F %T %Z') $JOB: $* ===" >> "$LOG"
+  flock -n "/tmp/quantmodel-$JOB.lock" "$PY" -m quantmodel "$@" >> "$LOG" 2>&1
+  echo "=== exit $? ===" >> "$LOG"
+}
+
+case "$JOB" in
+  backfill)      run intraday-collect --source upstox --start 2022-01-01 ;;
+  collect)       run intraday-collect --source upstox --start "$(date -d '-10 days' +%F)" ;;
+  scan)          run intraday-scan --source upstox ;;
+  paper)         run intraday-paper ;;
+  intraday-test) run intraday-test ;;
+  picks)         run picks --universe india ;;
+  review)        run review --universe india ;;
+  forecast-test) run forecast-test --universe india ;;
+  audit)         run audit --universe india ;;
+  update)        git -C "$QUANTMODEL_APP/repo" pull --ff-only >> "$LOG" 2>&1 ;;
+  backup)
+    if [ -n "${QUANTMODEL_S3_BUCKET:-}" ]; then
+      aws s3 sync "$QUANTMODEL_INTRADAY_STORE" "s3://$QUANTMODEL_S3_BUCKET/intraday/" --only-show-errors >> "$LOG" 2>&1
+      aws s3 sync "$QUANTMODEL_DATA/output" "s3://$QUANTMODEL_S3_BUCKET/output/" --only-show-errors >> "$LOG" 2>&1
+    fi ;;
+  fyers-env)     fyers_env ;;
+  *) echo "unknown job $JOB" >&2; exit 2 ;;
+esac

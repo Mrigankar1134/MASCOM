@@ -1,0 +1,28 @@
+# quantmodel schedule (the server clock is set to IST by bootstrap.sh).
+# m   h      dom mon dow  user   command
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+
+# Intraday: scan completed 5-minute bars every 5 minutes, 09:25-14:30, Mon-Fri.
+# The scan exits quietly on NSE holidays. Signals are logged to the paper ledger;
+# no orders are ever placed.
+25,30,35,40,45,50,55 9  * * 1-5  quant  quantmodel-run scan
+*/5 10-13               * * 1-5  quant  quantmodel-run scan
+0,5,10,15,20,25,30 14   * * 1-5  quant  quantmodel-run scan
+
+# After the close: add the day's bars to the store, then score the paper trades.
+45 15 * * 1-5  quant  quantmodel-run collect
+5  16 * * 1-5  quant  quantmodel-run paper
+
+# Daily horizons: picks after the close; look-back every Saturday.
+30 18 * * 1-5  quant  quantmodel-run picks
+0  10 * * 6    quant  quantmodel-run review
+
+# Re-test everything once a month (first Saturday), and pull code updates weekly.
+0  11 1-7 * 6  quant  quantmodel-run forecast-test
+0  14 1-7 * 6  quant  quantmodel-run intraday-test
+0  15 1-7 * 6  quant  quantmodel-run audit
+0  9  * * 0    quant  quantmodel-run update
+
+# Nightly backup of the bar store and outputs to S3.
+30 23 * * *    quant  quantmodel-run backup

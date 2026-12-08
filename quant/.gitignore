@@ -6,3 +6,4 @@ __pycache__/
 fyers.env
 fyers_token.json
 *.env
+output

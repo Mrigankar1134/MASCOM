@@ -611,16 +611,23 @@ def cmd_scan(args) -> None:
     labelled session in the store, logged to the paper ledger."""
     OUT.mkdir(parents=True, exist_ok=True)
     src = getattr(args, "source", "yahoo")
-    if src == "fyers":
-        from .fyers import today_bars
-        bars = merge_into_store(today_bars(universe() + [INDEX]))
-    elif src == "upstox":
-        from .upstox import today_bars as up_today
-        bars = merge_into_store(up_today(universe() + [INDEX]))
+    if src in ("fyers", "upstox"):
+        if src == "fyers":
+            from .fyers import today_bars
+        else:
+            from .upstox import today_bars
+        live_bars = today_bars(universe() + [INDEX])
+        if live_bars["close"].empty:
+            print("No bars today: the market is closed (weekend or NSE holiday).")
+            return
+        bars = merge_into_store(live_bars)
     else:
         bars = collect()
     ctx = _context_for(bars)
     today = bars["close"].index.max().normalize()
+    if today != pd.Timestamp.now("Asia/Kolkata").tz_localize(None).normalize():
+        print(f"No bars today (latest session {today.date()}): the market is closed.")
+        return
     hist = build_setups({f: v[v.index.normalize() < today] for f, v in bars.items()}, ctx).dropna(subset=["net"])
     skill = json.loads((OUT / "skill.json").read_text()) if (OUT / "skill.json").exists() else {"setups": {}}
     hv = _hist_volume(bars, today)

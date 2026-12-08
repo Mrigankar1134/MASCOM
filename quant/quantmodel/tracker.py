@@ -365,7 +365,8 @@ RVOL_LABELS = ["quiet (<1.0x)", "normal (1.0-1.5x)", "active (1.5-2.5x)", "in pl
 def _snap_stats(g: pd.DataFrame, ret: str = "exc", prob: str = "pclose") -> pd.Series:
     g = g.dropna(subset=[ret])
     if len(g) < 20:
-        return pd.Series({"ic": np.nan, "base_ic": np.nan, "top_minus_bottom": np.nan})
+        return pd.Series({"ic": np.nan, "base_ic": np.nan, "top_minus_bottom": np.nan,
+                          "m_dso": g["m_dso"].iloc[0] if len(g) else np.nan})
     ic = g[prob].rank().corr(g[ret].rank())
     base = g["dso"].rank().corr(g[ret].rank())
     q = g[prob].rank(pct=True)
@@ -582,8 +583,12 @@ def cmd_replay(args) -> None:
 
 def cmd_backtest(args) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    rec = backtest(I.load_store(), args.sessions)
-    rec.to_csv(OUT / "backtest_records.csv.gz", index=False)
+    path = OUT / "backtest_records.csv.gz"
+    if args.report_only and path.exists():
+        rec = pd.read_csv(path, parse_dates=["date"])
+    else:
+        rec = backtest(I.load_store(), args.sessions)
+        rec.to_csv(path, index=False)
     text = multi_day_report(rec, f"Intraday tracker, walk-forward backtest ({rec['date'].nunique()} sessions, "
                                  f"{pd.Timestamp(rec['date'].min()).date()} to {pd.Timestamp(rec['date'].max()).date()})")
     (OUT / "backtest_report.md").write_text(text)
@@ -593,6 +598,7 @@ def cmd_backtest(args) -> None:
 def add_commands(sub) -> None:
     b = sub.add_parser("track-backtest", help="walk-forward replay of the tracker over past sessions")
     b.add_argument("--sessions", type=int, default=250)
+    b.add_argument("--report-only", action="store_true", help="rebuild the report from saved records")
     b.set_defaults(func=cmd_backtest)
     t = sub.add_parser("track-train", help="fit the intraday tracker on recent sessions (morning)")
     t.set_defaults(func=cmd_train)

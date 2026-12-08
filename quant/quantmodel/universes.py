@@ -162,6 +162,22 @@ _INDIA = {
 # Varma, IIMA WP 2022-11-01: four-factor alpha 0.92%/month, long-only 0.69%).
 INDIA_FINAL_WEIGHTS = {"price": 0.45, "quality": 0.30, "value": 0.15, "growth": 0.10}
 
+# The wide Indian universe: the 74 large caps plus liquid F&O names (matching the
+# intraday universe). Sectors for the added names are assigned by hand; DLF moves
+# to RealEstate so property developers form one group.
+_INDIA_WIDE = {**_INDIA, "DLF.NS": "RealEstate"}
+_INDIA_WIDE.update({f"{t}.NS": 'Industrials' for t in 'ABB ASHOKLEY ASTRAL BDL BHARATFORG BHEL CGPOWER CONCOR CUMMINSIND DELHIVERY GMRAIRPORT MAZDOCK POLYCAB SUPREMEIND SUZLON TIINDIA'.split()})
+_INDIA_WIDE.update({f"{t}.NS": 'Utilities' for t in 'ADANIENSOL ADANIGREEN ADANIPOWER IGL JSWENERGY NHPC TORNTPOWER'.split()})
+_INDIA_WIDE.update({f"{t}.NS": 'Health' for t in 'ALKEM AUROPHARMA BIOCON GLENMARK LAURUSLABS LUPIN TORNTPHARM ZYDUSLIFE'.split()})
+_INDIA_WIDE.update({f"{t}.NS": 'Financials' for t in 'ANGELONE AUBANK BANDHANBNK BANKINDIA BSE CANBK CDSL FEDERALBNK HDFCAMC HUDCO ICICIPRULI IDFCFIRSTB IEX IRFC IREDA LICHSGFIN LTF MANAPPURAM MFSL MUTHOOTFIN PAYTM PFC POLICYBZR RECLTD SBICARD UNIONBANK YESBANK'.split()})
+_INDIA_WIDE.update({f"{t}.NS": 'ConsDisc' for t in 'APOLLOTYRE BALKRISIND BOSCHLTD EXIDEIND INDHOTEL IRCTC JUBLFOOD KALYANKJIL MOTHERSON MRF NYKAA PAGEIND SONACOMS UNOMINDA VOLTAS'.split()})
+_INDIA_WIDE.update({f"{t}.NS": 'Staples' for t in 'COLPAL MARICO VBL'.split()})
+_INDIA_WIDE.update({f"{t}.NS": 'Tech' for t in 'COFORGE DIXON KPITTECH MPHASIS OFSS PERSISTENT TATAELXSI TATATECH'.split()})
+_INDIA_WIDE.update({f"{t}.NS": 'Materials' for t in 'DALBHARAT DEEPAKNTR HINDZINC JINDALSTEL NATIONALUM NMDC PIIND SAIL SHREECEM SOLARINDS SRF TATACHEM UPL'.split()})
+_INDIA_WIDE.update({f"{t}.NS": 'Energy' for t in 'HINDPETRO OIL PETRONET'.split()})
+_INDIA_WIDE.update({f"{t}.NS": 'Comms' for t in 'IDEA INDUSTOWER NAUKRI TATACOMM'.split()})
+_INDIA_WIDE.update({f"{t}.NS": 'RealEstate' for t in 'GODREJPROP LODHA OBEROIRLTY PHOENIXLTD PRESTIGE'.split()})
+
 UNIVERSES: dict[str, Universe] = {
     "us_large": Universe(
         "us_large", "US large caps across all sectors", "SPY", _US, "USD"),
@@ -179,6 +195,11 @@ UNIVERSES: dict[str, Universe] = {
         # STT 0.1% on delivery buys and sells, stamp duty 0.015% on buys,
         # exchange and SEBI fees, GST, plus spread and impact: about 20 bps
         # per unit of one-way turnover for large caps at a discount broker.
+        cost_bps=20.0, clean_prices=True, final_weights=INDIA_FINAL_WEIGHTS),
+    "india_wide": Universe(
+        "india_wide", "About 185 liquid NSE stocks: the 74 large caps plus liquid F&O names "
+        "(today's list: survivorship applies; sectors assigned by hand for the added names)",
+        "NIFTYBEES.NS", _INDIA_WIDE, "INR", market="india",
         cost_bps=20.0, clean_prices=True, final_weights=INDIA_FINAL_WEIGHTS),
 }
 

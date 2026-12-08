@@ -100,25 +100,36 @@ def _fo_url(day: pd.Timestamp) -> str:
     return f"{BASE}/content/historical/DERIVATIVES/{day:%Y}/{day.strftime('%b').upper()}/fo{day:%d}{day.strftime('%b').upper()}{day:%Y}bhav.csv.zip"
 
 
-def collect(days: list[pd.Timestamp]) -> None:
-    """Download and cache delivery and F&O data for each trading day (resumable)."""
+def _one_day(d: pd.Timestamp, root) -> None:
     import requests
     sess = requests.Session()
+    dp, fp = root / "deliv" / f"{d:%Y%m%d}.csv.gz", root / "fo" / f"{d:%Y%m%d}.csv.gz"
+    if not dp.exists():
+        raw = _get(f"{BASE}/archives/equities/mto/MTO_{d:%d%m%Y}.DAT", sess)
+        _atomic_csv(parse_mto(raw) if raw else pd.DataFrame(columns=["symbol", "traded_qty", "deliv_qty"]), dp)
+        time.sleep(PAUSE)
+    if not fp.exists():
+        raw = _get(_fo_url(d), sess)
+        _atomic_csv(parse_fo(raw, d) if raw else pd.DataFrame(columns=["symbol"]), fp)
+        time.sleep(PAUSE)
+
+
+def collect(days: list[pd.Timestamp], workers: int = 4) -> None:
+    """Download and cache delivery and F&O data for each trading day
+    (resumable; a few days in parallel, each worker pausing between requests)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     root = CACHE_DIR / "nse"
     (root / "deliv").mkdir(parents=True, exist_ok=True)
     (root / "fo").mkdir(parents=True, exist_ok=True)
-    for i, d in enumerate(days, 1):
-        dp, fp = root / "deliv" / f"{d:%Y%m%d}.csv.gz", root / "fo" / f"{d:%Y%m%d}.csv.gz"
-        if not dp.exists():
-            raw = _get(f"{BASE}/archives/equities/mto/MTO_{d:%d%m%Y}.DAT", sess)
-            _atomic_csv(parse_mto(raw) if raw else pd.DataFrame(columns=["symbol", "traded_qty", "deliv_qty"]), dp)
-            time.sleep(PAUSE)
-        if not fp.exists():
-            raw = _get(_fo_url(d), sess)
-            _atomic_csv(parse_fo(raw, d) if raw else pd.DataFrame(columns=["symbol"]), fp)
-            time.sleep(PAUSE)
-        if i % 100 == 0:
-            _log(f"{i}/{len(days)} {d.date()}")
+    todo = [d for d in days if not ((root / "deliv" / f"{d:%Y%m%d}.csv.gz").exists()
+                                    and (root / "fo" / f"{d:%Y%m%d}.csv.gz").exists())]
+    _log(f"{len(days) - len(todo)} days cached, {len(todo)} to download")
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(_one_day, d, root) for d in todo]
+        for i, f in enumerate(as_completed(futs), 1):
+            f.result()
+            if i % 100 == 0:
+                _log(f"{i}/{len(todo)} downloaded")
 
 
 def _read(kind: str) -> pd.DataFrame:

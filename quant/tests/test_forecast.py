@@ -224,3 +224,28 @@ def test_conviction_floor_and_sleeve_weights():
     assert sleeve_weights(1) == (0.25, 0.75)
     assert sleeve_weights(3) == (0.25, 0.25)
     assert sleeve_weights(5) == (0.2, 0.0)
+
+
+def test_sector_residual_target():
+    idx = pd.bdate_range("2024-01-01", periods=80)
+    rng = np.random.default_rng(0)
+    close = pd.DataFrame(100 * np.exp(np.cumsum(rng.normal(0, 0.01, (80, 4)), axis=0)), index=idx,
+                         columns=["A", "B", "C", "D"])
+    fwd = close.shift(-5) / close - 1
+    t = F.sector_resid_target(fwd, close, {"A": "X", "B": "X", "C": "X", "D": "Y"}, 5)
+    d = idx[70]
+    med = fwd.loc[d, ["A", "B", "C"]].median()
+    vol = np.log(close).diff().rolling(63, min_periods=40).std().loc[d, "A"] * np.sqrt(5)
+    assert t.loc[d, "A"] == pytest.approx((fwd.loc[d, "A"] - med) / vol)
+
+
+def test_neutralize_removes_size_and_beta():
+    rng = np.random.default_rng(1)
+    idx = pd.MultiIndex.from_product([pd.bdate_range("2024-01-01", periods=5), range(40)], names=["date", "ticker"])
+    size, beta = rng.uniform(-0.5, 0.5, len(idx)), rng.uniform(-0.5, 0.5, len(idx))
+    p = pd.DataFrame({"dollar_vol_63": size, "beta_252": beta, "mom_12_1": 0.8 * size + rng.normal(0, 0.05, len(idx))},
+                     index=idx)
+    out, feats = F.neutralize(p, ["mom_12_1", "dollar_vol_63", "beta_252"])
+    assert feats == ["mom_12_1"]
+    for _, g in out.groupby(level=0):
+        assert abs(np.corrcoef(g["mom_12_1"], g["dollar_vol_63"])[0, 1]) < 1e-6

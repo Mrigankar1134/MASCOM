@@ -267,7 +267,7 @@ class HorizonModel:
     def __init__(self, seed: int = 7, max_iter: int = 100, max_depth: int | None = None):
         self.seed, self.max_iter, self.max_depth = seed, max_iter, max_depth
 
-    def fit(self, X: pd.DataFrame, fwd: pd.Series, excess: pd.Series) -> HorizonModel:
+    def fit(self, X: pd.DataFrame, fwd: pd.Series, excess: pd.Series, target=None) -> HorizonModel:
         p = _gbm_params(self.seed, self.max_iter)
         p["min_samples_leaf"] = max(50, min(300, len(X) // 200))
         if self.max_depth:
@@ -312,7 +312,7 @@ class LinearHorizonModel:
         Z = (A - self.mu_) / self.sd_
         return np.nan_to_num(Z, nan=0.0, posinf=0.0, neginf=0.0)
 
-    def fit(self, X: pd.DataFrame, fwd: pd.Series, excess: pd.Series) -> LinearHorizonModel:
+    def fit(self, X: pd.DataFrame, fwd: pd.Series, excess: pd.Series, target=None) -> LinearHorizonModel:
         from sklearn.linear_model import LogisticRegression, Ridge
         Z = self._prep(X, fit=True)
         self.beat = LogisticRegression(C=self.C, max_iter=500).fit(Z, (excess > 0).astype(int))
@@ -343,7 +343,7 @@ class BlendHorizonModel:
         self.trees = HorizonModel(seed, max_iter)
         self.linear = LinearHorizonModel(seed)
 
-    def fit(self, X: pd.DataFrame, fwd: pd.Series, excess: pd.Series) -> BlendHorizonModel:
+    def fit(self, X: pd.DataFrame, fwd: pd.Series, excess: pd.Series, target=None) -> BlendHorizonModel:
         self.trees.fit(X, fwd, excess)
         self.linear.fit(X, fwd, excess)
         return self
@@ -357,6 +357,88 @@ class BlendHorizonModel:
         for q in ("q10", "q50", "q90"):
             out[q] = (1 - self.w) * a[q] + self.w * b[q]
         return out
+
+
+def _target_kw(tr: pd.DataFrame) -> dict:
+    return {"target": tr["target"]} if "target" in tr else {}
+
+
+class ResidualRidgeModel(LinearHorizonModel):
+    """Ridge on a risk-adjusted, sector-neutral target (see `sector_resid_target`):
+    the stock's return minus its sector's median, divided by its own trailing
+    volatility over the horizon. The score (p_beat_raw) is a monotone squashing
+    of the prediction, so calibration maps it to P(beat index) as before."""
+
+    def fit(self, X: pd.DataFrame, fwd: pd.Series, excess: pd.Series, target=None) -> ResidualRidgeModel:
+        from sklearn.linear_model import LogisticRegression, Ridge
+        if target is None:
+            raise ValueError("ResidualRidgeModel needs the 'target' column")
+        Z = self._prep(X, fit=True)
+        ok = np.isfinite(np.asarray(target, float))
+        t = np.asarray(target, float)[ok]
+        t = np.clip(t, np.quantile(t, 0.005), np.quantile(t, 0.995))
+        self.score = Ridge(alpha=self.alpha).fit(Z[ok], t)
+        self.score_sd_ = float(np.std(self.score.predict(Z[ok]))) or 1.0
+        self.up = LogisticRegression(C=self.C, max_iter=500).fit(Z, (fwd > 0).astype(int))
+        ye = excess.clip(excess.quantile(0.005), excess.quantile(0.995))
+        self.reg = Ridge(alpha=self.alpha).fit(Z, ye)
+        self.resid_sd_ = float(np.std(ye - self.reg.predict(Z)))
+        self.features_ = list(X.columns)
+        return self
+
+    def predict(self, X: pd.DataFrame) -> pd.DataFrame:
+        Z = self._prep(X[self.features_])
+        out = pd.DataFrame(index=X.index)
+        out["p_beat_raw"] = 1 / (1 + np.exp(-self.score.predict(Z) / self.score_sd_))
+        out["p_up_raw"] = self.up.predict_proba(Z)[:, 1]
+        m = self.reg.predict(Z)
+        out["q10"], out["q50"], out["q90"] = m - 1.2816 * self.resid_sd_, m, m + 1.2816 * self.resid_sd_
+        return out
+
+
+def sector_resid_target(fwd: pd.DataFrame, close: pd.DataFrame, sectors: dict[str, str], h: int) -> pd.DataFrame:
+    """(return - sector median return) / (trailing 63-day daily volatility x sqrt(h)).
+    Volatility uses only prices up to t; sectors with one stock use the
+    cross-sectional median."""
+    vol = np.log(close).diff().rolling(63, min_periods=40).std() * np.sqrt(h)
+    sec = pd.Series({t: sectors.get(t, "Other") for t in fwd.columns})
+    med = pd.DataFrame(index=fwd.index, columns=fwd.columns, dtype=float)
+    allmed = fwd.median(axis=1)
+    for s_, cols in sec.groupby(sec).groups.items():
+        cols = list(cols)
+        m = fwd[cols].median(axis=1) if len(cols) >= 3 else allmed
+        med[cols] = np.repeat(m.to_numpy()[:, None], len(cols), axis=1)
+    return (fwd - med) / vol.replace(0, np.nan)
+
+
+NEUTRAL_BY = ("dollar_vol_63", "beta_252")
+
+
+def neutralize(panel: pd.DataFrame, features: list[str], by=NEUTRAL_BY) -> tuple[pd.DataFrame, list[str]]:
+    """Remove size and beta from every ranked feature: on each date, regress the
+    feature on the ranked size and beta and keep the residual. The size and beta
+    features themselves are dropped from the feature list."""
+    by = [b for b in by if b in panel]
+    feats = [f for f in features if f not in by]
+    rank_cols = [f for f in feats if f not in RAW_DAILY]
+    B_all = panel[by].to_numpy(float)
+    Y_all = panel[rank_cols].to_numpy(float)
+    vals = Y_all.copy()
+    codes, _ = pd.factorize(panel.index.get_level_values(0))
+    order = np.argsort(codes, kind="stable")
+    bounds = np.flatnonzero(np.diff(codes[order])) + 1
+    for rows in np.split(order, bounds):
+        B = B_all[rows]
+        ok = np.isfinite(B).all(axis=1)
+        if ok.sum() < 10:
+            continue
+        A = np.column_stack([np.ones(ok.sum()), B[ok]])
+        Y = Y_all[rows][ok]
+        coef, *_ = np.linalg.lstsq(A, np.where(np.isfinite(Y), Y, 0.0), rcond=None)
+        vals[rows[ok]] = Y - A @ coef
+    out = panel.copy()
+    out[rank_cols] = vals
+    return out, feats
 
 
 def _train_mask(row_pos: np.ndarray, labelled: np.ndarray, pt: int, hz: Horizon,
@@ -413,7 +495,7 @@ def run_walk_forward(panel: pd.DataFrame, steps: pd.DatetimeIndex, hz: Horizon,
             if m.sum() >= min_rows and (pt - np.nanmin(row_pos[m]) >= min_span):
                 tr = panel[m]
                 mk = model_factory or (lambda: HorizonModel(seed, max_iter))
-                state["model"] = mk().fit(tr[features], tr["fwd"], tr["excess"])
+                state["model"] = mk().fit(tr[features], tr["fwd"], tr["excess"], **_target_kw(tr))
                 state["fit_pos"] = pt
                 save()
         if state["model"] is None:
@@ -421,6 +503,9 @@ def run_walk_forward(panel: pd.DataFrame, steps: pd.DatetimeIndex, hz: Horizon,
         rows = panel.xs(t, level=0, drop_level=False)
         out = state["model"].predict(rows[features])
         out["fwd"], out["excess"] = rows["fwd"], rows["excess"]
+        for extra in ("target", "secrel"):
+            if extra in rows:
+                out[extra] = rows[extra]
         out["fit_date"] = steps[state["fit_pos"]]
         le = pt + hz.label_end
         out["label_end"] = steps[le] if le < len(steps) else pd.NaT
@@ -444,7 +529,7 @@ def fit_latest(panel: pd.DataFrame, steps: pd.DatetimeIndex, hz: Horizon, featur
         return None
     tr = panel[m]
     mk = model_factory or (lambda: HorizonModel(seed, max_iter))
-    return mk().fit(tr[features], tr["fwd"], tr["excess"])
+    return mk().fit(tr[features], tr["fwd"], tr["excess"], **_target_kw(tr))
 
 
 # --------------------------------------------------------------------------- #

@@ -90,7 +90,8 @@ class IntradayParams:
     open_slippage: float = 0.0003    # extra for entries in the first 10 minutes
     min_train_sessions: int = 15
     min_oos_trades: int = 300
-    logic: str = "v2"                # bump when the setup logic changes (v2: 09:20-bar opening volume)
+    logic: str = "v3"                # bump when the setup logic changes (v2: 09:20-bar opening
+                                     # volume; v3: skip sessions gapping > 20%, i.e. corporate actions)
 
     def hash(self) -> str:
         return hashlib.sha1(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()[:10]
@@ -303,6 +304,8 @@ def session_setups(day: pd.Timestamp, bars: dict[str, pd.DataFrame], ctx: dict, 
         rvol5 = v[1] / hv5 if hv5 and len(v) >= 2 else np.nan
         rvol15 = np.nansum(v[1:3]) / hv15 if hv15 and len(v) >= 3 else np.nan
         gap = o[0] / prev_close[tk] - 1
+        if abs(gap) > 0.20:          # unadjusted split, bonus or demerger: not a real move
+            continue
         or5 = (h[0] - lo[0]) / prev_close[tk]
         or15_hi, or15_lo = np.nanmax(h[:3]), np.nanmin(lo[:3])
         or15 = (or15_hi - or15_lo) / prev_close[tk]
@@ -549,12 +552,16 @@ def _context_for(bars) -> dict:
 
 
 def cmd_collect(args) -> None:
-    if getattr(args, "source", "yahoo") == "fyers":
-        if args.resolution != "5":
-            raise SystemExit("The intraday model is built on 5-minute bars (its opening windows count "
-                             "5-minute bars); use --resolution 5.")
+    src = getattr(args, "source", "yahoo")
+    if src in ("fyers", "upstox") and args.resolution != "5":
+        raise SystemExit("The intraday model is built on 5-minute bars (its opening windows count "
+                         "5-minute bars); use --resolution 5.")
+    if src == "fyers":
         from .fyers import backfill
         backfill(universe() + [INDEX], args.start, args.end, args.resolution)
+    elif src == "upstox":
+        from .upstox import backfill as up_backfill
+        up_backfill(universe() + [INDEX], args.start, args.end, int(args.resolution))
     else:
         collect()
 
@@ -581,9 +588,13 @@ def cmd_scan(args) -> None:
     """Today's setups on completed bars, scored by a model trained on every
     labelled session in the store, logged to the paper ledger."""
     OUT.mkdir(parents=True, exist_ok=True)
-    if getattr(args, "source", "yahoo") == "fyers":
+    src = getattr(args, "source", "yahoo")
+    if src == "fyers":
         from .fyers import today_bars
         bars = merge_into_store(today_bars(universe() + [INDEX]))
+    elif src == "upstox":
+        from .upstox import today_bars as up_today
+        bars = merge_into_store(up_today(universe() + [INDEX]))
     else:
         bars = collect()
     ctx = _context_for(bars)
@@ -659,8 +670,9 @@ def add_commands(sub) -> None:
                           ("intraday-paper", cmd_paper, "how the paper trades turned out")):
         sp = sub.add_parser(name, help=hlp)
         if name in ("intraday-collect", "intraday-scan"):
-            sp.add_argument("--source", choices=["yahoo", "fyers"], default="yahoo",
-                            help="yahoo (no account; last 60 sessions) or fyers (your account; years)")
+            sp.add_argument("--source", choices=["yahoo", "upstox", "fyers"], default="yahoo",
+                            help="yahoo (last 60 sessions), upstox (no login; from Jan 2022) or "
+                                 "fyers (your account; years)")
         if name == "intraday-collect":
             sp.add_argument("--start", default="2023-01-01", help="first day to download (fyers)")
             sp.add_argument("--end", default=None, help="last day (fyers; default today)")

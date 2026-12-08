@@ -19,7 +19,30 @@ python -m quantmodel intraday-paper     # after the close: how the paper setups 
 | Universe | The 74 large caps plus about 110 liquid F&O names | NSE's index lists are not reachable from this environment, so the extra names are listed in `intraday.py`. Tickers Yahoo does not serve are dropped automatically. |
 | Order book, live ticks, bid-ask spread | Not available free | Liquidity is guarded by a 20-day median traded value of at least ₹50 crore instead of a spread filter. |
 
-Free broker APIs offer years of minute data. A **Fyers** adapter is built (next section); it runs on your own computer.
+Free broker data gives years of minute bars: **Upstox** (no login; from January 2022) and **Fyers** (your account; runs on your own computer). Both adapters are described below.
+
+## Upstox: 5-minute history from January 2022, no login
+
+Upstox's v3 candle endpoints need no account or token. The official
+`upstox-python-sdk` sends them without authentication. That's why Upstox
+works from the cloud environment too: its hosts `api.upstox.com` and
+`assets.upstox.com` are on the environment's allowlist.
+
+```bash
+python -m quantmodel intraday-collect --source upstox --start 2022-01-01   # resumable, stock by stock
+python -m quantmodel intraday-scan --source upstox                         # today's bars, live
+```
+
+**How it fetches data:**
+- Stocks are looked up by instrument key (`NSE_EQ|<ISIN>`) in Upstox's public instrument file.
+- NIFTY 50 is `NSE_INDEX|Nifty 50`.
+- History is requested one calendar month at a time; Upstox rejects longer ranges.
+
+**Better than Yahoo:** the 09:15 bar carries real volume (0% zero-volume bars,
+against 89% on Yahoo).
+
+**One caveat:** the bars are not adjusted for splits, so sessions that gap more
+than 20% are skipped. Those are corporate actions, not stocks in play.
 
 ## Fyers: years of free history (run on your own computer)
 

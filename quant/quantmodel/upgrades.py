@@ -132,6 +132,7 @@ def report(keys=("3m", "1m")) -> str:
         if not oos:
             continue
         for win, a, b in (("All out-of-sample dates", "1900", "2100"), ("2014-2019 (before the pruning evidence)", "2014", "2019-12-31"),
+                          ("2017 onward (the NSE data period: compare v5 with v3 here)", "2017", "2100"),
                           ("2020 onward", "2020", "2100"), ("2023 onward (the weak recent years)", "2023", "2100")):
             rows = []
             for v, o in oos.items():

@@ -12,6 +12,9 @@ added to the one before:
     S3  breadth: when NIFTY is within 5% of its 1-year high but fewer than 40% of the universe
         is above its 50-day average (a narrow rally), only half the money goes into the
         basket and the rest stays in NIFTYBEES
+    S4  S1 + the S3 breadth rule (no entry timing)
+    S1L S1, choosing only among the 100 most traded stocks on that date: this removes most
+        of the survivorship in today's 183-stock list (small stocks that later grew into it)
 
 Rebalanced about monthly (every 20 trading days), costs charged on turnover.
 Survivorship: the universe is today's stocks, which flatters every strategy
@@ -31,7 +34,7 @@ from .forecast_cli import load_daily
 from .metrics import perf_stats
 from .upgrades import OUT as UP_OUT, _panel, _spec
 
-N_NAMES, MAX_NAME, MAX_SECTOR = 15, 0.25, 0.35
+N_NAMES, MAX_NAME, MAX_SECTOR, LIQ_TOP = 15, 0.25, 0.35, 100
 
 
 def _log(m: str) -> None:
@@ -65,9 +68,17 @@ def breadth(close: pd.DataFrame) -> pd.Series:
     return (close > sma).sum(axis=1) / close.notna().sum(axis=1)
 
 
+def liquidity_rank(data) -> pd.DataFrame:
+    """Rank by 63-day average traded value on each date (1 = most traded), known at the close."""
+    return (data.close * data.volume).rolling(63, min_periods=40).mean().rank(axis=1, ascending=False)
+
+
 def basket(scores: pd.Series, d: pd.Timestamp, layer: str, ctx: dict) -> tuple[pd.Series, float]:
     """(weights within the active sleeve, share of money in the sleeve) on date d."""
     s = scores.dropna().sort_values(ascending=False)
+    if layer.endswith("L"):
+        s = s[ctx["liq"].loc[d].reindex(s.index) <= LIQ_TOP]
+        layer = layer[:-1]
     if layer in ("S2", "S3"):
         pool = s.head(2 * N_NAMES)
         r5 = ctx["ret_5d"].loc[d].reindex(pool.index)
@@ -98,7 +109,7 @@ def simulate(oos: pd.DataFrame, data, bench: pd.Series, sectors: dict, layer: st
     tr = pd.concat([hi - lo, (hi - c.shift()).abs(), (lo - c.shift()).abs()]).groupby(level=0).max()
     ctx = {"atr": (tr.reindex(c.index).rolling(20, min_periods=15).mean() / c), "ret_5d": c / c.shift(5) - 1,
            "sectors": sectors, "bench": bench, "bench_high": bench.rolling(252, min_periods=200).max(),
-           "breadth": breadth(c)}
+           "breadth": breadth(c), "liq": liquidity_rank(data)}
     dates = sorted(set(oos.index.get_level_values(0)))
     rebal = [d for i, d in enumerate(dates) if i % max(1, every // 5) == 0]
     out = pd.Series(0.0, index=c.index)
@@ -132,13 +143,15 @@ def backtest(variant: str = "v3", key: str = "3m") -> str:
     data, bc, _, uni = load_daily(sp["universe"])
     sectors = dict(uni.sectors)
     res = {}
-    for layer in ("S0", "S1", "S2", "S3", "S4"):
+    for layer in ("S0", "S1", "S2", "S3", "S4", "S1L"):
         res[layer] = simulate(oos, data, bc, sectors, layer)
         _log(f"{layer} done")
     idx = res["S0"].index
     res["NIFTYBEES"] = bc.pct_change().reindex(idx).fillna(0)
     ew = data.close.pct_change().reindex(idx).mean(axis=1).fillna(0)
     res["Equal-weight universe"] = ew
+    liq_then = liquidity_rank(data).shift(1).reindex(idx) <= LIQ_TOP
+    res["Equal-weight top 100 then"] = data.close.pct_change().reindex(idx).where(liq_then).mean(axis=1).fillna(0)
     rows = []
     for k, r in res.items():
         st = perf_stats(r)
@@ -148,8 +161,10 @@ def backtest(variant: str = "v3", key: str = "3m") -> str:
                      "Sharpe": st.get("Sharpe"), "MaxDrawdown": st.get("MaxDrawdown"),
                      "months beating NIFTY": float((m > 0).mean())})
     t = pd.DataFrame(rows).set_index("strategy")
-    yr = pd.DataFrame({k: (1 + res[k]).groupby(res[k].index.year).prod() - 1 for k in ("S0", "S1", "S4")})
-    yr = yr.sub((1 + res["Equal-weight universe"]).groupby(idx.year).prod() - 1, axis=0)
+    yearly = lambda r: (1 + r).groupby(r.index.year).prod() - 1  # noqa: E731
+    yr = pd.DataFrame({k: yearly(res[k]) for k in ("S0", "S1", "S4")})
+    yr = yr.sub(yearly(res["Equal-weight universe"]), axis=0)
+    yr["S1L"] = yearly(res["S1L"]) - yearly(res["Equal-weight top 100 then"])
     L = [f"# Decision layer backtest ({variant}, {key} scores, {idx.min().date()} to {idx.max().date()})", "",
          "Rebalanced every 20 trading days on that date's out-of-sample scores; 0.20% cost per unit of one-way "
          "turnover. The universe is today's stocks (survivorship), which flatters all rows against NIFTYBEES: "
@@ -159,18 +174,19 @@ def backtest(variant: str = "v3", key: str = "3m") -> str:
         L.append(f"| {k} | {r['CAGR']:+.1%} | {r['Volatility']:.1%} | {r['Sharpe']:.2f} | {r['MaxDrawdown']:.1%} | "
                  f"{r['months beating NIFTY']:.0%} |")
     L += ["", "Return over the equal-weight universe, by year (the fairer yardstick under survivorship):", "",
-          "| Year | S0 | S1 | S4 |", "|---|---|---|---|"]
+          "| Year | S0 | S1 | S4 | S1L (vs equal-weight top 100 then) |", "|---|---|---|---|---|"]
     for y, r in yr.iterrows():
-        L.append(f"| {y} | {r['S0']:+.1%} | {r['S1']:+.1%} | {r['S4']:+.1%} |")
+        L.append(f"| {y} | {r['S0']:+.1%} | {r['S1']:+.1%} | {r['S4']:+.1%} | {r['S1L']:+.1%} |")
     L += ["", "S0 top 15 equal weight; S1 + inverse-ATR weights with 25% name / 35% sector caps; S2 + buy the "
               "weakest-last-week half of the top 30; S3 + half exposure in narrow rallies (NIFTY within 5% of its "
-              "high, under 40% of stocks above their 50-day average); S4 = S1 + the S3 breadth rule (no pullback timing)."]
+              "high, under 40% of stocks above their 50-day average); S4 = S1 + the S3 breadth rule (no pullback timing); "
+              "S1L = S1 among the 100 most traded stocks on each date (less survivorship)."]
     text = "\n".join(L)
     (UP_OUT / f"plan_backtest_{variant}_{key}.md").write_text(text)
     return text
 
 
-def live_plan(variant: str = "v3", key: str = "3m", layer: str = "S3") -> str:
+def live_plan(variant: str = "v3", key: str = "3m", layer: str = "S1L") -> str:
     """Today's basket from a model fitted on all history with the variant's settings."""
     sp = _spec(variant, key)
     panel, steps, names, data, uni = _panel(sp["universe"], key, sp["nse"])
@@ -192,7 +208,7 @@ def live_plan(variant: str = "v3", key: str = "3m", layer: str = "S3") -> str:
     tr = pd.concat([hi - lo, (hi - c.shift()).abs(), (lo - c.shift()).abs()]).groupby(level=0).max()
     ctx = {"atr": tr.reindex(c.index).rolling(20, min_periods=15).mean() / c, "ret_5d": c / c.shift(5) - 1,
            "sectors": dict(uni.sectors), "bench": bench, "bench_high": bench.rolling(252, min_periods=200).max(),
-           "breadth": breadth(c)}
+           "breadth": breadth(c), "liq": liquidity_rank(data)}
     w, sleeve = basket(scores, last, layer, ctx)
     L = [f"# 3-month basket for {last.date()} ({variant}, layer {layer})", "",
          f"Breadth: {ctx['breadth'].loc[last]:.0%} of stocks above their 50-day average; NIFTY at "
@@ -223,5 +239,5 @@ def add_commands(sub) -> None:
     p = sub.add_parser("plan", help="today's 3-month basket with weights and exposure")
     p.add_argument("--variant", default="v3")
     p.add_argument("--horizon", default="3m")
-    p.add_argument("--layer", default="S1", choices=["S0", "S1", "S2", "S3", "S4"])
+    p.add_argument("--layer", default="S1L", choices=["S0", "S1", "S2", "S3", "S4", "S1L"])
     p.set_defaults(func=cmd_plan)

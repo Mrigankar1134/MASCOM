@@ -37,7 +37,7 @@ import pandas as pd
 from .forecast_cli import OUT as FC_OUT
 
 OUT = FC_OUT.parent / "news"
-CLASSES = ("HARD_VETO", "EARNINGS", "MATERIAL", "ROUTINE", "OTHER")
+CLASSES = ("HARD_VETO", "CATALYST_NEG", "CATALYST_POS", "EARNINGS", "MATERIAL", "ROUTINE", "OTHER")
 
 RULES: list[tuple[str, str, float, str]] = [
     # (class, regex on lower-cased subject + text, sentiment, severity)
@@ -52,8 +52,9 @@ RULES: list[tuple[str, str, float, str]] = [
     ("EARNINGS", r"financial result|quarterly result|audited result|unaudited result|results for the (quarter|year)",
      0.0, "MEDIUM"),
     ("MATERIAL", r"warning letter|import alert|form 483|plant.{0,30}(shut|fire|closure|accident)|fire at|"
-                 r"credit rating.{0,40}downgrad|downgrad|penalty|adverse|litigation|strike|lock.?out",
-     -0.6, "HIGH"),
+                 r"credit rating.{0,40}downgrad|downgrad|penalty|adverse|litigation|strike|lock.?out|"
+                 r"cancell?ation of (the )?(order|contract|lo[ai])|termination of (the )?(contract|agreement|order)|"
+                 r"loss of (the )?(order|contract)|not (been )?(awarded|selected)|short.?clos", -0.6, "HIGH"),
     ("MATERIAL", r"bags? .{0,20}order|order (win|received|worth)|receipt of order|award(ed|s)? .{0,30}(contract|order)|"
                  r"letter of (award|intent)|usfda.{0,30}(approv|nod)|final approval|eir\b|credit rating.{0,40}upgrad|"
                  r"upgrad", 0.6, "MEDIUM"),
@@ -68,9 +69,15 @@ def _log(m: str) -> None:
 
 
 def classify(text: str) -> tuple[str, float, str]:
+    """(class, sentiment, severity). MATERIAL filings with a clear direction become
+    CATALYST_POS / CATALYST_NEG."""
     t = text.lower()
     for cls, pat, sent, sev in RULES:
         if re.search(pat, t):
+            if cls == "MATERIAL" and sent > 0:
+                cls = "CATALYST_POS"
+            elif cls == "MATERIAL" and sent < 0:
+                cls = "CATALYST_NEG"
             return cls, sent, sev
     return "OTHER", 0.0, "LOW"
 
@@ -142,6 +149,42 @@ def rows_from_feed(items: list[dict], feed: str, tmap: dict[str, str], now: pd.T
     return pd.DataFrame(rows)
 
 
+def rows_from_api(items: list[dict], tickers: set[str], now: pd.Timestamp) -> pd.DataFrame:
+    """NSE announcements API rows (symbol given directly; seq_id for de-duplication; the
+    exchange dissemination time is the timestamp)."""
+    rows = []
+    for it in items:
+        tk = f"{str(it.get('symbol', '')).strip()}.NS"
+        if tk not in tickers:
+            continue
+        pub = _parse_time(it.get("exchdisstime") or it.get("an_dt") or "") or now
+        subj, body = str(it.get("desc") or ""), str(it.get("attchmntText") or "")
+        cls, sent, sev = classify(subj + " | " + body)
+        rows.append({"id": f"nse{it.get('seq_id') or hashlib.sha1((tk + subj + str(pub)).encode()).hexdigest()[:12]}",
+                     "ticker": tk, "feed": "api", "published_at_ist": pub, "ingested_at_ist": now,
+                     "session": session_for(pub), "event_class": cls, "sentiment": sent, "severity": sev,
+                     "summary": re.sub(r"\s+", " ", f"{subj}: {body}")[:240], "link": it.get("attchmntFile") or "",
+                     "text": (subj + " | " + body)[:600]})
+    return pd.DataFrame(rows)
+
+
+def backfill(tickers: list[str], start: str = "2023-01-01", end: str | None = None) -> None:
+    """Weekly windows of the announcements API (cached; resumable). Rules only, so a historical
+    event study has no language-model look-ahead."""
+    from .nseapi import Client, announcements
+    c = Client()
+    now = pd.Timestamp.now("Asia/Kolkata").tz_localize(None).floor("s")
+    tset = set(tickers)
+    end_ts = pd.Timestamp(end) if end else now.normalize()
+    weeks = pd.date_range(pd.Timestamp(start), end_ts, freq="7D")
+    for i, a in enumerate(weeks, 1):
+        b = min(a + pd.Timedelta(days=6), end_ts)
+        df = rows_from_api(announcements(c, a, b, cache=b < now.normalize() - pd.Timedelta(days=2)), tset, now)
+        n = append(df)
+        if i % 10 == 0 or i == len(weeks):
+            _log(f"backfill {i}/{len(weeks)} to {b.date()}: +{n}")
+
+
 def ledger() -> pd.DataFrame:
     files = sorted(OUT.glob("ledger_*.csv"))
     if not files:
@@ -202,7 +245,7 @@ def guardrails(tickers, w_prev: dict, day: pd.Timestamp, lookback: int = 10) -> 
         g = g.sort_values("published_at_ist")
         veto = g[g["event_class"] == "HARD_VETO"]
         last5 = g[pd.to_datetime(g["session"]) >= day - pd.offsets.BDay(5)]
-        neg = last5[(last5["severity"] == "HIGH") & (last5["sentiment"] < -0.5)]
+        neg = last5[(last5["event_class"] == "CATALYST_NEG") | ((last5["severity"] == "HIGH") & (last5["sentiment"] < -0.5))]
         if len(veto):
             caps[t] = 0.0
             flags[t] = f"HARD_VETO: {veto['summary'].iloc[-1][:90]}"
@@ -211,7 +254,7 @@ def guardrails(tickers, w_prev: dict, day: pd.Timestamp, lookback: int = 10) -> 
             mult[t] = 0.5
             flags[t] = f"Negative filing: {neg['summary'].iloc[-1][:90]}"
         else:
-            mat = g[g["event_class"].isin(["EARNINGS", "MATERIAL"])]
+            mat = g[g["event_class"].isin(["EARNINGS", "MATERIAL", "CATALYST_POS"])]
             if len(mat):
                 flags[t] = f"{mat['event_class'].iloc[-1]}: {mat['summary'].iloc[-1][:90]}"
     return caps, mult, flags
@@ -222,7 +265,20 @@ def collect(tickers: list[str]) -> str:
     now = pd.Timestamp.now("Asia/Kolkata").tz_localize(None).floor("s")
     tmap = ticker_map(tickers, equity_list())
     added, notes = 0, []
-    for feed in ("Online_announcements", "Corporate_action"):
+    try:
+        from .nseapi import Client, latest_announcements
+        items = latest_announcements(Client())
+    except Exception as e:                   # noqa: BLE001
+        items, notes = [], [f"API: {e}"]
+    feeds = ["Corporate_action"]
+    if items:
+        df = rows_from_api(items, set(tickers), now)
+        n = append(df)
+        added += n
+        notes.append(f"API: {len(items)} items, {len(df)} for our stocks, {n} new")
+    else:
+        feeds = ["Online_announcements", "Corporate_action"]       # fall back to RSS
+    for feed in feeds:
         items = rss(feed)
         if items is None:
             notes.append(f"{feed}: not reachable")
@@ -234,6 +290,42 @@ def collect(tickers: list[str]) -> str:
     msg = f"{now}: " + "; ".join(notes)
     _log(msg)
     return msg
+
+
+def event_study(close: pd.DataFrame) -> str:
+    from .deals import event_study as es
+    led = ledger()
+    led = led[led["ticker"].isin(close.columns)]
+    L = ["# Company filings: what happened after them", "",
+         "Returns vs the equal-weight universe. 'Reaction' = the session the filing could first act on; "
+         "'drift' = from that session's close onward (what a next-day trade could still catch).", ""]
+    for cls in ("HARD_VETO", "CATALYST_NEG", "CATALYST_POS", "EARNINGS"):
+        ev = led[led["event_class"] == cls][["session", "ticker"]].rename(columns={"session": "date"})
+        ev["date"] = pd.to_datetime(ev["date"])
+        ev = ev.drop_duplicates()
+        prev = ev.assign(date=ev["date"] - pd.offsets.BDay(1))
+        prev = prev[prev["date"].isin(close.index)]
+        react = es(prev, close, horizons=(1,))
+        ev = ev[ev["date"].isin(close.index)]
+        drift = es(ev, close, horizons=(5, 15, 40))
+        L += [f"## {cls} ({len(ev)} events)", "",
+              f"Reaction day: {react['mean vs universe'].iloc[0]:+.2%} (t {react['t'].iloc[0]:.1f}).", "",
+              drift.to_markdown(index=False, floatfmt=".4f"), ""]
+    return "\n".join(L)
+
+
+def cmd_backfill(args) -> None:
+    from .universes import get_universe
+    backfill(list(get_universe("india_wide").tickers), args.start, args.end)
+
+
+def cmd_study(args) -> None:
+    from .forecast_cli import load_daily
+    data, _, _, _ = load_daily("india_wide")
+    text = event_study(data.close)
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "event_study.md").write_text(text)
+    print(text)
 
 
 def cmd_collect(args) -> None:
@@ -259,6 +351,12 @@ def cmd_report(args) -> None:
 def add_commands(sub) -> None:
     c = sub.add_parser("news-collect", help="poll NSE's official announcement and corporate-action RSS feeds")
     c.set_defaults(func=cmd_collect)
+    b = sub.add_parser("news-backfill", help="historical NSE announcements for the event study (server)")
+    b.add_argument("--start", default="2023-01-01")
+    b.add_argument("--end", default=None)
+    b.set_defaults(func=cmd_backfill)
+    e = sub.add_parser("news-study", help="returns after each class of filing")
+    e.set_defaults(func=cmd_study)
     r = sub.add_parser("news-report", help="today's material filings; logs the forward news features")
     r.add_argument("--date", default=None)
     r.set_defaults(func=cmd_report)

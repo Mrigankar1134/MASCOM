@@ -220,6 +220,17 @@ def build_sheet(capital: float | None = None, force: bool = False, variant: str 
     # News and exclusions
     w_prev = {t: p["qty"] * float(px.get(t, 0)) / nav for t, p in positions.items()} if nav > 0 else {}
     caps, mult, flags = news.guardrails(set(eligible) | set(positions), w_prev, day)
+    try:                                         # institutional block-sale overhang: no adding for 15 sessions
+        from .deals import live_caps
+        from .fundamentals_pit import shares_panel, split_factor_panel
+        tk = list(c.columns)
+        dcaps, dflags = live_caps(set(eligible) | set(positions), w_prev, day, c, shares_panel(tk, c.index),
+                                  k=split_factor_panel(tk, c.index))
+        for t, v in dcaps.items():
+            caps[t] = min(caps.get(t, 1.0), v)
+            flags[t] = (flags.get(t, "") + " " + dflags[t]).strip()
+    except Exception as e:                       # noqa: BLE001 - no deal data yet: the check is skipped
+        _log(f"deal overhang check skipped: {e}")
     exclude = set(chk["missing"]) | set(chk["mismatch"]) | set(chk["bands"]) | set((chk["surveillance"] or {}))
     for t in chk["bands"]:
         flags[t] = (flags.get(t, "") + f" {chk['bands'][t]:.0f}% price band").strip()

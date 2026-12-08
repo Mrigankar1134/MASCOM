@@ -557,6 +557,7 @@ def cmd_snapshot(args) -> None:
     rows = build(bars, [today], partial_day=today, upto_k=k)
     model = _model_for(bars, today)
     pred = model.predict(rows)
+    pred["has_filing"] = pred["ticker"].map(_filings_today(today, now, set(pred["ticker"]))).fillna(False)
     _append(pred, today, "live")
     t = done[-1] + pd.Timedelta(minutes=5)
     print(f"# Snapshot {t:%H:%M} IST ({len(pred)} stocks; model trained to {model.trained_through})\n")
@@ -568,6 +569,20 @@ def cmd_snapshot(args) -> None:
     print(f"Next 60 minutes, most likely: {', '.join(r.ticker.replace('.NS', '') for r in top60.head(5).itertuples())}")
     _plan_timing(pred, rows)
     print(f"\nRecorded to {_ledger(today)}. Tracking only; not trade calls.")
+
+
+def _filings_today(day: pd.Timestamp, now: pd.Timestamp, tickers: set) -> pd.Series:
+    """Per stock: a material NSE filing (not routine) that can act on this session and was
+    published before now, so news-driven moves can be separated from the rest."""
+    try:
+        from .news import ledger
+        led = ledger()
+        led = led[(pd.to_datetime(led["session"]) == day) & (pd.to_datetime(led["published_at_ist"]) <= now)
+                  & ~led["event_class"].isin(["ROUTINE", "OTHER"])]
+        hit = set(led["ticker"])
+    except Exception:                      # noqa: BLE001
+        hit = set()
+    return pd.Series([t in hit for t in sorted(tickers)], index=sorted(tickers))
 
 
 def _plan_timing(pred: pd.DataFrame, rows: pd.DataFrame) -> None:

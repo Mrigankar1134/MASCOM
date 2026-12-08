@@ -1,0 +1,236 @@
+"""Point-in-time fundamentals from NSE's own filings: a slow quality-value score (docs/NEWS.md).
+
+    python -m quantmodel fund-collect --start 2015-01-01    # server: results XBRL + shareholding (hours; resumable)
+    python -m quantmodel fund-test                          # IC of the score; v3 blended 75/25 with it
+
+Each quarterly result is used from the session after NSE broadcast it (after 15:30 -> next
+session), never from the quarter's end date. One filing per quarter: consolidated if filed,
+else standalone. Measures, all from the quarterly statements:
+
+* earnings yield: trailing-four-quarter profit attributable to owners / market cap
+  (shares = paid-up capital / face value);
+* margin change: trailing-four-quarter net margin minus the same a year earlier;
+* profit growth: trailing-four-quarter profit vs a year earlier (capped at +/-100%);
+* promoter holding change over the last two shareholding filings (a rising or steady promoter
+  stake is the better sign; pledges are current-only and shown as a live flag).
+
+Not available from quarterly filings: equity (for ROE) and cash flow (for accruals). Those come
+from half-yearly and annual filings and are a later step.
+"""
+
+from __future__ import annotations
+
+import sys
+
+import numpy as np
+import pandas as pd
+
+from .data import CACHE_DIR, _atomic_csv
+
+DIR = CACHE_DIR / "nse" / "fundamentals"
+
+
+def _log(m: str) -> None:
+    print(f"[fund] {m}", file=sys.stderr, flush=True)
+
+
+def _facts(v: dict, bank: bool) -> dict:
+    g = lambda *ks: next((v[k] for k in ks if k in v), np.nan)  # noqa: E731
+    if bank:
+        revenue = g("InterestEarned", "RevenueFromOperations")
+        pat = g("ProfitLossAfterTaxesMinorityInterestAndShareOfProfitLossOfAssociates", "ProfitLossForThePeriod",
+                "ProfitLossFromOrdinaryActivitiesAfterTax")
+    else:
+        revenue = g("RevenueFromOperations", "Revenue")
+        pat_all = g("ProfitLossForPeriod", "ProfitLossForThePeriod")
+        nci = g("ProfitOrLossAttributableToNonControllingInterests")
+        pat = pat_all - (nci if np.isfinite(nci) else 0.0)
+        own = g("ProfitOrLossAttributableToOwnersOfParent")
+        pat = own if np.isfinite(own) else pat
+    paid, face = g("PaidUpValueOfEquityShareCapital"), g("FaceValueOfEquityShareCapital")
+    return {"revenue": revenue, "pat": pat, "shares": paid / face if face and face > 0 else np.nan}
+
+
+def collect(tickers: list[str], start: str = "2015-01-01") -> None:
+    from .nseapi import Client, results_list, shareholding, xbrl_values
+    c = Client()
+    DIR.mkdir(parents=True, exist_ok=True)
+    t0 = pd.Timestamp(start)
+    for i, t in enumerate(tickers, 1):
+        sym = t.removesuffix(".NS")
+        out = DIR / f"results_{sym}.csv"
+        lst = results_list(c, sym)
+        rows = []
+        for x in lst:
+            end = pd.to_datetime(x.get("toDate"), format="%d-%b-%Y", errors="coerce")
+            if pd.isna(end) or end < t0 or not x.get("xbrl") or x.get("period") != "Quarterly":
+                continue
+            rows.append({"end": end, "cons": x.get("consolidated") == "Consolidated", "bank": x.get("bank") in ("B", "Y"),
+                         "broadcast": pd.to_datetime(x.get("broadCastDate") or x.get("filingDate"),
+                                                     format="mixed", dayfirst=True, errors="coerce"),
+                         "xbrl": x["xbrl"], "cumulative": x.get("cumulative")})
+        if not rows:
+            _log(f"{i}/{len(tickers)} {sym}: no quarterly XBRL")
+            continue
+        df = pd.DataFrame(rows)
+        df = df[df["cumulative"] != "Cumulative"] if "cumulative" in df else df
+        df = df.sort_values(["end", "cons"], ascending=[True, False]).drop_duplicates("end")  # consolidated first
+        facts = []
+        for r in df.itertuples():
+            text = c.get(r.xbrl, kind="xbrl")
+            f = _facts(xbrl_values(text or ""), r.bank)
+            facts.append({"end": r.end, "broadcast": r.broadcast, "consolidated": r.cons, **f})
+        _atomic_csv(pd.DataFrame(facts), out)
+        shp = shareholding(c, sym)
+        if shp:
+            s = pd.DataFrame([{"date": pd.to_datetime(x.get("date"), format="%d-%b-%Y", errors="coerce"),
+                               "broadcast": pd.to_datetime(x.get("broadcastDate"), format="%d-%b-%Y %H:%M:%S",
+                                                           errors="coerce"),
+                               "promoter": pd.to_numeric(x.get("pr_and_prgrp"), errors="coerce")} for x in shp])
+            _atomic_csv(s.dropna(subset=["date"]).sort_values("date"), DIR / f"shp_{sym}.csv")
+        _log(f"{i}/{len(tickers)} {sym}: {len(facts)} quarters")
+
+
+def _available(ts: pd.Series) -> pd.Series:
+    """Session a filing can first be used: the broadcast day if before 15:30, else the next weekday."""
+    ts = pd.to_datetime(ts)
+    late = (ts.dt.hour * 60 + ts.dt.minute) > 15 * 60 + 30
+    d = ts.dt.normalize()
+    return (d + pd.offsets.BDay(1)).where(late | (d.dt.weekday >= 5), d)
+
+
+def _load(sym: str) -> pd.DataFrame | None:
+    p = DIR / f"results_{sym}.csv"
+    if not p.exists():
+        return None
+    df = pd.read_csv(p, parse_dates=["end", "broadcast"]).sort_values("end")
+    if df.empty:
+        return None
+    df["avail"] = _available(df["broadcast"].fillna(df["end"] + pd.Timedelta(days=60)))
+    # Yahoo prices are adjusted for later splits and bonuses; filings report the share count of
+    # their day. Express shares on today's basis: a jump of 40% or more between filings is a split
+    # or bonus, and every earlier count is scaled by it. `k` = adjusted / reported shares.
+    sh = df["shares"].ffill()
+    jump = (sh / sh.shift(1)).where(lambda r: (r >= 1.4) | (r <= 1 / 1.4), 1.0).fillna(1.0)
+    k = jump[::-1].cumprod()[::-1].shift(-1).fillna(1.0)
+    df["k"] = k
+    df["shares_adj"] = df["shares"] * k
+    df["pat4"] = df["pat"].rolling(4, min_periods=4).sum()
+    df["rev4"] = df["revenue"].rolling(4, min_periods=4).sum()
+    df["margin4"] = df["pat4"] / df["rev4"]
+    df["margin_chg"] = df["margin4"] - df["margin4"].shift(4)
+    df["growth"] = (df["pat4"] / df["pat4"].shift(4).abs() - 1).clip(-1, 1)
+    return df
+
+
+def _asof(df: pd.DataFrame, col: str, dates: pd.DatetimeIndex) -> pd.Series:
+    s = df.dropna(subset=[col]).sort_values("avail").drop_duplicates("avail", keep="last").set_index("avail")[col]
+    return s.reindex(dates.union(s.index)).ffill().reindex(dates)
+
+
+def shares_panel(tickers: list[str], dates: pd.DatetimeIndex) -> pd.DataFrame | None:
+    cols = {}
+    for t in tickers:
+        df = _load(t.removesuffix(".NS"))
+        if df is not None:
+            cols[t] = _asof(df, "shares_adj", dates)
+    return pd.DataFrame(cols) if cols else None
+
+
+def split_factor_panel(tickers: list[str], dates: pd.DatetimeIndex) -> pd.DataFrame | None:
+    """k = raw price / Yahoo-adjusted price implied by later splits and bonuses (1 when none)."""
+    cols = {}
+    for t in tickers:
+        df = _load(t.removesuffix(".NS"))
+        if df is not None:
+            cols[t] = _asof(df, "k", dates)
+    return pd.DataFrame(cols).fillna(1.0) if cols else None
+
+
+def panels(tickers: list[str], dates: pd.DatetimeIndex, close: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    out = {k: {} for k in ("earnings_yield", "margin_chg", "growth", "promoter_chg")}
+    for t in tickers:
+        sym = t.removesuffix(".NS")
+        df = _load(sym)
+        if df is not None:
+            pat4, sh = _asof(df, "pat4", dates), _asof(df, "shares_adj", dates)
+            out["earnings_yield"][t] = pat4 / (sh * close[t].reindex(dates))
+            out["margin_chg"][t] = _asof(df, "margin_chg", dates)
+            out["growth"][t] = _asof(df, "growth", dates)
+        p = DIR / f"shp_{sym}.csv"
+        if p.exists():
+            s = pd.read_csv(p, parse_dates=["date", "broadcast"]).sort_values("date")
+            s["avail"] = _available(s["broadcast"].fillna(s["date"] + pd.Timedelta(days=21)))
+            s["promoter_chg"] = s["promoter"].diff()
+            out["promoter_chg"][t] = _asof(s, "promoter_chg", dates)
+    return {k: pd.DataFrame(v).reindex(columns=tickers) for k, v in out.items()}
+
+
+def quality_value(tickers, dates, close) -> pd.DataFrame:
+    """Equal-weight average of cross-sectional z-scores (ranks mapped to normal); NaN-safe."""
+    from scipy.stats import norm
+    pn = panels(tickers, dates, close)
+    zs = []
+    for k, df in pn.items():
+        r = df.rank(axis=1, pct=True)
+        n = df.notna().sum(axis=1)
+        z = pd.DataFrame(norm.ppf(((r * n.values[:, None]) - 0.5).div(n, axis=0).clip(0.001, 0.999)),
+                         index=df.index, columns=df.columns)
+        zs.append(z.where(df.notna()))
+    stack = np.stack([z.to_numpy() for z in zs])
+    with np.errstate(invalid="ignore"):
+        m = np.nanmean(stack, axis=0)
+    cnt = np.sum(np.isfinite(stack), axis=0)
+    return pd.DataFrame(np.where(cnt >= 2, m, np.nan), index=dates, columns=tickers)
+
+
+def cmd_collect(args) -> None:
+    from .universes import get_universe
+    collect(list(get_universe("india_wide").tickers), args.start)
+
+
+def cmd_test(args) -> None:
+    from scipy.stats import norm
+
+    from . import forecast as F
+    from .audit import selection
+    from .forecast_cli import load_daily
+    from .upgrades import OUT, _size_neutral
+    data, _, _, _ = load_daily("india_wide")
+    lines = ["# Point-in-time quality-value score: test against v3", ""]
+    for key in ("3m", "1m"):
+        hz = F.HORIZONS[key]
+        oos = pd.read_pickle(OUT / f"oos_{key}_v3.pkl")
+        dates = pd.DatetimeIndex(sorted(set(oos.index.get_level_values(0))))
+        qv = quality_value(list(data.close.columns), dates, data.close)
+        q = qv.stack().rename("qv")
+        o = oos.join(q, how="left")
+        o = o[o.index.get_level_values(0) >= pd.Timestamp(args.start)]
+        has = o["qv"].notna().groupby(level=0).mean()
+        o = o[o.index.get_level_values(0).isin(has[has > 0.6].index)]
+        zp = o.groupby(level=0)["p_beat_raw"].transform(lambda s: norm.ppf(s.rank(pct=True).clip(0.005, 0.995)))
+        zq = o.groupby(level=0)["qv"].transform(lambda s: (s - s.mean()) / s.std())
+        variants = {"v3 alone": zp, "quality-value alone": zq.fillna(0),
+                    "0.75 v3 + 0.25 quality-value": 0.75 * zp + 0.25 * zq.fillna(0)}
+        lines += [f"## {hz.label} ({o.index.get_level_values(0).min().date()} onward, "
+                  f"{o.index.get_level_values(0).nunique()} dates)", "",
+                  "| Score | IC (t) | Top fifth vs average (t) | Size-neutral (t) |", "|---|---|---|---|"]
+        for name, sc in variants.items():
+            x = o.assign(p_beat_raw=sc)
+            m = selection(x, hz, 0.004)
+            sn = selection(_size_neutral(x), hz, 0.004)
+            lines.append(f"| {name} | {m['ic']:+.3f} ({m['ic_t']:.1f}) | {m['top_vs_avg']:+.2%} ({m['top_vs_avg_t']:.1f}) | "
+                         f"{sn['top_vs_avg']:+.2%} ({sn['top_vs_avg_t']:.1f}) |")
+        lines.append("")
+    text = "\n".join(lines)
+    (OUT / "fund_test.md").write_text(text)
+    print(text)
+
+
+def add_commands(sub) -> None:
+    c = sub.add_parser("fund-collect", help="NSE quarterly results (XBRL) and shareholding, point in time (server)")
+    c.add_argument("--start", default="2015-01-01")
+    c.set_defaults(func=cmd_collect)
+    t = sub.add_parser("fund-test", help="test the quality-value score and the 75/25 blend with v3")
+    t.add_argument("--start", default="2017-01-01")
+    t.set_defaults(func=cmd_test)

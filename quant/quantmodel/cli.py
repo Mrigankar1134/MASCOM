@@ -359,6 +359,10 @@ def main(argv: list[str] | None = None) -> None:
     add_sheet(sub)
     from .news import add_commands as add_news
     add_news(sub)
+    from .deals import add_commands as add_deals
+    add_deals(sub)
+    from .fundamentals_pit import add_commands as add_fund
+    add_fund(sub)
 
     args = p.parse_args(argv)
     args.func(args)

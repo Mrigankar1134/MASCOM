@@ -10,9 +10,11 @@ def test_classify_rules():
     assert N.classify("Copy of Newspaper Publication")[0] == "ROUTINE"
     assert N.classify("Financial Results for the quarter ended September 30, 2026")[0] == "EARNINGS"
     cls, sent, _ = N.classify("Company bags order worth Rs 500 crore")
-    assert cls == "MATERIAL" and sent > 0
+    assert cls == "CATALYST_POS" and sent > 0
     cls, sent, sev = N.classify("Receipt of warning letter from USFDA")
-    assert cls == "MATERIAL" and sent < 0 and sev == "HIGH"
+    assert cls == "CATALYST_NEG" and sent < 0 and sev == "HIGH"
+    assert N.classify("Cancellation of order by the customer")[0] == "CATALYST_NEG"
+    assert N.classify("Scheme of amalgamation")[0] == "MATERIAL"
     assert N.classify("General update")[0] == "OTHER"
 
 
@@ -34,3 +36,19 @@ def test_feed_rows_map_to_tickers():
     assert list(df["ticker"]) == ["SAIL.NS", "TCS.NS"]
     assert df.set_index("ticker").loc["TCS.NS", "event_class"] == "HARD_VETO"
     assert df.set_index("ticker").loc["TCS.NS", "session"] == pd.Timestamp("2026-12-10")
+
+
+def test_api_rows_use_symbol_and_seq_id():
+    items = [{"symbol": "SAIL", "desc": "Credit Rating", "attchmntText": "Rating downgraded by CRISIL",
+              "exchdisstime": "09-Dec-2026 12:00:00", "seq_id": "123", "attchmntFile": "f"},
+             {"symbol": "XYZ", "desc": "Order win", "attchmntText": "", "exchdisstime": "09-Dec-2026 12:00:00", "seq_id": "9"}]
+    df = N.rows_from_api(items, {"SAIL.NS"}, pd.Timestamp("2026-12-09 13:00"))
+    assert len(df) == 1 and df["id"].iloc[0] == "nse123" and df["event_class"].iloc[0] == "CATALYST_NEG"
+
+
+def test_deal_client_types():
+    from quantmodel.deals import client_type
+    assert client_type("SBI MUTUAL FUND", "Steel Authority of India Limited") == "institution"
+    assert client_type("GRAVITON RESEARCH CAPITAL LLP", "Adani Power Limited") == "prop"
+    assert client_type("ADANI PROPERTIES PRIVATE LIMITED", "Adani Power Limited") == "promoter"
+    assert client_type("RAMESH KUMAR", "Adani Power Limited") == "other"

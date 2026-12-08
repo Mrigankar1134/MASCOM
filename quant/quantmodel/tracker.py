@@ -491,6 +491,15 @@ def report_all() -> str:
 # --------------------------------------------------------------------------- #
 
 def _live_bars(source: str) -> dict:
+    if source == "combined":
+        from . import livefeed
+        live, stats = livefeed.today_bars(I.universe() + [I.INDEX])
+        msg = livefeed.describe(stats)
+        print(msg + "\n")
+        _log_sources(stats)
+        if live["close"].empty:
+            raise SystemExit("No bars today: the market is closed.")
+        return I.merge_into_store(live)
     if source == "upstox":
         from .upstox import today_bars
     elif source == "fyers":
@@ -501,6 +510,14 @@ def _live_bars(source: str) -> dict:
     if live["close"].empty:
         raise SystemExit("No bars today: the market is closed.")
     return I.merge_into_store(live)
+
+
+def _log_sources(stats: dict) -> None:
+    now = pd.Timestamp.now("Asia/Kolkata").tz_localize(None)
+    OUT.mkdir(parents=True, exist_ok=True)
+    path = OUT / f"sources_{now.date()}.csv"
+    row = pd.DataFrame([{"time": now.strftime("%H:%M:%S"), **stats}])
+    row.to_csv(path, mode="a", header=not path.exists(), index=False)
 
 
 def cmd_train(args) -> None:
@@ -603,11 +620,11 @@ def add_commands(sub) -> None:
     t = sub.add_parser("track-train", help="fit the intraday tracker on recent sessions (morning)")
     t.set_defaults(func=cmd_train)
     s = sub.add_parser("track-snapshot", help="predict now (60 min and to the close) and record it")
-    s.add_argument("--source", choices=["upstox", "fyers", "yahoo"], default="upstox")
+    s.add_argument("--source", choices=["upstox", "fyers", "combined", "yahoo"], default="upstox")
     s.set_defaults(func=cmd_snapshot)
     r = sub.add_parser("track-report", help="recorded predictions vs what happened")
     r.add_argument("--date", default=None)
-    r.add_argument("--source", choices=["upstox", "fyers", "yahoo"], default="upstox")
+    r.add_argument("--source", choices=["upstox", "fyers", "combined", "yahoo"], default="upstox")
     r.add_argument("--all", action="store_true", help="summary across every compared session")
     r.set_defaults(func=cmd_report)
     p = sub.add_parser("track-replay", help="replay a past session snapshot by snapshot, then compare")

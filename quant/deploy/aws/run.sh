@@ -48,8 +48,8 @@ case "$JOB" in
   forecast-test) run forecast-test --universe india ;;
   audit)         run audit --universe india ;;
   track-train)   run track-train ;;
-  track-snapshot) run track-snapshot --source upstox ;;
-  track-report)  run track-report --source upstox && run track-report --all ;;
+  track-snapshot) run track-snapshot --source combined ;;
+  track-report)  run track-report --source combined && run track-report --all ;;
   update)
     if [ -n "${QUANTMODEL_CODE_S3:-}" ]; then      # code delivered as a tarball in S3
       tmp=$(mktemp -d)
@@ -71,5 +71,20 @@ case "$JOB" in
   fyers-env)     fyers_env ;;
   fyers-url)     fyers_env; "$PY" -m quantmodel fyers-login --print-url ;;
   fyers-code)    "$PY" -m quantmodel fyers-login --code "${2:?redirect address}" >> "$LOG" 2>&1 && echo "Fyers connected for today." ;;
+  fyers-auto)
+    # Picks up today's Fyers login: you save the redirect address in SSM as
+    # /quantmodel/fyers/AUTH_REDIRECT (CloudShell, hidden input); cron runs this every minute.
+    "$PY" -c "from quantmodel.fyers import access_token; access_token()" >/dev/null 2>&1 && exit 0
+    P=$(aws ssm get-parameter --with-decryption --name /quantmodel/fyers/AUTH_REDIRECT \
+        --query '[Parameter.Value,Parameter.LastModifiedDate,Parameter.Version]' --output text 2>/dev/null) || exit 0
+    IFS=$'\t' read -r R MOD VER <<< "$P"
+    [ -n "${R:-}" ] && [ "$(date -d "$MOD" +%F 2>/dev/null)" = "$(date +%F)" ] || exit 0
+    DONE="$HOME/.quantmodel/fyers_auth_version"
+    [ "$(cat "$DONE" 2>/dev/null)" = "$VER" ] && exit 0
+    fyers_env
+    echo "=== $(date '+%F %T %Z') fyers-auto: exchanging login version $VER ===" >> "$LOG"
+    "$PY" -m quantmodel fyers-login --code "$R" >> "$LOG" 2>&1 && echo "Fyers connected for today." >> "$LOG"
+    echo "$VER" > "$DONE"
+    unset R ;;
   *) echo "unknown job $JOB" >&2; exit 2 ;;
 esac

@@ -10,8 +10,10 @@ PATH=/usr/local/bin:/usr/bin:/bin:/snap/bin
 */5 10-13               * * 1-5  quant  quantmodel-run scan
 0,5,10,15,20,25,30 14   * * 1-5  quant  quantmodel-run scan
 
-# Intraday tracker: train before the open, predict every 30 minutes (09:46-14:46),
+# Intraday tracker (Upstox + Fyers bars, cross-checked): train before the open, predict every 30 minutes (09:46-14:46),
 # compare predictions with what happened after the close.
+# Fyers: after you log in and save the redirect address to SSM, this picks it up within a minute.
+* 8-14 * * 1-5          quant  quantmodel-run fyers-auto
 5  9  * * 1-5           quant  quantmodel-run track-train
 46 9-14 * * 1-5         quant  quantmodel-run track-snapshot
 16 10-14 * * 1-5        quant  quantmodel-run track-snapshot

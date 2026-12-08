@@ -109,3 +109,29 @@ def test_lgbm_models_learn_a_planted_signal():
     for m in (F.LGBMResidModel("huber"), F.LGBMResidModel("lambdarank")):
         p = m.fit(X, tgt * 0.02, tgt * 0.02, target=tgt).predict(X)
         assert p["p_beat_raw"].corr(X["a"], method="spearman") > 0.5
+
+
+def _bars(vals, idx, cols):
+    c = pd.DataFrame(vals, index=idx, columns=cols, dtype=float)
+    return {"open": c, "high": c, "low": c, "close": c, "volume": c * 0 + 100}
+
+
+def test_merge_sources_fills_and_flags():
+    from quantmodel.livefeed import merge_sources
+    idx = pd.date_range("2026-12-09 09:15", periods=3, freq="5min")
+    up = _bars([[100, 50], [101, np.nan], [102, 51]], idx, ["A", "B"])
+    fy = _bars([[100, 50], [101, 50.5], [103, 51]], idx, ["A", "B"])
+    out, st = merge_sources(up, fy)
+    assert out["close"].loc[idx[1], "B"] == 50.5            # gap filled from Fyers
+    assert out["close"].loc[idx[2], "A"] == 102             # Upstox kept where both exist
+    assert st["filled_from_fyers"] == 1 and st["close_mismatch"] == 1 and st["mismatch_stocks"] == "A"
+
+
+def test_merge_sources_falls_back_to_one_feed():
+    from quantmodel.livefeed import merge_sources
+    idx = pd.date_range("2026-12-09 09:15", periods=2, freq="5min")
+    up = _bars([[100], [101]], idx, ["A"])
+    out, st = merge_sources(up, None)
+    assert st["sources"] == "upstox only" and out is up
+    with pytest.raises(SystemExit):
+        merge_sources(None, None)

@@ -17,7 +17,9 @@ export function BarCell({ value, max, format, className }: BarCellProps) {
   const frac = Math.min(1, Math.abs(value) / (max || 1))
   const pos = value >= 0
   return (
-    <span className={cn('inline-flex items-center justify-end gap-2', className)}>
+    // A block-level flex row: an inline-flex box takes its baseline from the (empty) bar, which sets the
+    // number 2px above the plain numbers in the same table row.
+    <span className={cn('flex items-center justify-end gap-2', className)}>
       <span aria-hidden className="relative h-3.5 w-14 shrink-0">
         <span className="absolute inset-y-0 left-[calc(50%-0.5px)] w-px bg-line-strong" />
         <span

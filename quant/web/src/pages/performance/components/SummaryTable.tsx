@@ -135,6 +135,7 @@ export function SummaryTable({ perf }: { perf: Performance }) {
           stickyHeader={false}
           rowTone={(s) => (s.key === 'plan' ? 'accent' : undefined)}
           mobileCard={(s) => <MobileCard s={s} />}
+          mobileSort
           footer={
             <>
               Compound annual growth, {y0}–{y1}. Funds pay long-term tax at the end and an expense ratio. Sharpe, drawdown and

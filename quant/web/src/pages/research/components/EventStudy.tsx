@@ -11,7 +11,7 @@ const pct1 = (v: number) => fmtPct(v, { digits: 1 })
 /** Known classes keep their badge; anything else (the block-sale row) is a neutral badge that may wrap. */
 function ClassCell({ cls }: { cls: string }) {
   const known = cls in EVENT_CLASS_META
-  return <EventClassBadge cls={cls} className={known ? undefined : 'h-auto! min-h-5 max-w-[184px] whitespace-normal! py-0.5 leading-4'} />
+  return <EventClassBadge cls={cls} wrap={!known} className={known ? undefined : 'max-w-[184px]'} />
 }
 
 /** Two thin bars on one scale: this class against other stocks in the same windows. Both values are printed. */

@@ -103,7 +103,7 @@ export function Segmented<T extends string>({ options, value, onChange, ariaLabe
           key={o.value}
           value={o.value}
           className={cn(
-            'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xs font-medium text-fg-2',
+            'tap inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xs font-medium text-fg-2',
             'transition-colors duration-[120ms] ease-standard hover:text-fg-1',
             'data-[state=on]:bg-surface-1 data-[state=on]:text-fg-1 data-[state=on]:shadow-[0_0_0_1px_var(--line)]',
             size === 'sm' ? 'h-6 px-2 text-[12px] max-lg:h-8' : 'h-7 px-2.5 text-[13px] max-lg:h-9 max-lg:px-3',
@@ -151,7 +151,7 @@ export function ChipToggleGroup({ options, values, onChange, ariaLabel, minSelec
             title={locked ? 'At least one must stay selected' : undefined}
             onClick={() => toggle(o.value)}
             className={cn(
-              'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[12.5px] font-medium max-lg:h-9 max-lg:px-3',
+              'tap inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[12.5px] font-medium max-lg:h-9 max-lg:px-3',
               'transition-colors duration-[120ms] ease-standard',
               on
                 ? 'border-line bg-surface-2 text-fg-1 hover:border-line-strong'
@@ -212,7 +212,7 @@ export function SearchInput({ value, onChange, placeholder, ariaLabel, className
             onChange('')
             ref.current?.focus()
           }}
-          className="absolute right-1 inline-flex size-7 items-center justify-center rounded-xs text-fg-3 hover:text-fg-1"
+          className="tap absolute right-1 inline-flex size-7 items-center justify-center rounded-xs text-fg-3 hover:text-fg-1"
         >
           <X {...ICON} size={14} />
         </button>

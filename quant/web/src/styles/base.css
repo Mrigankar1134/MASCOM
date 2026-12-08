@@ -77,6 +77,19 @@
 }
 @utility tnum { font-variant-numeric: tabular-nums; }
 
+/* ---- Touch targets (plan 2.4: at least 40 x 40 on touch screens) ----
+   The drawn control keeps its size; on a touch device its tappable area grows to 40px each way.
+   Put `tap` on any control that is drawn smaller than that (chips, text links with an arrow, sort headers). */
+@utility tap {
+  &:not(.absolute):not(.fixed):not(.sticky) { position: relative; }
+  @media (pointer: coarse) {
+    &::after {
+      content: ""; position: absolute; left: 50%; top: 50%;
+      width: max(100%, 40px); height: max(100%, 40px); transform: translate(-50%, -50%);
+    }
+  }
+}
+
 /* ---- Surfaces ---- */
 @utility card {
   background: var(--surface-1);
@@ -142,8 +155,9 @@
 }
 
 /* Recharts chrome that cannot be set through props */
-.recharts-wrapper, .recharts-surface { outline: none; }
-.recharts-wrapper:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+/* The plot itself takes keyboard focus (arrow keys move the tooltip): it shows the same ring as any control. */
+.recharts-wrapper { outline: none; }
+.recharts-wrapper:focus-visible, .recharts-surface:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 .recharts-cartesian-axis-tick-value { font-family: var(--font-mono); font-size: 12px; fill: var(--fg-3); font-variant-numeric: tabular-nums; }
 
 @media (prefers-reduced-motion: reduce) {

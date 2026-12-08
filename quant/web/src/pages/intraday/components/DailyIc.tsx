@@ -5,7 +5,6 @@ import { toRows } from '@/lib/series'
 import type { TrackerCurrent, TrackerVariant } from '@/data/types'
 import { ChartCard, ChartLegend } from '@/components/charts'
 import { TimeSeriesChart } from '@/components/charts/recharts'
-import { useIsLg } from '@/lib/useMediaQuery'
 
 // The daily columns sit behind the average: a lighter tint of the muted mark keeps the line readable.
 const BAR = 'color-mix(in oklab, var(--chart-muted) 62%, transparent)'
@@ -15,9 +14,6 @@ export function DailyIc({ current, cur }: { current: TrackerCurrent; cur: Tracke
   const dates = current.dates ?? []
   const ic = current.ic ?? []
   const roll = current.ic_roll20 ?? []
-  // On a narrow plot the mean label would sit on the line itself; the caption names it instead.
-  const desktop = useIsLg()
-
   const rows = useMemo(() => toRows(dates, { ic, roll }), [dates, ic, roll])
   // Tight tenths around the daily values, so the 20-day line is not flattened by an over-wide axis.
   const axis = useMemo(() => {
@@ -80,7 +76,8 @@ export function DailyIc({ current, cur }: { current: TrackerCurrent; cur: Tracke
         yTicks={axis?.ticks}
         yFormat={(v) => fmtNum(v, 1)}
         tooltipFormat={(v) => fmtSignedNum(v, 3)}
-        refLines={[{ y: 0 }, ...(cur ? [{ y: cur.ic, label: desktop ? `Mean ${fmtNum(cur.ic, 3)}` : undefined }] : [])]}
+        // On a narrow plot the mean label would sit on the line itself; the caption names it instead.
+        refLines={[{ y: 0 }, ...(cur ? [{ y: cur.ic, label: `Mean ${fmtNum(cur.ic, 3)}`, labelMinWidth: 640 }] : [])]}
       />
     </ChartCard>
   )

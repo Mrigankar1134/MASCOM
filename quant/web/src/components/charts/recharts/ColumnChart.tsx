@@ -22,12 +22,14 @@ export interface ColumnChartProps {
   xTicks?: (string | number)[]
   yDomain?: [number | 'auto', number | 'auto']
   yTicks?: number[]
+  /** Fixed width of the y axis in px (default: fit the tick labels). Give charts that share an x axis the same width so their columns line up. */
+  yAxisWidth?: number
   refLines?: { y: number; label?: string; tone?: 'neutral' | 'warn' }[]
   /** Direct labels on the last column and on the highest and lowest only (never on every column). */
   labelLastAndExtremes?: boolean
   /** Category drawn at 55% opacity (e.g. a month still in progress). */
   highlightX?: string
-  /** Label printed above the highlighted column instead of its value. */
+  /** A tag for the highlighted column, drawn in the top margin with a leader line down to it. */
   highlightLabel?: string
   tooltipFormat?: (v: number) => string
   tooltipLabelFormat?: (x: string) => string
@@ -38,13 +40,20 @@ export interface ColumnChartProps {
   hideXAxis?: boolean
 }
 
+const TICK_FONT = '12px "JetBrains Mono Variable", ui-monospace, monospace'
+const TICK_GAP = 14
+/** Top margin that holds the highlight tag (20px tag + air), in place of the usual 8px. */
+const TAG_ROOM = 30
+/** Room the y axis and the right margin take from the plot (an estimate; ticks only need to fit). */
+const Y_AXIS_ROOM = 60
+
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
 interface ShapeProps { x?: number; y?: number; width?: number; height?: number; fill?: string; payload?: ColumnRow }
 
 /** Columns ≤ 24px with a 4px rounded data-end; stacked segments are separated by a 2px surface gap. */
 export function ColumnChart({
-  data, xKey, series, stacked = false, yFormat, xFormat, xTicks, yDomain, yTicks, refLines = [],
+  data, xKey, series, stacked = false, yFormat, xFormat, xTicks, yDomain, yTicks, yAxisWidth, refLines = [],
   labelLastAndExtremes = false, highlightX, highlightLabel, tooltipFormat, tooltipLabelFormat, tooltipFooter,
   height = 280, hideXAxis = false,
 }: ColumnChartProps) {
@@ -83,7 +92,20 @@ export function ColumnChart({
     return { domain: [t[0], t[t.length - 1]], ticks: t }
   }, [yDomain, yTicks, stacked, totals, data, series])
 
+  // Default x ticks: as many as fit, counted back from the last column so the latest one is always
+  // labelled and its neighbour is never the one that goes missing.
+  const autoTicks = useMemo(() => {
+    if (xTicks || hideXAxis || data.length === 0 || width === 0) return undefined
+    const text = (row: ColumnRow) => (xFormat ? xFormat(String(row[xKey])) : String(row[xKey]))
+    const widest = Math.max(...data.map((row) => measureText(text(row), TICK_FONT)))
+    const plot = Math.max(1, width - Y_AXIS_ROOM)
+    const step = Math.max(1, Math.ceil(((widest + TICK_GAP) * data.length) / plot))
+    const last = data.length - 1
+    return data.filter((_, i) => (last - i) % step === 0).map((row) => row[xKey] as string | number)
+  }, [xTicks, hideXAxis, data, width, xFormat, xKey])
+
   const highlightIndex = highlightX !== undefined ? data.findIndex((r) => String(r[xKey]) === highlightX) : -1
+  const tagRoom = Boolean(highlightLabel) && highlightIndex >= 0
   const tooltipSeries: TooltipSeries[] = series.map((s) => ({ ...s, shape: 'rect' as const }))
   const valueFormat = tooltipFormat ?? yFormat
   const topKey = series[series.length - 1]?.key
@@ -117,16 +139,17 @@ export function ColumnChart({
   return (
     <div ref={ref} className="w-full" style={{ height }}>
       {width > 0 && data.length > 0 ? (
-        <BarChart width={width} height={height} data={data} margin={chartMargin(12)} barCategoryGap="18%">
+        <BarChart width={width} height={height} data={data} margin={{ ...chartMargin(12), top: tagRoom ? TAG_ROOM : 8 }} barCategoryGap="18%">
           <CartesianGrid {...GRID_PROPS} />
           <XAxis
             {...X_AXIS_PROPS}
             dataKey={xKey}
             hide={hideXAxis}
             tickFormatter={(v: string | number) => (xFormat ? xFormat(String(v)) : String(v))}
-            {...(xTicks ? { ticks: xTicks, interval: 0 } : { interval: 'preserveStartEnd' as const, minTickGap: 12 })}
+            ticks={xTicks ?? autoTicks}
+            interval={0}
           />
-          <YAxis {...Y_AXIS_PROPS} domain={axis.domain} ticks={axis.ticks} tickFormatter={yFormat} tickCount={5} allowDecimals />
+          <YAxis {...Y_AXIS_PROPS} {...(yAxisWidth ? { width: yAxisWidth } : {})} domain={axis.domain} ticks={axis.ticks} tickFormatter={yFormat} tickCount={5} allowDecimals />
           {refLines.map((r, i) => (
             <ReferenceLine
               key={i} y={r.y} stroke={r.tone === 'warn' ? 'var(--warn)' : 'var(--chart-axis)'} strokeWidth={1}
@@ -172,12 +195,13 @@ export function ColumnChart({
                     const tw = measureText(text, '500 11.5px "Inter Variable", system-ui, sans-serif')
                     if (isHighlight) {
                       // An annotation tag: sits on its own small surface so it stays legible over neighbours.
+                      // It lives in the top margin (reserved when a tag is set), so it can never cover a neighbour.
                       const bw = tw + 12
                       const bx = Math.min(Math.max(cx - bw / 2, 4), width - bw - 4)
-                      const by = Math.max(2, y0 - 28)
+                      const by = 2
                       return (
                         <g>
-                          <path d={`M${cx} ${by + 20}V${y0 - 2}`} stroke="var(--line-strong)" strokeWidth={1} />
+                          {y0 - 2 > by + 20 ? <path d={`M${cx} ${by + 20}V${y0 - 2}`} stroke="var(--line-strong)" strokeWidth={1} /> : null}
                           <rect x={bx} y={by} width={bw} height={20} rx={4} fill="var(--surface-3)" stroke="var(--line)" />
                           <text x={bx + bw / 2} y={by + 10} textAnchor="middle" dominantBaseline="central" fontSize={11.5} fontWeight={500} fill="var(--fg-1)">
                             {text}

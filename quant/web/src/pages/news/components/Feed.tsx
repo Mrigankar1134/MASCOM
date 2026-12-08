@@ -52,7 +52,7 @@ function ClassChip({ cls, count, on, onToggle }: { cls: string; count: number; o
       aria-pressed={on}
       onClick={onToggle}
       className={cn(
-        'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border pl-2 pr-2.5 text-[12.5px] font-medium max-lg:h-9 max-lg:pl-2.5 max-lg:pr-3',
+        'tap inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border pl-2 pr-2.5 text-[12.5px] font-medium max-lg:h-9 max-lg:pl-2.5 max-lg:pr-3',
         'transition-colors duration-[120ms] ease-standard',
         on
           ? 'border-line bg-surface-2 text-fg-1 hover:border-line-strong'
@@ -115,7 +115,7 @@ function Summary({ item }: { item: FeedItem }) {
           aria-expanded={open}
           aria-controls={id}
           onClick={() => setOpen((o) => !o)}
-          className="mt-1 inline-flex h-6 items-center gap-0.5 rounded-xs text-[12.5px] font-medium text-fg-3 transition-colors duration-[120ms] ease-standard hover:text-fg-1 max-lg:h-8"
+          className="tap mt-1 inline-flex h-6 items-center gap-0.5 rounded-xs text-[12.5px] font-medium text-fg-3 transition-colors duration-[120ms] ease-standard hover:text-fg-1 max-lg:h-8"
         >
           {open ? 'Less' : 'More'}
           <ChevronDown {...ICON_SM} size={13} className={cn('transition-transform duration-[180ms] ease-standard', open && 'rotate-180')} />

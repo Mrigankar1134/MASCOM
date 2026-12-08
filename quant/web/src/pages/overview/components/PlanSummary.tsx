@@ -1,4 +1,4 @@
-import { fmtINR, fmtPct, fmtOrdinal } from '@/lib/format'
+import { fmtINR, fmtNum, fmtPct, fmtOrdinal } from '@/lib/format'
 import { countBy, sum } from '@/lib/stats'
 import { bare } from '@/lib/ticker'
 import { ACTION_ORDER } from '@/data/constants'
@@ -165,7 +165,7 @@ function buildChecks(plan: Plan): CheckRow[] {
       ? { label: 'Model stability', text: 'First run: nothing to compare yet', tone: 'neutral' }
       : {
           label: 'Model stability',
-          text: `${fmtPct(k.flips, { digits: 0 })} of the main coefficients changed sign; size ratio ${k.norm_ratio === null ? '—' : k.norm_ratio.toFixed(2)}`,
+          text: `${fmtPct(k.flips, { digits: 0 })} of the main coefficients changed sign; size ratio ${fmtNum(k.norm_ratio, 2)}`,
           tone: k.alert ? 'neg' : 'pos',
         },
   ]

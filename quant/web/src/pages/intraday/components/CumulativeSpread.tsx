@@ -83,10 +83,11 @@ export function CumulativeSpread({ current, costFloor }: { current: TrackerCurre
           { key: 'tmb', label: 'Spread', color: 'var(--accent)', emphasis: true },
         ]}
         yFormat={fmtAxisPct}
-        tooltipFormat={(v) => fmtPct(v, { digits: 2 })}
+        // The spread is a signed result; the cost line is a plain amount.
+        tooltipFormat={(v, key) => fmtPct(v, { digits: 2, signed: key === 'tmb' })}
         refLines={[{ y: 0 }]}
         endLabels
-        endLabelFormat={(v) => fmtPct(v)}
+        endLabelFormat={(v, key) => fmtPct(v, { signed: key === 'tmb' })}
       />
     </ChartCard>
   )

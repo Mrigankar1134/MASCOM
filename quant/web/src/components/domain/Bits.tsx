@@ -1,15 +1,36 @@
 import { cn } from '@/lib/cn'
-import { bare } from '@/lib/ticker'
+import { bare, parseFlag } from '@/lib/ticker'
 import { STRATEGY_META, sectorLabel } from '@/data/constants'
 import type { StrategyKey } from '@/data/types'
-import { Flag, ICON, ICON_SM, Info, Scale } from '@/components/ui/icons'
+import { Flag, ICON, ICON_SM, Info, OctagonAlert, Scale } from '@/components/ui/icons'
 import { Tooltip } from '@/components/ui/Tooltip'
+import { EventClassBadge } from './Badges'
+
+// ---------------------------------------------------------------- FlagMark
+export interface FlagMarkProps {
+  /** Event class from `parseFlag` (null = no class). */
+  cls: string | null
+  size?: number
+  className?: string
+}
+
+/**
+ * The small mark beside a flagged ticker. A hard veto (the one class that stops the plan adding)
+ * gets its own icon and hue; every other flag is the amber flag. Decorative: pair it with text.
+ */
+export function FlagMark({ cls, size = 13, className }: FlagMarkProps) {
+  return cls === 'HARD_VETO' ? (
+    <OctagonAlert {...ICON_SM} size={size} className={cn('shrink-0', className)} style={{ color: 'var(--e-veto)' }} />
+  ) : (
+    <Flag {...ICON_SM} size={size} className={cn('shrink-0 text-warn', className)} />
+  )
+}
 
 // ---------------------------------------------------------------- TickerCell
 export interface TickerCellProps {
   ticker: string
   sector?: string
-  /** Flag text; shows a flag icon with the text in a tooltip. */
+  /** The producer's flag string; parsed with `parseFlag`, shown as a mark with the class and text in a tooltip. */
   flag?: string
   /** Accent dot: the stock is in today's plan. */
   inPlan?: boolean
@@ -18,6 +39,7 @@ export interface TickerCellProps {
 
 /** Mono ticker (never with ".NS"), sector name as a sub-line, optional plan dot and flag. */
 export function TickerCell({ ticker, sector, flag, inPlan = false, className }: TickerCellProps) {
+  const info = flag && flag.trim() ? parseFlag(flag) : null
   return (
     <span className={cn('inline-flex min-w-0 flex-col justify-center', className)}>
       <span className="inline-flex items-center gap-1.5">
@@ -30,11 +52,18 @@ export function TickerCell({ ticker, sector, flag, inPlan = false, className }: 
             </span>
           </Tooltip>
         ) : null}
-        {flag ? (
-          <Tooltip content={flag}>
-            <span tabIndex={0} className="inline-flex rounded-xs text-warn">
-              <Flag {...ICON_SM} size={13} />
-              <span className="sr-only">Flag: {flag}</span>
+        {info ? (
+          <Tooltip
+            content={
+              <span className="flex flex-col items-start gap-1.5 py-0.5">
+                {info.cls ? <EventClassBadge cls={info.cls} /> : null}
+                <span>{info.text}</span>
+              </span>
+            }
+          >
+            <span tabIndex={0} className="inline-flex rounded-xs">
+              <FlagMark cls={info.cls} />
+              <span className="sr-only">Flag: {info.text}</span>
             </span>
           </Tooltip>
         ) : null}

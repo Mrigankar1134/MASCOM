@@ -2,52 +2,11 @@
 import type { ReactNode } from 'react'
 import { sortBy } from '@/lib/sort'
 import { sum } from '@/lib/stats'
-import { bare } from '@/lib/ticker'
+import { bare, readFlag, type FlagInfo } from '@/lib/ticker'
 import { ACTION_ORDER } from '@/data/constants'
 import type { Order, Plan } from '@/data/types'
 
-export interface FlagInfo {
-  /** Event class, or null when the text carries none we know. */
-  cls: string | null
-  text: string
-  /** The untouched producer string. */
-  raw: string
-}
-
-/** The producer cuts filing summaries at this many characters. */
-const SUMMARY_CUT = 90
-
-/**
- * Splits a plan flag into class and text (G13). Besides "CLASS: text" the producer also writes
- * "HARD_VETO, review before holding: …" and "Negative filing (flag only): …", and may append
- * "5% price band" or surveillance text. Anything else stays neutral.
- */
-export function readFlag(raw: string | null | undefined): FlagInfo | null {
-  if (!raw) return null
-  const s = raw.trim()
-  if (!s) return null
-  let cls: string | null = null
-  let text = s
-  const classed = /^(HARD_VETO|CATALYST_NEG|CATALYST_POS|EARNINGS|MATERIAL):\s*/.exec(s)
-  const veto = /^HARD_VETO\b[^:]*:\s*/.exec(s)
-  const negative = /^Negative filing\b[^:]*:\s*/i.exec(s)
-  if (classed) {
-    cls = classed[1]
-    text = s.slice(classed[0].length)
-  } else if (veto) {
-    cls = 'HARD_VETO'
-    text = s.slice(veto[0].length)
-  } else if (negative) {
-    cls = 'CATALYST_NEG'
-    text = s.slice(negative[0].length)
-  }
-  // A summary of exactly the cut length was cut mid-sentence: say so with an ellipsis.
-  // (Measured on the untrimmed string: the cut can end on a space.)
-  const prefix = s.length - text.length
-  const body = raw.trimStart().slice(prefix)
-  if (body.length === SUMMARY_CUT && !/[.!?]$/.test(text.trimEnd())) text = `${text.trimEnd()}…`
-  return { cls, text, raw: s }
-}
+export { readFlag, type FlagInfo }
 
 export interface BlotterRow {
   order: Order

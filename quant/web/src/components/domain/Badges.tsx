@@ -82,7 +82,12 @@ export function TierBadge({ tier, className }: TierBadgeProps) {
 }
 
 // ---------------------------------------------------------------- EventClassBadge
-export interface EventClassBadgeProps { cls: string; className?: string }
+export interface EventClassBadgeProps {
+  cls: string
+  /** Let a long label wrap (unknown classes carry free text from the data); default is one line. */
+  wrap?: boolean
+  className?: string
+}
 
 function titleCase(s: string): string {
   const t = s.replace(/_/g, ' ').toLowerCase()
@@ -90,15 +95,17 @@ function titleCase(s: string): string {
 }
 
 /** Filing class: its own icon and hue as a small mark, label in text ink. Unknown classes fall back to neutral. */
-export function EventClassBadge({ cls, className }: EventClassBadgeProps) {
+export function EventClassBadge({ cls, wrap = false, className }: EventClassBadgeProps) {
   const meta = (EVENT_CLASS_META as Record<string, (typeof EVENT_CLASS_META)[EventClass] | undefined>)[cls]
+  // `cn` does not merge utilities, so the overrides are marked important.
+  const wrapping = wrap ? 'h-auto! min-h-5 shrink! whitespace-normal! py-0.5 text-left leading-4' : undefined
   if (!meta) {
-    return <Badge tone="neutral" icon={<FileText {...ICON_SM} size={12} />} className={className}>{cls ? titleCase(cls) : 'Filing'}</Badge>
+    return <Badge tone="neutral" icon={<FileText {...ICON_SM} size={12} />} className={cn(wrapping, className)}>{cls ? titleCase(cls) : 'Filing'}</Badge>
   }
   const Icon = meta.icon
   return (
     <span
-      className={cn('inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm px-1.5 text-caption text-fg-1', className)}
+      className={cn('inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm px-1.5 text-caption text-fg-1', wrapping, className)}
       style={{ background: `color-mix(in oklab, ${meta.color} 14%, transparent)` }}
     >
       <Icon {...ICON_SM} size={12} style={{ color: meta.color }} className="shrink-0" />

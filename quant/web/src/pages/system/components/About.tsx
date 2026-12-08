@@ -46,11 +46,12 @@ export function ReadingScores({ universe, className }: { universe: Universe | un
           z is the same score in standard deviations from the average of those stocks, after size is taken out.
           {others !== null && others > 0 ? ` The other ${fmtInt(others)} stocks are tracked but cannot enter the plan.` : ''}
         </p>
-        <div className="flex shrink-0 items-center gap-2 text-[12px] leading-4 text-fg-3">
+        {/* On the narrowest phones the ten swatches share the row's width instead of pushing past it. */}
+        <div className="flex items-center gap-2 text-[12px] leading-4 text-fg-3">
           <span>Worst</span>
-          <span className="flex gap-1">
+          <span className="flex min-w-0 flex-1 gap-1 sm:flex-none">
             {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((t) => (
-              <TierBadge key={t} tier={t} className="w-[22px] sm:w-7" />
+              <TierBadge key={t} tier={t} className="w-auto! min-w-0 max-w-7 flex-1 sm:w-7! sm:flex-none" />
             ))}
           </span>
           <span>Best</span>

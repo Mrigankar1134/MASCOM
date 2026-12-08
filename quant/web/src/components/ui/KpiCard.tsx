@@ -26,8 +26,13 @@ export interface KpiCardProps {
 export function KpiCard({ label, value, sub, delta, tone, icon, caveat, spark, to, className }: KpiCardProps) {
   const body = (
     <>
-      <div className="flex items-start justify-between gap-2 max-sm:min-h-8">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      {/*
+        The head has a fixed height so the values of every card in a row share one baseline:
+        one line in a roomy card; in a narrow one (a phone's two-up grid, a crowded tablet row)
+        the caveat badge drops under the label and two lines are reserved whether or not it is there.
+      */}
+      <div className="flex min-h-[18px] items-start justify-between gap-2 @max-[13.75rem]:min-h-9">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @max-[13.75rem]:flex-col @max-[13.75rem]:flex-nowrap @max-[13.75rem]:items-start @max-[13.75rem]:gap-y-0.5">
           <span className="text-overline text-fg-3">{label}</span>
           {caveat ? <Badge tone="neutral" variant="outline" className="h-[18px] px-1 text-[10.5px]">{caveat}</Badge> : null}
         </div>
@@ -60,7 +65,7 @@ export function KpiCard({ label, value, sub, delta, tone, icon, caveat, spark, t
       ) : null}
     </>
   )
-  const cls = cn('card block h-full min-w-0 p-4 sm:p-5', className)
+  const cls = cn('card @container block h-full min-w-0 p-4 sm:p-5', className)
   if (to) {
     return (
       <Link to={to} className={cn(cls, 'group transition-colors duration-[120ms] ease-standard hover:border-line')}>

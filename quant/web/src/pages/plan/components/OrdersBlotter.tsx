@@ -3,9 +3,9 @@ import { DASH, fmtBand, fmtINR, fmtPct, fmtSignedInt, fmtSignedNum } from '@/lib
 import { max as maxOf } from '@/lib/stats'
 import { useElementSize } from '@/lib/useElementSize'
 import type { Plan } from '@/data/types'
-import { TierBadge } from '@/components/domain'
+import { FlagMark, TierBadge } from '@/components/domain'
 import { Callout, Card, DataTable, EmptyState, Segmented, type Column } from '@/components/ui'
-import { Check, ChevronRight, CircleDot, CirclePause, Flag, ICON, ICON_SM } from '@/components/ui/icons'
+import { Check, ChevronRight, CircleDot, CirclePause, ICON, ICON_SM } from '@/components/ui/icons'
 import { actionRank, noteAlert, plainNote, renderBold, totalsOf, type BlotterRow } from '../lib'
 import { ActionCell, DriverPair, StockCell, WeightCell } from './Cells'
 import { WhySheet } from './WhySheet'
@@ -32,9 +32,9 @@ function MobileCard({ row, max }: { row: BlotterRow; max: number }) {
           <ActionCell row={row} tooltip={false} />
           <span className="truncate font-mono text-[13px] font-medium text-fg-1">{row.ticker}</span>
           {row.flag ? (
-            <span className="inline-flex shrink-0 text-warn">
-              <Flag {...ICON_SM} size={13} />
-              <span className="sr-only">Flagged</span>
+            <span className="inline-flex shrink-0">
+              <FlagMark cls={row.flag.cls} />
+              <span className="sr-only">{row.flag.cls === 'HARD_VETO' ? 'Hard veto' : 'Flagged'}</span>
             </span>
           ) : null}
         </span>

@@ -5,7 +5,7 @@ import { ChartCard } from '@/components/charts'
 import { Badge, EmptyState } from '@/components/ui'
 
 // A local variant of HBarList: two measures per row (IC and the top-minus-bottom spread), each on
-// its own zero-based scale, with full-width labels that wrap instead of truncating. See NOTES.md.
+// its own zero-based scale, with full-width labels that wrap instead of truncating. Kept local: see README.md.
 
 function split(label: string): { text: string; current: boolean } {
   const current = /\(current\)/i.test(label)

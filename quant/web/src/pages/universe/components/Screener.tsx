@@ -39,7 +39,7 @@ function Dim({ children }: { children: string }) {
   return children === DASH ? <span className="text-fg-3">{DASH}</span> : <>{children}</>
 }
 
-function StockCard({ s, inPlan }: { s: Stock; inPlan: boolean }) {
+function StockCard({ s, inPlan, flag }: { s: Stock; inPlan: boolean; flag?: string }) {
   const stat = (label: string, value: React.ReactNode) => (
     <div className="min-w-0">
       <dt className="text-[11.5px] leading-4 text-fg-3">{label}</dt>
@@ -49,7 +49,7 @@ function StockCard({ s, inPlan }: { s: Stock; inPlan: boolean }) {
   return (
     <div className={cn('flex flex-col gap-2.5', !s.eligible && 'text-fg-2')}>
       <div className="flex items-start justify-between gap-3">
-        <TickerCell ticker={s.ticker} sector={s.sector} inPlan={inPlan} />
+        <TickerCell ticker={s.ticker} sector={s.sector} inPlan={inPlan} flag={flag} />
         <div className="flex shrink-0 items-center gap-2.5">
           <span className="text-right">
             <span className="text-mono block text-fg-1">{s.z === null ? DASH : `z ${fmtSignedNum(s.z, 2)}`}</span>
@@ -74,9 +74,11 @@ export interface ScreenerProps {
   stocks: Stock[]
   /** Bare tickers held after today's orders; null when plan.json is unavailable. */
   inPlan: Set<string> | null
+  /** Flags the sheet carries, by bare ticker; null when plan.json is unavailable. */
+  flags?: Map<string, string> | null
 }
 
-export function Screener({ stocks, inPlan }: ScreenerProps) {
+export function Screener({ stocks, inPlan, flags = null }: ScreenerProps) {
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
   const [view, setView] = useState<MobileView>('signal')
   const [sortKey, setSortKey] = useState<SortKey>('score')
@@ -89,6 +91,7 @@ export function Screener({ stocks, inPlan }: ScreenerProps) {
   const topCount = useMemo(() => stocks.filter((s) => s.tier !== null && s.tier >= TOP_TIER).length, [stocks])
   const rows = useMemo(() => applyFilters(stocks, filters, inPlan), [stocks, filters, inPlan])
   const held = (s: Stock) => inPlan?.has(bare(s.ticker)) ?? false
+  const flagOf = (s: Stock) => flags?.get(bare(s.ticker))
   const filtered = isFiltered(filters)
   const cards = !isMd && view === 'cards'
   const cardRows = useMemo(() => (cards ? sortStocks(rows, sortKey) : rows), [cards, rows, sortKey])
@@ -113,7 +116,8 @@ export function Screener({ stocks, inPlan }: ScreenerProps) {
       },
       stock: {
         id: 'stock', header: 'Stock', accessor: (s) => bare(s.ticker), sticky: true,
-        cell: (s) => <TickerCell ticker={s.ticker} sector={s.sector} inPlan={held(s)} className={isMd ? 'py-0.5' : 'max-w-[7rem] py-0.5'} />,
+        // The flag mark needs room: the narrow phone column sets leave it to the Cards view.
+        cell: (s) => <TickerCell ticker={s.ticker} sector={s.sector} inPlan={held(s)} flag={isMd ? flagOf(s) : undefined} className={isMd ? undefined : 'max-w-[7rem]'} />,
       },
       tier: {
         id: 'tier', header: 'Tier', headerTitle: 'Decile of the model score among the 100 most traded (10 = best)',
@@ -156,9 +160,9 @@ export function Screener({ stocks, inPlan }: ScreenerProps) {
           ? ['stock', 'tier', 'z', 'score', 'ret_1m', 'ret_3m', 'ret_1y', 'vol', 'price']
           : ['stock', 'tier', 'z', 'score', 'ret_1m', 'ret_3m', 'ret_1y', 'price'],
     )
-    // `held` reads inPlan only.
+    // `held` reads inPlan only, `flagOf` reads flags only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [width, isMd, view, inPlan])
+  }, [width, isMd, view, inPlan, flags])
 
   const empty = (
     <EmptyState
@@ -283,7 +287,7 @@ export function Screener({ stocks, inPlan }: ScreenerProps) {
             rows={cardRows}
             rowKey={(s) => s.ticker}
             caption="Universe: every tracked stock with its tier, score, returns, volatility, liquidity and price"
-            mobileCard={(s) => <StockCard s={s} inPlan={held(s)} />}
+            mobileCard={(s) => <StockCard s={s} inPlan={held(s)} flag={flagOf(s)} />}
             empty={empty}
             footer={footer}
           />

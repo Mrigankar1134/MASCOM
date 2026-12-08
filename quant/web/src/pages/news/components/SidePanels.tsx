@@ -176,7 +176,7 @@ export function ClassEffects({ vetoTotal, since }: { vetoTotal: number | null; s
         ) : null}
         <Link
           to="/research"
-          className="group mt-2 inline-flex items-center gap-1 rounded-xs text-small font-medium text-accent-fg hover:underline"
+          className="tap group mt-2 inline-flex items-center gap-1 rounded-xs text-small font-medium text-accent-fg hover:underline"
         >
           Event study
           <ArrowRight {...ICON_SM} className="transition-transform duration-[120ms] ease-standard group-hover:translate-x-0.5" />

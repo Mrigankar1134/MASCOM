@@ -1,12 +1,12 @@
 // News page helpers: feed items, summary parsing, day groups and monthly rows.
 // Nothing here invents data; it only reshapes what news.json and plan.json carry.
 import { dayKeyIST, fmtMonth, parseStamp } from '@/lib/dates'
+import { splitSummary } from '@/lib/text'
 import { bare } from '@/lib/ticker'
 import { EVENT_CLASS_ORDER } from '@/data/constants'
 import { hasPlan, type EventClass, type Filing, type MonthlyCounts, type News, type Order, type PlanFile } from '@/data/types'
 
-/** The producer keeps one line of at most this many characters per filing. */
-const SUMMARY_CAP = 240
+export { splitSummary }
 
 export interface FeedItem {
   id: string
@@ -20,27 +20,6 @@ export interface FeedItem {
   inPlan: boolean
   /** Lower-case text the search box matches against. */
   haystack: string
-}
-
-/**
- * NSE summaries come in two shapes: "Subject: text…" and "text… |SUBJECT: Subject-XBRL".
- * The subject becomes a headline; the text stays as written. A summary cut at the cap gets an ellipsis.
- */
-export function splitSummary(summary: string): { subject: string | null; body: string } {
-  const raw = summary.trim()
-  const cut = raw.length >= SUMMARY_CAP && !/[.!?]$/.test(raw)
-  const finish = (s: string) => (cut ? `${s.replace(/[\s,;:(]+$/, '')}…` : s)
-
-  const tail = /^(.*?)\s*\|\s*SUBJECT:\s*(.*)$/s.exec(raw)
-  if (tail) {
-    const body = tail[1].trim()
-    // A subject cut off by the cap is not worth showing ("Ge").
-    const subject = cut ? null : tail[2].replace(/-XBRL$/i, '').trim()
-    return { subject: subject || null, body: cut ? `${body}…` : body }
-  }
-  const head = /^([A-Z][^:|]{2,64}):\s+(.+)$/s.exec(raw)
-  if (head) return { subject: head[1].trim(), body: finish(head[2].trim()) }
-  return { subject: null, body: finish(raw) }
 }
 
 /** Bare tickers the plan would hold after today's orders. */

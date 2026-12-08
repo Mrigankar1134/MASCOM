@@ -5,7 +5,7 @@ import { Callout, DataBoundary, EmptyState, Page, Reveal, Section, Skeleton } fr
 import { ICON, Table2 } from '@/components/ui/icons'
 import { Screener } from './components/Screener'
 import { PlanByTier, TopTiersBySector } from './components/TopTiers'
-import { planTickers } from './lib'
+import { planFlags, planTickers } from './lib'
 
 function UniverseSkeleton() {
   return (
@@ -24,6 +24,7 @@ export default function UniversePage() {
   const u = readyOr(universe)
   const planFile = readyOr(plan)
   const inPlan = useMemo(() => planTickers(planFile), [planFile])
+  const flags = useMemo(() => planFlags(planFile), [planFile])
 
   return (
     <Page
@@ -57,7 +58,7 @@ export default function UniversePage() {
                 </Callout>
               ) : null}
               <Reveal>
-                <Screener stocks={data.stocks} inPlan={inPlan} />
+                <Screener stocks={data.stocks} inPlan={inPlan} flags={flags} />
               </Reveal>
               <Section
                 title="Where the top tiers sit"

@@ -73,7 +73,8 @@ export function Sheet({ trigger, title, description, open, onOpenChange, footer,
               <IconButton ariaLabel="Close" icon={<X {...ICON} />} size="sm" className="-mr-1.5 -mt-0.5" />
             </Dialog.Close>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">{children}</div>
+          {/* Focusable so the body can be scrolled from the keyboard even when it holds plain text. */}
+          <div tabIndex={0} className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 focus-visible:outline-offset-[-2px]">{children}</div>
           {footer ? <div className="shrink-0 border-t border-line px-5 py-3">{footer}</div> : null}
         </Dialog.Content>
       </Dialog.Portal>

@@ -97,7 +97,7 @@ export function NextOrdersCard({ state }: { state: DataState<PlanFile> }) {
           title="No orders today"
           body="Keep the current positions."
           action={
-            <Link to="/plan" className="inline-flex items-center gap-1 text-small font-medium text-accent-fg hover:underline">
+            <Link to="/plan" className="tap inline-flex items-center gap-1 text-small font-medium text-accent-fg hover:underline">
               Open the sheet <ArrowRight {...ICON_SM} />
             </Link>
           }
@@ -132,7 +132,7 @@ export function NextOrdersCard({ state }: { state: DataState<PlanFile> }) {
         <p className="text-[12.5px] leading-[18px] text-fg-3">Sell first, then buy. Limits are ±0.3% around the last close.</p>
         <Link
           to="/plan"
-          className="group inline-flex items-center gap-1 whitespace-nowrap rounded-xs text-small font-medium text-accent-fg hover:underline"
+          className="tap group inline-flex items-center gap-1 whitespace-nowrap rounded-xs text-small font-medium text-accent-fg hover:underline"
         >
           View all {count}
           <ArrowRight {...ICON_SM} className="transition-transform duration-[120ms] ease-standard group-hover:translate-x-0.5" />

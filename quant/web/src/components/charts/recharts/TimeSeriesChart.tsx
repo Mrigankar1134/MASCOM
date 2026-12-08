@@ -36,16 +36,23 @@ export interface TimeSeriesChartProps {
   yTicks?: number[]
   yFormat: (v: number) => string
   xFormat?: (t: number) => string
-  tooltipFormat?: (v: number) => string
+  /** Tooltip values; the series key comes second, so one chart can format its series differently. */
+  tooltipFormat?: (v: number, key: string) => string
   tooltipLabelFormat?: (t: number) => string
-  /** Horizontal (y) or vertical (x) hairlines. Labels sit at the right end by default (where growth lines have left). */
-  refLines?: { y?: number; x?: number; label?: string; tone?: 'neutral' | 'warn'; labelPosition?: 'left' | 'right' }[]
+  /**
+   * Horizontal (y) or vertical (x) hairlines. Labels sit at the right end by default (where growth lines
+   * have left). `labelMinWidth` drops the label (never the line) when the chart is narrower than that many
+   * pixels, for labels that would land on the data in a small plot.
+   */
+  refLines?: {
+    y?: number; x?: number; label?: string; tone?: 'neutral' | 'warn'; labelPosition?: 'left' | 'right'; labelMinWidth?: number
+  }[]
   refAreas?: { x1: number; x2: number; label?: string }[]
   /** Annotated dots (e.g. the deepest drawdown). */
   points?: { t: number; y: number; label: string; color?: string; position?: 'top' | 'bottom' | 'left' | 'right' }[]
   /** Name + value at each line's end, de-collided with leader lines. Off automatically on narrow plots. */
   endLabels?: boolean
-  endLabelFormat?: (v: number) => string
+  endLabelFormat?: (v: number, key: string) => string
   /** Default 360 (260 on narrow plots). */
   height?: number
   /** Thin columns from zero behind the lines (e.g. a daily value under its rolling average). */
@@ -126,7 +133,7 @@ export function TimeSeriesChart({
       }
       if (last) {
         ends.push({
-          key: s.key, name: s.label, value: (endLabelFormat ?? tooltipFormat ?? yFormat)(last.v),
+          key: s.key, name: s.label, value: (endLabelFormat ?? tooltipFormat ?? yFormat)(last.v, s.key),
           color: s.color, emphasis: s.emphasis ?? false, t: last.t, v: last.v,
         })
       }
@@ -223,7 +230,7 @@ export function TimeSeriesChart({
               strokeWidth={1}
               ifOverflow="hidden"
               label={
-                r.label
+                r.label && !(r.labelMinWidth !== undefined && width < r.labelMinWidth)
                   ? {
                       value: r.label,
                       position: typeof r.y === 'number' ? (r.labelPosition === 'left' ? 'insideBottomLeft' : 'insideBottomRight') : r.labelPosition === 'left' ? 'insideTopRight' : 'insideTopLeft',
@@ -243,7 +250,8 @@ export function TimeSeriesChart({
           {ordered.map((s) => (
             <Line
               key={s.key} dataKey={s.key} name={s.label} type="linear" stroke={s.color}
-              strokeWidth={s.emphasis ? 2.5 : 1.5} strokeDasharray={s.dashed ? '5 4' : undefined}
+              // On a narrow plot a 2.5px line turns a spiky series into a solid block.
+              strokeWidth={s.emphasis ? (narrow ? 2 : 2.5) : 1.5} strokeDasharray={s.dashed ? '5 4' : undefined}
               strokeLinejoin="round" strokeLinecap="round" dot={false} connectNulls={false}
               activeDot={{ r: s.emphasis ? 4.5 : 4, fill: s.color, stroke: 'var(--surface-1)', strokeWidth: 2 }}
               // Recharts layers by zIndex, not JSX order: this keeps the emphasised line on top
@@ -256,7 +264,8 @@ export function TimeSeriesChart({
             <ReferenceDot
               key={`p${i}`} x={p.t} y={p.y} r={4} fill={p.color ?? 'var(--fg-1)'} stroke="var(--surface-1)" strokeWidth={2}
               ifOverflow="visible"
-              label={{ value: p.label, position: p.position ?? 'bottom', offset: 10, fill: 'var(--fg-2)', fontSize: 11.5 }}
+              // The same surface halo as reference-line labels: legible where lines cross it.
+              label={{ value: p.label, position: p.position ?? 'bottom', offset: 10, ...REF_LABEL, fill: 'var(--fg-2)' }}
             />
           ))}
           <Tooltip

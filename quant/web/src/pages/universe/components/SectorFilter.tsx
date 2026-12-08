@@ -41,7 +41,7 @@ export function SectorFilter({ sectors, values, onChange }: SectorFilterProps) {
           aria-label="Sector"
           className="qm-pop pop z-50 w-[272px] max-w-[calc(100vw-24px)] p-2"
         >
-          {/* Local twin of the shared Popover: its title is fg-3 on surface-3 (4.4:1 in the dark theme). See NOTES.md. */}
+          {/* Local twin of the shared Popover (a checkbox list with its own header row and Clear button). */}
           <p className="mb-1.5 px-1.5 pt-1 text-overline text-fg-2">Sector</p>
           <ul className="flex flex-col">
             {sectors.map((s) => {
@@ -73,7 +73,7 @@ export function SectorFilter({ sectors, values, onChange }: SectorFilterProps) {
               type="button"
               disabled={values.length === 0}
               onClick={() => onChange([])}
-              className="rounded-xs text-[12.5px] font-medium text-accent-fg hover:underline disabled:text-fg-disabled disabled:no-underline"
+              className="tap rounded-xs text-[12.5px] font-medium text-accent-fg hover:underline disabled:text-fg-disabled disabled:no-underline"
             >
               Clear
             </button>

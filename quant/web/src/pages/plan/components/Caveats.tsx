@@ -37,7 +37,7 @@ export function Caveats({ plan }: { plan: Plan }) {
           <li className="max-w-[88ch]">
             The backtest did not show this plan clearly beating a NIFTY 200 Momentum 30 index fund after tax. The live
             scorecard, not the backtest, is the test that matters.{' '}
-            <Link to="/performance" className="group inline-flex items-center gap-1 whitespace-nowrap rounded-xs font-medium text-accent-fg hover:underline">
+            <Link to="/performance" className="tap group inline-flex items-center gap-1 whitespace-nowrap rounded-xs font-medium text-accent-fg hover:underline">
               See the evidence
               <ArrowRight {...ICON_SM} className="transition-transform duration-[120ms] ease-standard group-hover:translate-x-0.5" />
             </Link>

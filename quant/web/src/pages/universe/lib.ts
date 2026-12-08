@@ -30,6 +30,15 @@ export function planTickers(plan: PlanFile | undefined): Set<string> | null {
   return new Set(plan.orders.filter((o) => o.target_qty > 0).map((o) => bare(o.ticker)))
 }
 
+/** Filing and surveillance flags from the sheet by bare ticker (they cover stocks outside the plan too). */
+export function planFlags(plan: PlanFile | undefined): Map<string, string> | null {
+  if (!plan || !hasPlan(plan)) return null
+  const out = new Map<string, string>()
+  for (const [t, flag] of Object.entries(plan.flags ?? {})) if (flag) out.set(bare(t), flag)
+  for (const o of plan.orders) if (o.flag) out.set(bare(o.ticker), o.flag)
+  return out
+}
+
 export function applyFilters(stocks: Stock[], f: Filters, inPlan: Set<string> | null): Stock[] {
   const q = f.q.trim().toLowerCase()
   const sectors = f.sectors.length > 0 ? new Set(f.sectors) : null

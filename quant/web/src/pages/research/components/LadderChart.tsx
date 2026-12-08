@@ -9,7 +9,7 @@ import { splitCurrent } from './tidy'
 
 // A local variant of the shared Dumbbell: the same marks (hollow dot = raw, filled dot = size-neutral,
 // connector) but laid out as a real table with value columns beside the plot, so each variant's
-// t-statistics, IC and size tilt read on the same row. See NOTES.md ("Promote to shared").
+// t-statistics, IC and size tilt read on the same row. Kept local: see "Decisions on the builders' notes" in README.md.
 
 export interface LadderGroup { key: string; label: string; rows: LadderRow[] }
 

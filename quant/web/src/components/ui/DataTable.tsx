@@ -48,6 +48,8 @@ export interface DataTableProps<T> {
   renderExpanded?: (row: T) => ReactNode
   /** Below 768px renders a card list instead of the table. */
   mobileCard?: (row: T) => ReactNode
+  /** With `mobileCard`: show a "Sort by" control above the cards (the card list has no header to click). */
+  mobileSort?: boolean
   empty?: ReactNode
   footer?: ReactNode
   /** 2px left accent bar. */
@@ -66,6 +68,11 @@ const HIDE: Record<NonNullable<Column<unknown>['hideBelow']>, string> = {
 const ALIGN = { left: 'text-left', right: 'text-right', center: 'text-center' } as const
 const JUSTIFY = { left: 'justify-start', right: 'justify-end', center: 'justify-center' } as const
 
+/** A DOM id for the mobile sort control, derived from the caption (unique per table on a page). */
+function sortControlId(caption: string): string {
+  return `sort-${caption.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48)}`
+}
+
 function defaultCell(v: string | number | boolean | null): ReactNode {
   if (v === null || v === '') return <span className="text-fg-3">{DASH}</span>
   if (typeof v === 'number') return fmtNum(v, Number.isInteger(v) ? 0 : 2)
@@ -79,11 +86,16 @@ function defaultCell(v: string | number | boolean | null): ReactNode {
  */
 export function DataTable<T>({
   columns, rows, rowKey, caption, initialSort, stickyHeader = true, maxHeight, dense = false,
-  onRowClick, renderExpanded, mobileCard, empty, footer, rowTone, rowMuted, className,
+  onRowClick, renderExpanded, mobileCard, mobileSort = false, empty, footer, rowTone, rowMuted, className,
 }: DataTableProps<T>) {
-  const [sort, setSort] = useState<{ id: string; dir: 'asc' | 'desc' } | null>(initialSort ?? null)
+  const [chosen, setSort] = useState<{ id: string; dir: 'asc' | 'desc' } | null>(initialSort ?? null)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const isMd = useIsMd()
+
+  // A sort on a column that is no longer shown would order the rows by something no header explains:
+  // when the column set changes under it, fall back to the initial sort (or to the given order).
+  const has = (id: string | undefined) => id !== undefined && columns.some((c) => c.id === id)
+  const sort = chosen && has(chosen.id) ? chosen : initialSort && has(initialSort.id) ? initialSort : null
 
   const sorted = useMemo(() => {
     if (!sort) return rows
@@ -92,9 +104,9 @@ export function DataTable<T>({
   }, [rows, columns, sort])
 
   const onSort = (c: Column<T>) => {
-    setSort((s) =>
-      s && s.id === c.id
-        ? { id: c.id, dir: s.dir === 'asc' ? 'desc' : 'asc' }
+    setSort(
+      sort && sort.id === c.id
+        ? { id: c.id, dir: sort.dir === 'asc' ? 'desc' : 'asc' }
         : { id: c.id, dir: c.sortDescFirst ? 'desc' : 'asc' },
     )
   }
@@ -120,8 +132,38 @@ export function DataTable<T>({
 
   // ---- Mobile card list
   if (mobileCard && !isMd) {
+    const sortable = columns.filter((c) => c.sortable !== false)
+    const sortId = sortControlId(caption)
     return (
       <div className={cn('min-w-0', className)}>
+        {mobileSort && sortable.length > 0 && sorted.length > 1 ? (
+          <div className="flex items-center gap-2 border-b border-line-subtle px-4 py-2.5">
+            <label htmlFor={sortId} className="shrink-0 text-small text-fg-2">Sort by</label>
+            <select
+              id={sortId}
+              value={sort?.id ?? ''}
+              onChange={(e) => {
+                const c = sortable.find((x) => x.id === e.target.value)
+                setSort(c ? { id: c.id, dir: c.sortDescFirst ? 'desc' : 'asc' } : null)
+              }}
+              className="h-10 min-w-0 flex-1 rounded-sm border border-line bg-surface-1 px-2.5 text-[16px] text-fg-1"
+            >
+              {sort ? null : <option value="">Default order</option>}
+              {sortable.map((c) => (
+                <option key={c.id} value={c.id}>{c.header}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!sort}
+              onClick={() => sort && setSort({ id: sort.id, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}
+              aria-label={sort?.dir === 'asc' ? 'Ascending. Switch to descending' : 'Descending. Switch to ascending'}
+              className="inline-flex size-10 shrink-0 items-center justify-center rounded-sm border border-line text-fg-2 transition-colors duration-[120ms] ease-standard hover:text-fg-1 disabled:text-fg-disabled"
+            >
+              {sort?.dir === 'asc' ? <ArrowUp {...ICON} /> : <ArrowDown {...ICON} />}
+            </button>
+          </div>
+        ) : null}
         {sorted.length === 0 ? (
           emptyNode
         ) : (
@@ -153,7 +195,8 @@ export function DataTable<T>({
     )
   }
 
-  const cellPad = dense ? 'px-3 py-0 h-9' : 'px-3 py-0 h-11'
+  // The height is a minimum: a two-line cell (ticker + sector) keeps 2px of air in a dense row.
+  const cellPad = dense ? 'px-3 py-0.5 h-9' : 'px-3 py-0.5 h-11'
   const span = columns.length + (renderExpanded ? 1 : 0)
 
   return (
@@ -184,7 +227,7 @@ export function DataTable<T>({
                     type="button"
                     onClick={() => onSort(c)}
                     className={cn(
-                      'group/sort -mx-1.5 inline-flex h-7 items-center gap-1 rounded-xs px-1.5 transition-colors duration-[120ms] ease-standard hover:text-fg-1',
+                      'tap group/sort -mx-1.5 inline-flex h-7 items-center gap-1 rounded-xs px-1.5 transition-colors duration-[120ms] ease-standard hover:text-fg-1',
                       align === 'right' && 'flex-row-reverse',
                       active && 'text-fg-1',
                     )}
@@ -289,7 +332,7 @@ export function DataTable<T>({
                               e.stopPropagation()
                               toggleExpanded(key)
                             }}
-                            className="inline-flex size-7 items-center justify-center rounded-xs text-fg-3 transition-colors duration-[120ms] hover:bg-neutral-soft hover:text-fg-1"
+                            className="tap inline-flex size-7 items-center justify-center rounded-xs text-fg-3 transition-colors duration-[120ms] hover:bg-neutral-soft hover:text-fg-1"
                           >
                             <ChevronDown
                               {...ICON}

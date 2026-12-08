@@ -1,9 +1,9 @@
 import { cn } from '@/lib/cn'
 import { DASH, fmtINR, fmtPct } from '@/lib/format'
 import { sectorLabel } from '@/data/constants'
-import { ActionBadge, EventClassBadge } from '@/components/domain'
+import { ActionBadge, EventClassBadge, FlagMark } from '@/components/domain'
 import { Tooltip } from '@/components/ui'
-import { FileText, Flag, ICON_SM, TriangleAlert } from '@/components/ui/icons'
+import { FileText, ICON_SM, TriangleAlert } from '@/components/ui/icons'
 import { noteAlert, plainNote, readDriver, type BlotterRow } from '../lib'
 
 /** The action badge; "Below one share" rows explain themselves on hover and focus (G8). */
@@ -49,7 +49,7 @@ export function WeightCell({ row, max, bar = true, className }: { row: BlotterRo
 
 /**
  * The two feature groups that moved the score most, as signed short names.
- * (Local compact variant of DriverChips: fits a blotter column; see NOTES.md.)
+ * (Local compact variant of DriverChips: fits a blotter column; kept local, see README.md.)
  */
 export function DriverPair({ drivers, className }: { drivers: string[]; className?: string }) {
   if (drivers.length === 0) return <span className="text-fg-3">{DASH}</span>
@@ -82,14 +82,14 @@ export function DriverPair({ drivers, className }: { drivers: string[]; classNam
 
 /**
  * Ticker, sector, flag and note marks for a blotter row.
- * (Local twin of TickerCell that also carries the tax-note mark; see NOTES.md.)
+ * (Local twin of TickerCell that also carries the tax-note mark; kept local, see README.md.)
  */
 export function StockCell({ row, interactive = true }: { row: BlotterRow; interactive?: boolean }) {
   const o = row.order
   const flagMark = (
-    <span tabIndex={interactive ? 0 : undefined} className="inline-flex rounded-xs text-warn">
-      <Flag {...ICON_SM} size={13} />
-      <span className="sr-only">Flag: {row.flag?.text}</span>
+    <span tabIndex={interactive ? 0 : undefined} className="inline-flex rounded-xs">
+      <FlagMark cls={row.flag?.cls ?? null} />
+      <span className="sr-only">{row.flag?.cls === 'HARD_VETO' ? 'Hard veto' : 'Flag'}: {row.flag?.text}</span>
     </span>
   )
   const alert = noteAlert(o.note)

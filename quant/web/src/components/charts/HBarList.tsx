@@ -9,6 +9,8 @@ export interface HBarRow {
   /** Tick on the bar's scale (e.g. the weight beside a risk share). */
   marker?: number
   markerLabel?: string
+  /** The marker's value as text; joins the marker's tooltip ("Weight: 7.6%"). */
+  markerValueLabel?: string
   emphasis?: boolean
   sub?: string
 }
@@ -44,7 +46,7 @@ export function HBarList({ rows, max, refLine, ariaLabel, className }: HBarListP
       />
       {r.marker !== undefined ? (
         <span
-          title={`${r.markerLabel ?? 'Marker'}`}
+          title={r.markerValueLabel ? `${r.markerLabel ?? 'Marker'}: ${r.markerValueLabel}` : (r.markerLabel ?? 'Marker')}
           className="absolute top-1/2 h-4 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg-1"
           style={{ left: pct(r.marker), boxShadow: '0 0 0 2px var(--surface-1)' }}
         />
@@ -76,7 +78,7 @@ export function HBarList({ rows, max, refLine, ariaLabel, className }: HBarListP
             {rows.map((r) => (
               <li key={r.key} className="py-1.5">
                 <div className="flex items-baseline justify-between gap-3">
-                  <span className={cn('min-w-0 truncate text-small', r.emphasis ? 'font-medium text-fg-1' : 'text-fg-1')}>
+                  <span title={r.label} className={cn('min-w-0 truncate text-small', r.emphasis ? 'font-medium text-fg-1' : 'text-fg-1')}>
                     {r.label}
                     {r.sub ? <span className="ml-2 text-[12px] text-fg-3">{r.sub}</span> : null}
                   </span>
@@ -103,8 +105,8 @@ export function HBarList({ rows, max, refLine, ariaLabel, className }: HBarListP
           {rows.map((r) => (
             <li key={r.key} className="group/bar contents">
               <span className="flex min-w-0 max-w-[15rem] flex-col justify-center py-1.5">
-                <span className={cn('truncate text-small', r.emphasis ? 'font-medium text-fg-1' : 'text-fg-1')}>{r.label}</span>
-                {r.sub ? <span className="truncate text-[12px] leading-4 text-fg-3">{r.sub}</span> : null}
+                <span title={r.label} className={cn('truncate text-small', r.emphasis ? 'font-medium text-fg-1' : 'text-fg-1')}>{r.label}</span>
+                {r.sub ? <span title={r.sub} className="truncate text-[12px] leading-4 text-fg-3">{r.sub}</span> : null}
               </span>
               {track(r, 'h-full min-h-8')}
               <span className={cn('text-mono whitespace-nowrap text-right', r.emphasis ? 'text-fg-1' : 'text-fg-1')}>{r.valueLabel}</span>

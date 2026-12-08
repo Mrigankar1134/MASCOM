@@ -33,7 +33,7 @@ export function ExternalLinkA({ href, children, className }: { href: string; chi
       target="_blank"
       rel="noopener noreferrer"
       className={cn(
-        'inline-flex items-center gap-1 rounded-xs text-accent-fg underline-offset-4 transition-colors duration-[120ms] hover:underline',
+        'tap inline-flex items-center gap-1 rounded-xs text-accent-fg underline-offset-4 transition-colors duration-[120ms] hover:underline',
         className,
       )}
     >

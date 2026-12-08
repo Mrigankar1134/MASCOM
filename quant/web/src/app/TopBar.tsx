@@ -19,19 +19,24 @@ export function TopBar() {
   return (
     <header className="sticky top-0 z-20 border-b border-line-subtle bg-topbar backdrop-blur-md backdrop-saturate-150">
       <div className="mx-auto flex h-[52px] w-full max-w-[1320px] items-center gap-3 px-4 lg:h-14 lg:px-8">
-        <Link to="/" aria-label="quantmodel: Overview" className="rounded-md lg:hidden">
+        <Link to="/" aria-label="quantmodel: Overview" className="tap rounded-md lg:hidden">
           <BrandMark size={26} />
         </Link>
         <div className="flex min-w-0 flex-1 items-center gap-2 text-[13.5px]">
-          {item ? <span className="hidden text-fg-3 lg:inline">{item.group}</span> : null}
-          {item ? <span aria-hidden className="hidden text-fg-disabled lg:inline">/</span> : null}
+          {/* "System / System" would say the same thing twice. */}
+          {item && item.group !== item.label ? (
+            <>
+              <span className="hidden text-fg-3 lg:inline">{item.group}</span>
+              <span aria-hidden className="hidden text-fg-disabled lg:inline">/</span>
+            </>
+          ) : null}
           <span className="truncate font-semibold text-fg-1 max-lg:text-[15px] lg:font-medium">{title}</span>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {plan.status === 'loading' ? (
             <span aria-hidden className="qm-skeleton h-6 w-[76px] rounded-full lg:h-7" />
           ) : (
-            <Link to="/plan" className="rounded-full" title="Open today's plan">
+            <Link to="/plan" className="tap rounded-full" title="Open today's plan">
               <StatusPill
                 status={status}
                 compact

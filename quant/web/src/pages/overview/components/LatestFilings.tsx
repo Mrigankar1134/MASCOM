@@ -1,7 +1,10 @@
 import { Link } from 'react-router'
 import { dayKeyIST, fmtTimeIST, labelDay } from '@/lib/dates'
+import { cn } from '@/lib/cn'
+import { splitSummary } from '@/lib/text'
 import { bare, parseFlag } from '@/lib/ticker'
-import { hasPlan, type News, type PlanFile } from '@/data/types'
+import { EVENT_CLASS_META } from '@/data/constants'
+import { hasPlan, type EventClass, type News, type PlanFile } from '@/data/types'
 import { EventClassBadge } from '@/components/domain'
 import { Card, CardHeader, EmptyState, ExternalLinkA, Tooltip } from '@/components/ui'
 import { ArrowRight, Flag, ICON, ICON_SM, Newspaper } from '@/components/ui/icons'
@@ -30,10 +33,19 @@ export function LatestFilings({ news, plan }: { news: News; plan?: PlanFile }) {
           <ul className="flex flex-wrap gap-1.5">
             {flagged.map((o) => {
               const f = parseFlag(o.flag)
+              const meta = f.cls ? EVENT_CLASS_META[f.cls as EventClass] : undefined
+              const veto = f.cls === 'HARD_VETO'
               return (
                 <li key={o.ticker}>
-                  <Tooltip content={<span><span className="font-medium">{f.cls ? `${f.cls.replace('_', ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase())}: ` : ''}</span>{f.text}</span>}>
-                    <span tabIndex={0} className="inline-flex h-6 cursor-help items-center rounded-sm border border-line bg-surface-1 px-1.5 font-mono text-[12px] font-medium text-fg-1">
+                  <Tooltip content={<span>{meta ? <span className="font-medium">{meta.label}: </span> : null}{f.text}</span>}>
+                    <span
+                      tabIndex={0}
+                      className={cn(
+                        'inline-flex h-6 cursor-help items-center gap-1 rounded-sm border bg-surface-1 px-1.5 font-mono text-[12px] font-medium text-fg-1',
+                        veto ? 'border-neg' : 'border-line',
+                      )}
+                    >
+                      {veto && meta ? <meta.icon {...ICON_SM} size={12} style={{ color: meta.color }} /> : null}
                       {bare(o.ticker)}
                     </span>
                   </Tooltip>
@@ -52,7 +64,9 @@ export function LatestFilings({ news, plan }: { news: News; plan?: PlanFile }) {
         />
       ) : (
         <ul className="flex flex-col">
-          {items.map((f, i) => (
+          {items.map((f, i) => {
+            const { subject, body } = splitSummary(f.summary ?? '')
+            return (
             <li key={`${f.time}-${f.ticker}-${i}`} className="grid grid-cols-[3.75rem_minmax(0,1fr)] gap-x-3 border-t border-line-subtle py-3 first:border-t-0 first:pt-0">
               <div className="pt-px">
                 <p className="text-mono text-fg-1">{fmtTimeIST(f.time)}</p>
@@ -72,10 +86,14 @@ export function LatestFilings({ news, plan }: { news: News; plan?: PlanFile }) {
                   <EventClassBadge cls={f.class} />
                   {f.link ? <ExternalLinkA href={f.link} className="ml-auto text-[12.5px]">Filing</ExternalLinkA> : null}
                 </div>
-                <p className="mt-1 line-clamp-2 text-small text-fg-2">{f.summary}</p>
+                <p className="mt-1 line-clamp-2 text-small text-fg-2">
+                  {subject ? <span className="font-medium text-fg-1">{subject}. </span> : null}
+                  {body}
+                </p>
               </div>
             </li>
-          ))}
+            )
+          })}
         </ul>
       )}
       <div className={items.length === 0 ? 'flex items-center justify-between gap-4 border-t border-line-subtle pt-3.5' : 'mt-auto flex items-center justify-between gap-4 border-t border-line-subtle pt-3.5'}>
@@ -86,7 +104,7 @@ export function LatestFilings({ news, plan }: { news: News; plan?: PlanFile }) {
             </span>
           ) : null}
         </p>
-        <Link to="/news" className="group inline-flex items-center gap-1 whitespace-nowrap rounded-xs text-small font-medium text-accent-fg hover:underline">
+        <Link to="/news" className="tap group inline-flex items-center gap-1 whitespace-nowrap rounded-xs text-small font-medium text-accent-fg hover:underline">
           All {news.recent.length > 0 ? news.recent.length : ''} filings
           <ArrowRight {...ICON_SM} className="transition-transform duration-[120ms] ease-standard group-hover:translate-x-0.5" />
         </Link>

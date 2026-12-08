@@ -5,7 +5,7 @@ type Variant = 'solid' | 'soft' | 'ghost'
 type Size = 'sm' | 'md'
 
 const BASE =
-  'inline-flex shrink-0 select-none items-center justify-center gap-1.5 rounded-sm font-medium ' +
+  'tap inline-flex shrink-0 select-none items-center justify-center gap-1.5 rounded-sm font-medium ' +
   'transition-[background-color,border-color,color,transform] duration-[120ms] ease-standard ' +
   'active:scale-[0.98] disabled:pointer-events-none disabled:text-fg-disabled disabled:opacity-60'
 

@@ -5,6 +5,6 @@ export {
 } from './Badges'
 export { FreshnessChip, freshnessOf, type FreshnessChipProps, type Freshness } from './FreshnessChip'
 export {
-  TickerCell, StrategySwatch, HonestyNote, HONESTY_COPY,
-  type TickerCellProps, type StrategySwatchProps, type HonestyNoteProps, type HonestyKind,
+  TickerCell, FlagMark, StrategySwatch, HonestyNote, HONESTY_COPY,
+  type TickerCellProps, type FlagMarkProps, type StrategySwatchProps, type HonestyNoteProps, type HonestyKind,
 } from './Bits'

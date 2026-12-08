@@ -6,7 +6,7 @@ import type { BlotterRow } from '../lib'
 /**
  * Ranked bars (share of risk) with a tick (share of money) on one scale, and both numbers in
  * labelled columns. Local twin of HBarList for the two-measure case: the tick's value is printed,
- * not left to a tooltip. See NOTES.md ("Promote to shared").
+ * not left to a tooltip. Kept local: see "Decisions on the builders' notes" in README.md.
  */
 export function RiskBars({ rows, max }: { rows: BlotterRow[]; max: number }) {
   const pct = (v: number) => `${Math.max(0, Math.min(1, v / (max || 1))) * 100}%`

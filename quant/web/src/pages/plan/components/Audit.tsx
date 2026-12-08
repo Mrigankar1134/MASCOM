@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import { cn } from '@/lib/cn'
 import { DASH, fmtINR } from '@/lib/format'
 import { useElementSize } from '@/lib/useElementSize'
+import { tidy } from '@/lib/text'
 import { bare } from '@/lib/ticker'
 import type { Plan } from '@/data/types'
 import { EventClassBadge } from '@/components/domain'
@@ -57,8 +58,8 @@ export function GuardrailAudit({ plan }: { plan: Plan }) {
                   <PassBadge pass={x.pass} />
                 </div>
                 <p className="tnum mt-1 text-small">
-                  <span className="font-medium text-fg-1">{x.value || DASH}</span>
-                  <span className="text-fg-3"> · {x.limit ? <>limit <span className="text-fg-2">{x.limit}</span></> : 'no limit, for information'}</span>
+                  <span className="font-medium text-fg-1">{x.value ? tidy(x.value) : DASH}</span>
+                  <span className="text-fg-3"> · {x.limit ? <>limit <span className="text-fg-2">{tidy(x.limit)}</span></> : 'no limit, for information'}</span>
                 </p>
               </li>
             ))}
@@ -80,8 +81,8 @@ export function GuardrailAudit({ plan }: { plan: Plan }) {
                   <th scope="row" className={cn(td, 'pl-4 text-left font-normal sm:pl-5')}>
                     {x.metric}
                   </th>
-                  <td className={cn(td, 'tnum whitespace-nowrap text-right font-medium text-fg-1')}>{x.value || DASH}</td>
-                  <td className={cn(td, 'tnum text-fg-2')}>{x.limit || <span className="text-fg-3">{DASH}</span>}</td>
+                  <td className={cn(td, 'tnum whitespace-nowrap text-right font-medium text-fg-1')}>{x.value ? tidy(x.value) : DASH}</td>
+                  <td className={cn(td, 'tnum text-fg-2')}>{x.limit ? tidy(x.limit) : <span className="text-fg-3">{DASH}</span>}</td>
                   <td className={cn(td, 'pr-4 text-right sm:pr-5')}>
                     <PassBadge pass={x.pass} />
                   </td>
@@ -179,11 +180,11 @@ export function OtherFlags({ plan }: { plan: Plan }) {
         className="mb-0 px-4 pb-4 pt-4 sm:px-5 sm:pt-5"
         as="h2"
         title="Flags on other stocks"
-        description="Flags never trade by themselves. A HARD_VETO stops adding for 10 sessions; everything else is for you to read."
+        description="Flags never trade by themselves. A hard veto stops adding for 10 sessions; everything else is for you to read."
         actions={
           <Link
             to="/news"
-            className="group inline-flex items-center gap-1 whitespace-nowrap rounded-xs text-small font-medium text-accent-fg hover:underline"
+            className="tap group inline-flex items-center gap-1 whitespace-nowrap rounded-xs text-small font-medium text-accent-fg hover:underline"
           >
             All filings
             <ArrowRight {...ICON_SM} className="transition-transform duration-[120ms] ease-standard group-hover:translate-x-0.5" />

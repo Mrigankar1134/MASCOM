@@ -67,7 +67,7 @@ export function ChartLegend({ items, onToggle, className }: ChartLegendProps) {
           aria-pressed={!item.hidden}
           onClick={() => onToggle(item.key)}
           className={cn(
-            'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[12.5px] font-medium max-lg:h-9 max-lg:px-3',
+            'tap inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[12.5px] font-medium max-lg:h-9 max-lg:px-3',
             'transition-colors duration-[120ms] ease-standard',
             item.hidden
               ? 'border-line-subtle text-fg-3 hover:border-line hover:text-fg-2'

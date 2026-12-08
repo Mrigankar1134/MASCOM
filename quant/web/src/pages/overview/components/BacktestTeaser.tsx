@@ -105,7 +105,7 @@ export function BacktestTeaser({ perf }: { perf: Performance }) {
       <div className="mt-auto flex justify-end pt-3">
         <Link
           to="/performance"
-          className="group inline-flex items-center gap-1 whitespace-nowrap rounded-xs text-small font-medium text-accent-fg hover:underline"
+          className="tap group inline-flex items-center gap-1 whitespace-nowrap rounded-xs text-small font-medium text-accent-fg hover:underline"
         >
           Performance
           <ArrowRight {...ICON_SM} className="transition-transform duration-[120ms] ease-standard group-hover:translate-x-0.5" />

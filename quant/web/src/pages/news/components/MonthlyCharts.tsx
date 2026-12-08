@@ -12,6 +12,8 @@ import { monthShort, type MonthRow } from '../lib'
 /** Bottom → top. Red and amber are never stacked with these: they get their own rows below. */
 const ROUTINE: EventClass[] = ['MATERIAL', 'EARNINGS', 'CATALYST_POS']
 const RARE: EventClass[] = ['HARD_VETO', 'CATALYST_NEG']
+/** One y-axis width for all three charts, so a month sits at the same x in each. */
+const Y_AXIS = 40
 
 const series = (c: EventClass) => ({ key: c, label: EVENT_CLASS_META[c].label, color: EVENT_CLASS_META[c].color })
 const januaries = (rows: MonthRow[]) => rows.filter((m) => m.month.endsWith('-01')).map((m) => m.month)
@@ -76,6 +78,7 @@ export function RoutineVolumeChart({ rows }: { rows: MonthRow[] }) {
         stacked
         series={ROUTINE.map(series)}
         yFormat={(v) => fmtInt(v)}
+        yAxisWidth={Y_AXIS}
         xTicks={januaries(rows)}
         xFormat={year}
         tooltipLabelFormat={(m) => (m === last ? `${fmtMonth(m)}, to date` : fmtMonth(m))}
@@ -130,6 +133,7 @@ export function RareClassesChart({ rows }: { rows: MonthRow[] }) {
                 xKey="month"
                 series={[series(c)]}
                 yFormat={(v) => fmtInt(v)}
+                yAxisWidth={Y_AXIS}
                 yDomain={[0, yMax]}
                 yTicks={[0, yMax / 2, yMax]}
                 xTicks={januaries(rows)}

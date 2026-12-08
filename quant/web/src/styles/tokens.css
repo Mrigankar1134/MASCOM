@@ -9,7 +9,7 @@
   /* lines */
   --line-subtle: #1c2128; --line: #272d36; --line-strong: #3a414c;
   /* text */
-  --fg-1: #eceef2; --fg-2: #a6adba; --fg-3: #808898; --fg-disabled: #5a6170;
+  --fg-1: #eceef2; --fg-2: #a6adba; --fg-3: #858d9c; --fg-disabled: #5a6170;  /* fg-3: 4.7:1 on surface-3, 5.5:1 on surface-1 */
   /* accent = "the plan" */
   --accent: #338ced; --accent-fg: #7fb4f5; --accent-soft: rgb(51 140 237 / 0.14);
   --accent-solid: #338ced; --on-accent: #0a0c0f;
@@ -35,7 +35,7 @@
   color-scheme: light;
   --bg: #f5f6f8; --surface-1: #ffffff; --surface-2: #f0f2f5; --surface-3: #ffffff;
   --line-subtle: #eceef2; --line: #dfe3e9; --line-strong: #c5cbd5;
-  --fg-1: #14171c; --fg-2: #4b5362; --fg-3: #667085; --fg-disabled: #a0a7b4;
+  --fg-1: #14171c; --fg-2: #4b5362; --fg-3: #626c81; --fg-disabled: #a0a7b4;  /* fg-3: 4.7:1 on surface-2, 5.3:1 on white */
   --accent: #257de0; --accent-fg: #1b64be; --accent-soft: rgb(37 125 224 / 0.10);
   --accent-solid: #1b64be; --on-accent: #ffffff;
   --pos: #0b7a45; --pos-soft: rgb(11 122 69 / 0.10);

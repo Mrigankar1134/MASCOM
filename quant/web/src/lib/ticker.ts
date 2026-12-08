@@ -3,11 +3,56 @@ export function bare(t: string): string {
   return t.replace(/\.(NS|BO)$/i, '')
 }
 
-const FLAG_RE = /^(HARD_VETO|CATALYST_NEG|CATALYST_POS|EARNINGS|MATERIAL):\s*/
+export interface FlagInfo {
+  /** Event class, or null when the text carries none we know. */
+  cls: string | null
+  /** The flag without its class prefix. */
+  text: string
+  /** The untouched producer string (trimmed). */
+  raw: string
+}
 
-/** Splits a plan flag "CLASS: text…" into its class and remaining text (G13). */
-export function parseFlag(flag: string | null | undefined): { cls: string | null; text: string } {
-  if (!flag) return { cls: null, text: '' }
-  const m = FLAG_RE.exec(flag)
-  return m ? { cls: m[1], text: flag.slice(m[0].length) } : { cls: null, text: flag }
+/** The producer cuts filing summaries at this many characters (`summary[:90]` in quantmodel/news.py). */
+const SUMMARY_CUT = 90
+
+const CLASSED = /^(HARD_VETO|CATALYST_NEG|CATALYST_POS|EARNINGS|MATERIAL):\s*/
+const VETO = /^HARD_VETO\b[^:]*:\s*/
+const NEGATIVE = /^Negative filing\b[^:]*:\s*/i
+
+/**
+ * Splits a plan flag into its class and remaining text (G13). The producer writes three shapes:
+ *   "MATERIAL: text…"                              (any class, news.py)
+ *   "HARD_VETO, review before holding: text…"      (comma, not colon)
+ *   "Negative filing (flag only): text…"           (a CATALYST_NEG)
+ * and the sheet may append a block-deal note ending "(flag only)", "5% price band" or a
+ * surveillance note. Anything without a known prefix stays neutral (`cls: null`).
+ * A summary cut at exactly the producer's limit gets an ellipsis.
+ */
+export function parseFlag(flag: string | null | undefined): FlagInfo {
+  const s = (flag ?? '').trim()
+  if (!s) return { cls: null, text: '', raw: '' }
+  let cls: string | null = null
+  let text = s
+  const classed = CLASSED.exec(s)
+  const veto = classed ? null : VETO.exec(s)
+  const negative = classed || veto ? null : NEGATIVE.exec(s)
+  if (classed) {
+    cls = classed[1]
+    text = s.slice(classed[0].length)
+  } else if (veto) {
+    cls = 'HARD_VETO'
+    text = s.slice(veto[0].length)
+  } else if (negative) {
+    cls = 'CATALYST_NEG'
+    text = s.slice(negative[0].length)
+  }
+  // Measured on the untrimmed string: the cut can end on a space.
+  const body = (flag ?? '').trimStart().slice(s.length - text.length)
+  if (body.length === SUMMARY_CUT && !/[.!?…]$/.test(text.trimEnd())) text = `${text.trimEnd()}…`
+  return { cls, text, raw: s }
+}
+
+/** `parseFlag`, or null when there is no flag. */
+export function readFlag(flag: string | null | undefined): FlagInfo | null {
+  return flag && flag.trim() ? parseFlag(flag) : null
 }

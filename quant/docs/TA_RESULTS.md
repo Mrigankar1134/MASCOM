@@ -10,7 +10,7 @@ book-to-code map is in `TA_BOOK.md`. The raw tables are in `docs/ta_results/`.
 | Universe | NSE, 74 large caps (today's constituents), benchmark NIFTYBEES |
 | Data snapshot | `4b9ddf283c77396c` (prices to 2026-12-04, loaded from 2006-01-01) |
 | TA parameters | `5528b0f1067c` (`quantmodel/ta_params.py`) |
-| Pre-registration | `TA_PREREG.md` revision 2 (commit d98ebf5); run-time corrections in §9 |
+| Pre-registration | `TA_PREREG.md` revision 2 (commit d98ebf5); run-time corrections at the end of §8 |
 | DISCOVERY | Events to 2022-12-30; model months to 2022-11 |
 | HOLD-OUT | 2023-01 onward, sealed until every DISCOVERY decision below was committed |
 

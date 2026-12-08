@@ -236,6 +236,13 @@ The first launch had printed a DISCOVERY event table on its own snapshot.
 It was not used for any decision, and the rerun on the frozen snapshot
 replaces it.
 
+Third run-time correction (no rule changed): two container restarts killed
+the model runs, and three gradient-boosting processes sharing four cores ran
+far too slowly. The walk-forward now saves its predictions and fitted model
+after every month and resumes identically (a test checks this), and runs use
+one thread each. The unseal stage also resumes from its saved steps if it is
+interrupted. Only a finished hold-out report blocks a rerun.
+
 Not changed, and stated as limitations:
 - crashes beyond −35% in one day are still back-adjusted by `clean_prices`, which trims the left tail;
 - opens are clipped by `sanitize_ohlc`;

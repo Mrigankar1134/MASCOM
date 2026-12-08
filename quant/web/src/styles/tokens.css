@@ -1,0 +1,52 @@
+/* The single source of colour for UI and charts. Dark is the default theme. */
+:root, :root[data-theme="dark"] {
+  color-scheme: dark;
+  /* surfaces */
+  --bg: #0a0c0f;            /* page plane */
+  --surface-1: #111418;     /* cards, chart surface */
+  --surface-2: #171b21;     /* inset rows, hover, table header */
+  --surface-3: #1e232b;     /* popover, tooltip, sheet */
+  /* lines */
+  --line-subtle: #1c2128; --line: #272d36; --line-strong: #3a414c;
+  /* text */
+  --fg-1: #eceef2; --fg-2: #a6adba; --fg-3: #808898; --fg-disabled: #5a6170;
+  /* accent = "the plan" */
+  --accent: #338ced; --accent-fg: #7fb4f5; --accent-soft: rgb(51 140 237 / 0.14);
+  --accent-solid: #338ced; --on-accent: #0a0c0f;
+  /* semantic */
+  --pos: #4cc38a; --pos-soft: rgb(76 195 138 / 0.14);
+  --neg: #f0736e; --neg-soft: rgb(240 115 110 / 0.14);
+  --warn: #e2b04a; --warn-soft: rgb(226 176 74 / 0.14);
+  --neutral-soft: rgb(166 173 186 / 0.12);
+  /* chart chrome */
+  --chart-grid: #1f242c; --chart-axis: #3a414c; --chart-cursor: #5a6170; --chart-muted: #5f6877;
+  /* strategies (fixed order, validated) */
+  --s-plan: #338ced; --s-momentum: #e76624; --s-nifty: #00a888;
+  --s-ew100: #d28e05; --s-optimiser: #e24d8b; --s-oldplan: #9887ef;
+  /* event classes */
+  --e-veto: #eb6263; --e-neg: #d28e05; --e-pos: #00a888; --e-earnings: #9887ef; --e-material: #6b7483;
+  /* elevation */
+  --shadow-card: none; --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.45);
+  /* overlays (derived, no new hues) */
+  --scrim: rgb(4 6 8 / 0.62);
+  --topbar: rgb(10 12 15 / 0.78);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f6f8; --surface-1: #ffffff; --surface-2: #f0f2f5; --surface-3: #ffffff;
+  --line-subtle: #eceef2; --line: #dfe3e9; --line-strong: #c5cbd5;
+  --fg-1: #14171c; --fg-2: #4b5362; --fg-3: #667085; --fg-disabled: #a0a7b4;
+  --accent: #257de0; --accent-fg: #1b64be; --accent-soft: rgb(37 125 224 / 0.10);
+  --accent-solid: #1b64be; --on-accent: #ffffff;
+  --pos: #0b7a45; --pos-soft: rgb(11 122 69 / 0.10);
+  --neg: #c2302e; --neg-soft: rgb(194 48 46 / 0.10);
+  --warn: #8f5f00; --warn-soft: rgb(143 95 0 / 0.10);
+  --neutral-soft: rgb(75 83 98 / 0.08);
+  --chart-grid: #eceef2; --chart-axis: #c5cbd5; --chart-cursor: #8a93a3; --chart-muted: #9aa3b2;
+  --s-plan: #257de0; --s-momentum: #f47230; --s-nifty: #00b894;
+  --s-ew100: #f2a600; --s-optimiser: #ee7fac; --s-oldplan: #6a4ce2;
+  --e-veto: #dc3c3d; --e-neg: #f2a600; --e-pos: #00b894; --e-earnings: #6a4ce2; --e-material: #9aa3b2;
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.04); --shadow-pop: 0 12px 32px rgb(16 24 40 / 0.12);
+  --scrim: rgb(20 23 28 / 0.38);
+  --topbar: rgb(245 246 248 / 0.82);
+}

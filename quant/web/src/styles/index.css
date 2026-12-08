@@ -1,0 +1,24 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./base.css";
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
+  --color-bg: var(--bg);
+  --color-surface-1: var(--surface-1); --color-surface-2: var(--surface-2); --color-surface-3: var(--surface-3);
+  --color-line-subtle: var(--line-subtle); --color-line: var(--line); --color-line-strong: var(--line-strong);
+  --color-fg-1: var(--fg-1); --color-fg-2: var(--fg-2); --color-fg-3: var(--fg-3); --color-fg-disabled: var(--fg-disabled);
+  --color-accent: var(--accent); --color-accent-fg: var(--accent-fg); --color-accent-soft: var(--accent-soft);
+  --color-accent-solid: var(--accent-solid); --color-on-accent: var(--on-accent);
+  --color-pos: var(--pos); --color-pos-soft: var(--pos-soft);
+  --color-neg: var(--neg); --color-neg-soft: var(--neg-soft);
+  --color-warn: var(--warn); --color-warn-soft: var(--warn-soft);
+  --color-neutral-soft: var(--neutral-soft);
+  --color-chart-grid: var(--chart-grid); --color-chart-axis: var(--chart-axis);
+  --color-chart-cursor: var(--chart-cursor); --color-chart-muted: var(--chart-muted);
+  --color-scrim: var(--scrim); --color-topbar: var(--topbar);
+  --radius-xs: 4px; --radius-sm: 6px; --radius-md: 10px; --radius-lg: 14px;
+  --shadow-card: var(--shadow-card); --shadow-pop: var(--shadow-pop);
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1); --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+}

@@ -213,7 +213,12 @@ def load_store(interval: str = "5m") -> dict[str, pd.DataFrame]:
             raise SystemExit("No intraday data yet: run `python -m quantmodel intraday-collect`.")
         out[f] = df
     cols = out["close"].columns
-    return {f: v.reindex(columns=cols) for f, v in out.items()}
+    idx = out["close"].index
+    # Continuous trading only: bars starting 09:15-15:25 (some feeds add 15:30+ bars).
+    t = idx.hour * 60 + idx.minute
+    idx = idx[(t >= 9 * 60 + 15) & (t <= 15 * 60 + 25)]
+    # Every field on the same rows and columns (fields are stored separately).
+    return {f: v.reindex(index=idx, columns=cols) for f, v in out.items()}
 
 
 def daily_context(tickers: list[str], end: pd.Timestamp,

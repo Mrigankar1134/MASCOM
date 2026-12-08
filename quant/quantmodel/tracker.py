@@ -117,7 +117,7 @@ def build(bars: dict, days: list | None = None, partial_day: pd.Timestamp | None
             continue
         cum_hist = np.nanmean(np.stack([cum[x] for x in prior[-14:]]), axis=0)
         prev, prev2, close5 = last_close[prior[-1]], last_close[prior[-2]], last_close[prior[-5]]
-        if d in full:
+        if d in full and (partial_day is None or d != partial_day):
             S, ks, partial = full[d], SNAP_K, False
         else:
             if partial_day is None or d != partial_day:
@@ -214,11 +214,26 @@ def _append(pred: pd.DataFrame, day: pd.Timestamp, mode: str) -> None:
 # Comparison
 # --------------------------------------------------------------------------- #
 
-def _actuals(bars: dict, day: pd.Timestamp) -> pd.DataFrame:
-    rows = build(bars, [day])
-    if rows.empty:
+def _actuals(bars: dict, day: pd.Timestamp, minutes) -> pd.DataFrame:
+    """What happened after each recorded snapshot: the stock's return minus
+    NIFTY's over the next 60 minutes and to the close."""
+    full = _sessions(bars)
+    if day not in full:
         raise SystemExit(f"The session {day.date()} is not complete in the store yet.")
-    return rows[["date", "minute", "ticker", "ex60", "exc", "dso"]].rename(columns={"dso": "dso_now"})
+    c = full[day]["close"]
+    tickers = list(bars["close"].columns)
+    j = tickers.index(I.INDEX)
+    out = []
+    for m in sorted(set(int(x) for x in minutes)):
+        k = m // 5 - 1
+        if k < 0 or k >= BARS - 1:
+            continue
+        with np.errstate(divide="ignore", invalid="ignore"):
+            fc = c[BARS - 1] / c[k] - 1
+            f60 = c[k + 12] / c[k] - 1 if k + 12 <= BARS - 1 else np.full(len(tickers), np.nan)
+        out.append(pd.DataFrame({"minute": m, "ticker": tickers, "exc": fc - fc[j], "ex60": f60 - f60[j]}))
+    a = pd.concat(out)
+    return a[a["ticker"] != I.INDEX]
 
 
 def _ic(a, b) -> float:
@@ -226,12 +241,23 @@ def _ic(a, b) -> float:
     return float(pd.Series(a[ok]).rank().corr(pd.Series(b[ok]).rank())) if ok.sum() > 10 else np.nan
 
 
+def _how(g: pd.DataFrame, t: pd.Timestamp) -> str:
+    """'live' if the prediction was recorded within 10 minutes of its snapshot
+    time (before the outcome), otherwise 'replay' (computed later from bars
+    up to the snapshot only)."""
+    rec = pd.to_datetime(g["recorded_at"]).iloc[0] if "recorded_at" in g else None
+    if rec is None or pd.isna(rec):
+        return "replay"
+    snap = rec.normalize() + pd.Timedelta(hours=t.hour, minutes=t.minute)
+    return "live" if rec <= snap + pd.Timedelta(minutes=10) else "replay"
+
+
 def compare(pred: pd.DataFrame, act: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     m = pred.merge(act[["minute", "ticker", "ex60", "exc"]], on=["minute", "ticker"], how="left")
     per = []
     for minute, g in m.groupby("minute"):
         t = pd.Timestamp("2000-01-01 09:15") + pd.Timedelta(minutes=int(minute))
-        r = {"snapshot": f"{t:%H:%M}"}
+        r = {"snapshot": f"{t:%H:%M}", "how": _how(g, t)}
         for hz, pcol, ycol, tcol in (("60 min", "p60", "ex60", "tier60"), ("to close", "pclose", "exc", "tierclose")):
             y = g[ycol].to_numpy(float)
             if not np.isfinite(y).any():
@@ -252,7 +278,9 @@ def compare(pred: pd.DataFrame, act: pd.DataFrame) -> tuple[pd.DataFrame, pd.Dat
 def report(day: pd.Timestamp, pred: pd.DataFrame, act: pd.DataFrame, title_note: str = "") -> str:
     per, m = compare(pred, act)
     L = [f"# Intraday predictions vs what happened, {day.date()}", "",
-         title_note or "Predictions were recorded at each snapshot before the outcome was known.", "",
+         title_note or ("'Live' rows were recorded at the snapshot time, before the outcome existed. 'Replay' rows "
+                        "were computed later, but from bars up to the snapshot only and a model trained only on "
+                        "earlier sessions."), "",
          f"{pred['ticker'].nunique()} stocks, {pred['minute'].nunique()} snapshots. 'vs NIFTY' = the stock's return "
          "minus NIFTY's over the same span. IC = rank correlation between predicted probability and actual move "
          "(0 = no skill). Baseline = 'the stocks up most since the open keep outperforming'.", ""]
@@ -261,12 +289,12 @@ def report(day: pd.Timestamp, pred: pd.DataFrame, act: pd.DataFrame, title_note:
         if not cols:
             continue
         L += [f"## Horizon: {hz}", "",
-              "| Snapshot | IC | Top tier vs NIFTY | Bottom tier vs NIFTY | Top minus bottom | Top tier beat NIFTY | "
-              "Baseline IC | Baseline top minus bottom |", "|---|---|---|---|---|---|---|---|"]
+              "| Snapshot | How | IC | Top tier vs NIFTY | Bottom tier vs NIFTY | Top minus bottom | Top tier beat NIFTY | "
+              "Baseline IC | Baseline top minus bottom |", "|---|---|---|---|---|---|---|---|---|"]
         for _, r in per.iterrows():
             if pd.isna(r.get(f"{hz}|IC")):
                 continue
-            L.append(f"| {r['snapshot']} | {r[f'{hz}|IC']:+.2f} | {r[f'{hz}|top']:+.2%} | {r[f'{hz}|bottom']:+.2%} | "
+            L.append(f"| {r['snapshot']} | {r['how']} | {r[f'{hz}|IC']:+.2f} | {r[f'{hz}|top']:+.2%} | {r[f'{hz}|bottom']:+.2%} | "
                      f"{r[f'{hz}|top'] - r[f'{hz}|bottom']:+.2%} | {r[f'{hz}|top beat NIFTY']:.0%} | "
                      f"{r[f'{hz}|baseline IC']:+.2f} | {r[f'{hz}|baseline top-bottom']:+.2%} |")
         v = per.dropna(subset=[f"{hz}|IC"])
@@ -276,12 +304,13 @@ def report(day: pd.Timestamp, pred: pd.DataFrame, act: pd.DataFrame, title_note:
                   f"{(spread > 0).sum()} of {len(spread)} snapshots; top-tier stocks beat NIFTY "
                   f"{v[f'{hz}|top beat NIFTY'].mean():.0%} of the time.", ""]
     L += ["## Top and bottom picks at each snapshot (to the close)", "",
-          "| Snapshot | Top 3 predicted (actual vs NIFTY) | Bottom 3 predicted (actual vs NIFTY) |", "|---|---|---|"]
+          "| Snapshot | How | Top 3 predicted (actual vs NIFTY) | Bottom 3 predicted (actual vs NIFTY) |",
+          "|---|---|---|---|"]
     for minute, g in m.groupby("minute"):
         t = pd.Timestamp("2000-01-01 09:15") + pd.Timedelta(minutes=int(minute))
         g = g.sort_values("pclose", ascending=False)
         fmt = lambda s: ", ".join(f"{r.ticker.replace('.NS', '')} {r.exc:+.1%}" for r in s.itertuples())  # noqa: E731
-        L.append(f"| {t:%H:%M} | {fmt(g.head(3))} | {fmt(g.tail(3).iloc[::-1])} |")
+        L.append(f"| {t:%H:%M} | {_how(g, t)} | {fmt(g.head(3))} | {fmt(g.tail(3).iloc[::-1])} |")
     L += ["", "One session is a tiny sample: judge the model on many days (`track-report --all`). "
               "Tracking only; not trade calls."]
     return "\n".join(L)
@@ -360,7 +389,7 @@ def _report_day(day: pd.Timestamp, bars: dict, note: str = "") -> str:
     if not led.exists():
         raise SystemExit(f"No predictions recorded for {day.date()}.")
     pred = pd.read_csv(led, parse_dates=["date"])
-    act = _actuals(bars, day)
+    act = _actuals(bars, day, pred["minute"].unique())
     text = report(day, pred, act, note)
     per, merged = compare(pred, act)
     per.to_csv(OUT / f"compare_{day.date()}.csv", index=False)

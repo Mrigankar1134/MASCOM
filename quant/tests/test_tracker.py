@@ -56,3 +56,24 @@ def test_train_uses_only_earlier_sessions(monkeypatch):
     monkeypatch.setattr(TR, "MIN_TRAIN_ROWS", 1000)
     m = TR.train(bars, days[-1])
     assert pd.Timestamp(m.trained_through) < days[-1]
+
+
+def test_live_snapshot_on_a_complete_session_records_one_moment():
+    bars = _bars()
+    day = bars["close"].index.normalize()[-1]
+    rows = TR.build(bars, [day], partial_day=day, upto_k=70)      # 15:10, session already complete
+    assert set(rows["minute"]) == {355}
+    assert "exc" not in rows.columns                              # no outcome attached to a live prediction
+
+
+def test_store_fields_share_rows_and_session_hours(tmp_path, monkeypatch):
+    from quantmodel import intraday as I
+    bars = _bars(n_days=2)
+    extra = bars["close"].index[-1] + pd.Timedelta(minutes=5)     # a 15:30 bar
+    monkeypatch.setattr(I, "STORE", tmp_path)
+    vol = bars["volume"].copy()
+    vol.loc[extra] = 1.0                                          # one field has an extra row
+    I.merge_into_store({**bars, "volume": vol})
+    out = I.load_store()
+    assert all(v.index.equals(out["close"].index) for v in out.values())
+    assert out["close"].index.max().strftime("%H:%M") == "15:25"

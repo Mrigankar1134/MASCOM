@@ -465,3 +465,122 @@ def add_commands(sub) -> None:
     k.add_argument("--top", type=int, default=10)
     k.add_argument("--start", default="2006-01-01")
     k.set_defaults(func=cmd_picks)
+
+    r = sub.add_parser("review", help="what the model said N trading days ago vs what happened")
+    r.add_argument("--universe", default="india")
+    r.add_argument("--days", type=int, default=21)
+    r.set_defaults(func=lambda a: cmd_review(a))
+
+
+# --------------------------------------------------------------------------- #
+# Look back: what the model said a month ago, and what happened
+# --------------------------------------------------------------------------- #
+
+def _skill_asof(oos: pd.DataFrame, hz: F.Horizon, uni, asof: pd.Timestamp, cluster) -> dict:
+    """The horizon's verdict as it stood on `asof`: only predictions whose
+    outcome was known before that date."""
+    past = oos[pd.DatetimeIndex(oos["label_end"]) < asof]
+    return F.evaluate(past, hz, _cost(hz, uni), cluster=cluster)
+
+
+def _calls(o: pd.DataFrame, s: dict) -> pd.DataFrame:
+    o = o.copy()
+    o["band"] = [F.band(p, b) for p, b in zip(o["p_beat"], o["base_beat"])]
+    cc = [F.make_call(p, s["verdict"], b, bool(s.get("avoid_proven")))
+          for p, b in zip(o["p_beat"], o["base_beat"])]
+    o["call"] = [c for c, _ in cc]
+    o["confidence"] = [k for _, k in cc]
+    return o
+
+
+def _score_lines(o: pd.DataFrame, bn: str) -> list[str]:
+    L = ["| Group | Predictions | Beat the index | Average vs index | Average return |",
+         "|---|---|---|---|---|"]
+    groups = [("BUY calls", o["call"] == "BUY"), ("AVOID calls", o["call"] == "AVOID"),
+              ("No call / neutral", ~o["call"].isin(["BUY", "AVOID"])), ("All stocks", o["call"].notna())]
+    for name, m in groups:
+        g = o[m]
+        if g.empty:
+            L.append(f"| {name} | 0 | | | |")
+            continue
+        L.append(f"| {name} | {len(g):,} | {(g['excess'] > 0).mean():.0%} | {g['excess'].mean():+.2%} | "
+                 f"{g['fwd'].mean():+.2%} |")
+    return L
+
+
+def review(universe: str, days: int = 21) -> str:
+    uni = get_universe(universe)
+    bn = _bench_name(uni)
+    data, bc, _, _ = load_daily(universe)
+    steps = data.close.index
+    last = steps[-1]
+    t0 = steps[-1 - days]
+    L = [f"# Looking back {days} trading days: what the model said, and what happened", "",
+         f"Prediction date: **{t0.date()}**. Outcome date: **{last.date()}**. "
+         f"{bn} over the period: **{bc.loc[last] / bc.loc[t0] - 1:+.2%}**.", "",
+         "Every prediction below is the one the model really produced on that date: models trained "
+         "only on earlier data, probabilities calibrated only on earlier results, and each horizon's "
+         "right to make calls judged only on outcomes known by then.", ""]
+
+    # The 1-month call made a month ago, stock by stock.
+    op = OUT / f"oos_{universe}_1m.pkl"
+    if op.exists():
+        hz = F.HORIZONS["1m"]
+        oos = pd.read_pickle(op)
+        d = oos.index.get_level_values(0)
+        d0 = d[d <= t0].max()
+        s = _skill_asof(oos, hz, uni, d0, None)
+        o = _calls(oos.xs(d0, level=0, drop_level=False), s).dropna(subset=["excess"])
+        o = o.reset_index(level=0, drop=True)
+        end = steps[min(steps.get_loc(d0) + hz.h, len(steps) - 1)]
+        px0, px1 = data.close.loc[d0], data.close.loc[end]
+        ic = o["p_beat"].rank().corr(o["excess"].rank())
+        L += [f"## 1 month: predictions of {d0.date()}, outcome on {end.date()}", "",
+              f"The horizon's status on {d0.date()}: **{s['verdict']}**"
+              + (" (AVOID calls allowed)" if s["verdict"] != "PROVEN" and s.get("avoid_proven") else "")
+              + f". Normally {s['base_rate']:.0%} of stocks beat {bn} over a month.", "",
+              *_score_lines(o, bn), "",
+              f"Rank correlation between the predicted P(beat {bn}) and what happened: **{ic:+.2f}** "
+              "(0 = no better than chance; the model's long-run average is about +0.04).", "",
+              f"| Stock | P(beat {bn}) | Call | Price {d0.date()} | Price {end.date()} | Return | vs {bn} | "
+              "Right? |", "|---|---|---|---|---|---|---|---|"]
+        for tk, r in o.sort_values("p_beat", ascending=False).iterrows():
+            right = ("yes" if r["excess"] > 0 else "no") if r["call"] == "BUY" else \
+                    ("yes" if r["excess"] < 0 else "no") if r["call"] == "AVOID" else ""
+            conf = f" ({r['confidence']})" if r["call"] in ("BUY", "AVOID") else ""
+            L.append(f"| {tk} | {r['p_beat']:.0%} | {r['call']}{conf} | {px0[tk]:,.2f} | {px1[tk]:,.2f} | "
+                     f"{r['fwd']:+.1%} | {r['excess']:+.1%} | {right} |")
+        L.append("")
+
+    # Every shorter-horizon prediction made during the month.
+    for key in ["intraday", "next_session", "1d", "1w"]:
+        op = OUT / f"oos_{universe}_{key}.pkl"
+        if not op.exists():
+            L += [f"## {key}: not tested yet", ""]
+            continue
+        hz = H.INTRADAY if key == "intraday" else F.HORIZONS[key]
+        cluster = "session" if key == "intraday" else None
+        oos = pd.read_pickle(op)
+        s = _skill_asof(oos, hz, uni, t0, cluster)
+        d = oos.index.get_level_values(0)
+        o = _calls(oos[(d >= t0) & (d.normalize() <= last)], s).dropna(subset=["excess"])
+        if o.empty:
+            continue
+        ic = o.groupby(level=0).apply(lambda g: g["p_beat"].rank().corr(g["excess"].rank())).mean()
+        n_pred = o.index.get_level_values(0).nunique()
+        L += [f"## {hz.label}: every prediction made during the month", "",
+              f"{n_pred} prediction times, {len(o):,} stock predictions. Status on {t0.date()}: "
+              f"**{s['verdict']}**" + (" (AVOID calls allowed)" if s["verdict"] != "PROVEN"
+                                       and s.get("avoid_proven") else "") + ".", "",
+              *_score_lines(o, bn), "",
+              f"Average rank correlation, predicted vs actual: **{ic:+.3f}**.", ""]
+    L += ["One month is a small sample: even a model with a real edge has bad months. Judge it "
+          "on the long-run track record (`forecast-test`), and use this to see it working."]
+    return "\n".join(L)
+
+
+def cmd_review(args) -> None:
+    text = review(args.universe, args.days)
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / f"review_{args.universe}.md").write_text(text)
+    print(text)

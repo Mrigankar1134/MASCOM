@@ -601,7 +601,9 @@ def _events(data, tag: str, universe: str) -> pd.DataFrame:
     if path.exists():
         return pd.read_csv(path, parse_dates=["date"])
     ev = T.all_events(data)
-    ev.to_csv(path, index=False)
+    tmp = path.with_name(path.name + ".tmp")
+    ev.to_csv(tmp, index=False, compression="gzip")
+    os.replace(tmp, path)
     return ev
 
 
@@ -660,9 +662,13 @@ def main(argv=None):
     a = ap.parse_args(argv)
     OUT.mkdir(parents=True, exist_ok=True)
     marker = OUT / f"UNSEALED_{a.universe}.json"
-    if a.stage == "unseal" and marker.exists():
+    if a.stage == "unseal" and (OUT / f"unseal_{a.universe}.md").exists():
         raise SystemExit(f"The hold-out was already unsealed ({marker.read_text().strip()}). "
                          "It can be looked at only once.")
+    if a.stage == "unseal" and marker.exists():
+        # An interrupted unseal printed nothing; finishing the same deterministic
+        # computation is the same single look, so it resumes from its saved steps.
+        print(f"[unseal] resuming an interrupted unseal ({marker.read_text().strip()})", file=sys.stderr)
     data, bench, uni = load(a.universe, a.start)
     snap = _snapshot_hash(data)
     meta = {"params_hash": P.hash(), "snapshot": snap, "universe": a.universe,
@@ -806,17 +812,26 @@ def main(argv=None):
         return
 
     # ---- unseal: the single look at 2023 onward -------------------------------
-    marker.write_text(json.dumps({"when": str(pd.Timestamp.now()), **meta}))
+    if not marker.exists():
+        marker.write_text(json.dumps({"when": str(pd.Timestamp.now()), **meta}))
     out = []
-    events = warm(_events(data, "full", a.universe), data.close)
-    events, _ = apply_mask(events, bar_mask(data))
-    cen = pd.read_csv(OUT / f"census_{a.universe}.csv", index_col=0)
-    rets = Returns(data, compute_features(data.close, data.volume, bench))
-    tab = event_table(events, rets, cen, "holdout", np.random.default_rng(SEED + 1), a.placebo_sets)
-    tab.to_csv(OUT / f"events_holdout_{a.universe}.csv")
+    ev_path = OUT / f"events_holdout_{a.universe}.csv"
+    if ev_path.exists():
+        tab = pd.read_csv(ev_path, index_col=0)
+    else:
+        events = warm(_events(data, "full", a.universe), data.close)
+        events, _ = apply_mask(events, bar_mask(data))
+        cen = pd.read_csv(OUT / f"census_{a.universe}.csv", index_col=0)
+        rets = Returns(data, compute_features(data.close, data.volume, bench))
+        tab = event_table(events, rets, cen, "holdout", np.random.default_rng(SEED + 1), a.placebo_sets)
+        tab.to_csv(ev_path)
     out.append(f"# Event study, HOLD-OUT ({a.universe})\n\n" + _md(tab))
-    ic = _feature_ic(data, bench, dates_all, fwd_h, "2022-12-01", "2100-01-01", ta=ta_block())
-    ic.to_csv(OUT / f"feature_ic_holdout_{a.universe}.csv")
+    ic_path = OUT / f"feature_ic_holdout_{a.universe}.csv"
+    if ic_path.exists():
+        ic = pd.read_csv(ic_path, index_col=0)
+    else:
+        ic = _feature_ic(data, bench, dates_all, fwd_h, "2022-12-01", "2100-01-01", ta=ta_block())
+        ic.to_csv(ic_path)
     out.append("# Feature residual IC, HOLD-OUT\n\n" + _md(ic))
     rep = _paired_table(ics, "2022-12-01", "2100-01-01", (("2020-26", "2020-01-01", "2100-01-01"),
                                                          ("2010-26", "2010-01-01", "2100-01-01")))

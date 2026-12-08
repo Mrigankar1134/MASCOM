@@ -150,8 +150,9 @@ def test_report(universe: str, keys: list[str]) -> str:
          "Every number is out of sample: at each date the models saw only data available then, "
          "and the probabilities were calibrated only on earlier predictions.", "",
          "| Horizon | Verdict | Test period | Ranking skill (IC, t) | IC 1st / 2nd half | AUC | "
-         "Brier skill | BUY calls vs index, after costs (t) | AVOID calls vs index (t) |",
-         "|---|---|---|---|---|---|---|---|---|"]
+         "Brier skill | BUY calls vs index, after costs (t) | BUY vs average stock (t) | "
+         "AVOID calls vs index (t) | AVOID vs average stock (t) |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
     detail = []
     for key in keys:
         sp = OUT / f"skill_{universe}_{key}.json"
@@ -159,14 +160,16 @@ def test_report(universe: str, keys: list[str]) -> str:
             continue
         s = json.loads(sp.read_text())
         if not s.get("n"):
-            L.append(f"| {s.get('label', key)} | {s['verdict']} | — | — | — | — | — | — | — |")
+            L.append(f"| {s.get('label', key)} | {s['verdict']} |" + " — |" * 9)
             continue
         f = lambda x, p="+.3f": "—" if x is None else format(x, p)
         L.append(f"| {s['label']} | **{s['verdict']}** | {s['start']} to {s['end']} | "
                  f"{f(s['ic_mean'])} ({f(s['ic_t'], '.1f')}) | {f(s['ic_first_half'])} / "
                  f"{f(s['ic_second_half'])} | {f(s['auc'], '.3f')} | {f(s['brier_skill'], '+.4f')} | "
                  f"{f(s['buy_net_excess'], '+.2%')} ({f(s['buy_net_t'], '.1f')}) | "
-                 f"{f(s['avoid_excess'], '+.2%')} ({f(s['avoid_t'], '.1f')}) |")
+                 f"{f(s.get('buy_vs_avg'), '+.2%')} ({f(s.get('buy_vs_avg_t'), '.1f')}) | "
+                 f"{f(s['avoid_excess'], '+.2%')} ({f(s['avoid_t'], '.1f')}) | "
+                 f"{f(s.get('avoid_vs_avg'), '+.2%')} ({f(s.get('avoid_vs_avg_t'), '.1f')}) |")
         detail += [f"## {s['label']}: {s['verdict']}", "", s["reason"] + ".",
                    f"Round-trip cost assumed: {s['cost_round_trip']:.2%}.", "",
                    "| Band (calibrated P(beat index)) | Calls | Right | Average vs index | "

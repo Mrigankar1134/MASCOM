@@ -55,14 +55,18 @@ python -m quantmodel picks --universe india               # BUY and AVOID lists,
 3. **Earning the right to call.** A horizon makes BUY or AVOID calls only if
    its test is **PROVEN**:
    - the ranking skill (rank IC) has a Newey-West t of at least 2, and is positive in both halves of the test period;
-   - and BUY calls beat the index **after a round trip of trading costs**, with t ≥ 2.
+   - BUY calls beat the index **after a round trip of trading costs**, with t ≥ 2;
+   - and BUY calls beat the **average stock in the universe** on the same dates, with t ≥ 2.
+     The universe is today's large caps, which flatters every stock against the
+     index (survivorship). Comparing with the average stock removes most of that
+     lift, so this checks that the model really picks better stocks.
 
    A horizon with real skill that does not pay for its costs is **WEAK**, and
    one without reliable skill is **NONE**. Neither makes BUY calls.
 4. **AVOID calls have a lower bar.** Not buying a stock costs nothing. A
    horizon with real skill can therefore still make AVOID calls, even if its
-   BUY calls don't pay for costs, provided its past AVOID calls lagged the
-   index with t ≤ −2. Otherwise it shows **NO CALL**, and its probabilities
+   BUY calls don't pay for costs, provided its past AVOID calls lagged both the
+   index and the average stock, each with t ≤ −2. Otherwise it shows **NO CALL**, and its probabilities
    are printed as leanings only.
 
 ## How to use it

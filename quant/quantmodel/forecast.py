@@ -471,6 +471,12 @@ def evaluate(oos: pd.DataFrame, hz: Horizon, cost: float, cluster: str | None = 
     buy_net = buy.groupby("_key")["excess"].mean().sort_index() - cost
     avoid = o[o["band"].str.startswith("AVOID")]
     avoid_ex = avoid.groupby("_key")["excess"].mean().sort_index()
+    # Selection skill: calls against the average stock of the universe on the
+    # same date. Survivorship (today's constituents) lifts every stock against
+    # the index alike, so this difference is largely free of it.
+    allm = o.groupby("_key")["excess"].mean()
+    buy_sel = (buy.groupby("_key")["excess"].mean() - allm).dropna().sort_index()
+    avoid_sel = (avoid.groupby("_key")["excess"].mean() - allm).dropna().sort_index()
     rel = (o.assign(bin=pd.qcut(o["p_beat"].rank(method="first"), 10, labels=False))
            .groupby("bin").agg(predicted=("p_beat", "mean"), observed=("excess", lambda s: (s > 0).mean()),
                                n=("excess", "size")))
@@ -489,15 +495,27 @@ def evaluate(oos: pd.DataFrame, hz: Horizon, cost: float, cluster: str | None = 
         "bands": rows,
         "reliability": rel.reset_index(drop=True).to_dict(orient="list"),
     }
+    res["buy_vs_avg"] = float(buy_sel.mean()) if len(buy_sel) else np.nan
+    res["buy_vs_avg_t"] = nw_t(buy_sel, lag) if len(buy_sel) else np.nan
+    res["avoid_vs_avg"] = float(avoid_sel.mean()) if len(avoid_sel) else np.nan
+    res["avoid_vs_avg_t"] = nw_t(avoid_sel, lag) if len(avoid_sel) else np.nan
+    fin = lambda x: x is not None and np.isfinite(x)  # noqa: E731
     real = (res["ic_t"] >= 2.0 and res["ic_first_half"] > 0 and res["ic_second_half"] > 0)
-    pays = (np.isfinite(res["buy_net_t"]) and res["buy_net_excess"] > 0 and res["buy_net_t"] >= 2.0)
-    # Avoiding a stock costs nothing, so AVOID calls need skill, not a cost hurdle.
-    res["avoid_proven"] = bool(real and np.isfinite(res["avoid_t"]) and res["avoid_excess"] < 0
-                               and res["avoid_t"] <= -2.0)
+    # BUY calls must beat the index after costs AND beat the average stock
+    # (selection skill, not survivorship).
+    pays = (fin(res["buy_net_t"]) and res["buy_net_excess"] > 0 and res["buy_net_t"] >= 2.0
+            and fin(res["buy_vs_avg_t"]) and res["buy_vs_avg"] > 0 and res["buy_vs_avg_t"] >= 2.0)
+    # Avoiding a stock costs nothing, so AVOID calls need skill, not a cost
+    # hurdle: they must lag both the index and the average stock.
+    res["avoid_proven"] = bool(real and fin(res["avoid_t"]) and res["avoid_excess"] < 0
+                               and res["avoid_t"] <= -2.0 and fin(res["avoid_vs_avg_t"])
+                               and res["avoid_vs_avg"] < 0 and res["avoid_vs_avg_t"] <= -2.0)
     if real and pays:
-        res["verdict"], res["reason"] = "PROVEN", "clear ranking skill, and BUY calls beat the index after costs"
+        res["verdict"], res["reason"] = ("PROVEN", "clear ranking skill; BUY calls beat the index after "
+                                         "costs and beat the average stock")
     elif real:
-        res["verdict"], res["reason"] = "WEAK", "real ranking skill, but BUY calls do not clear trading costs"
+        res["verdict"], res["reason"] = ("WEAK", "real ranking skill, but BUY calls do not clear trading "
+                                         "costs, or do not beat the average stock")
     else:
         why = (f"ranking skill t = {res['ic_t']:.1f}" if np.isfinite(res["ic_t"]) else "no skill")
         if np.isfinite(res["ic_t"]) and res["ic_t"] >= 2.0:

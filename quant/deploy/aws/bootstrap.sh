@@ -2,7 +2,10 @@
 # One-time setup of the quantmodel server on an Ubuntu 24.04 EC2 instance.
 #
 #   curl -O <raw URL of this file>   (or copy it over)
-#   sudo bash bootstrap.sh <git repo URL> [branch] [s3 bucket]
+#   sudo bash bootstrap.sh <git repo URL | s3://bucket/code/latest.tar.gz> [branch] [s3 bucket]
+#
+# The code comes from git, or from a tarball in S3 (`git archive` of the
+# branch), which needs no GitHub access on the server.
 #
 # Installs Python, clones the repo into /opt/quantmodel, creates a virtualenv,
 # sets the clock to IST, creates the data folders and installs the schedule.
@@ -26,7 +29,14 @@ id -u "$USER_NAME" >/dev/null 2>&1 || useradd --system --create-home --shell /bi
 mkdir -p "$APP" "$DATA/intraday" "$DATA/output" "$DATA/cache" /var/log/quantmodel
 chown -R "$USER_NAME":"$USER_NAME" "$APP" "$DATA" /var/log/quantmodel
 
-if [ ! -d "$APP/repo/.git" ]; then
+CODE_S3=""
+if [[ "$REPO" == s3://* ]]; then
+  CODE_S3="$REPO"
+  tmp=$(mktemp -d); aws s3 cp --only-show-errors "$REPO" "$tmp/code.tar.gz"
+  rm -rf "$APP/repo.new" && mkdir -p "$APP/repo.new" && tar -xzf "$tmp/code.tar.gz" -C "$APP/repo.new"
+  rm -rf "$APP/repo" && mv "$APP/repo.new" "$APP/repo" && rm -rf "$tmp"
+  chown -R "$USER_NAME":"$USER_NAME" "$APP/repo"
+elif [ ! -d "$APP/repo/.git" ]; then
   sudo -u "$USER_NAME" git clone --branch "$BRANCH" "$REPO" "$APP/repo"
 else
   sudo -u "$USER_NAME" git -C "$APP/repo" pull --ff-only
@@ -41,6 +51,7 @@ QUANTMODEL_DATA=$DATA
 QUANTMODEL_INTRADAY_STORE=$DATA/intraday
 QUANTMODEL_CACHE=$DATA/cache
 QUANTMODEL_S3_BUCKET=$BUCKET
+QUANTMODEL_CODE_S3=$CODE_S3
 EOF
 chmod 644 /etc/quantmodel.env
 

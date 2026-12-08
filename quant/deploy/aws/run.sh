@@ -41,7 +41,18 @@ case "$JOB" in
   review)        run review --universe india ;;
   forecast-test) run forecast-test --universe india ;;
   audit)         run audit --universe india ;;
-  update)        git -C "$QUANTMODEL_APP/repo" pull --ff-only >> "$LOG" 2>&1 ;;
+  update)
+    if [ -n "${QUANTMODEL_CODE_S3:-}" ]; then      # code delivered as a tarball in S3
+      tmp=$(mktemp -d)
+      if aws s3 cp --only-show-errors "$QUANTMODEL_CODE_S3" "$tmp/code.tar.gz" >> "$LOG" 2>&1; then
+        mkdir -p "$tmp/x" && tar -xzf "$tmp/code.tar.gz" -C "$tmp/x" && \
+          rsync -a --delete --exclude output --exclude .cache "$tmp/x/" "$QUANTMODEL_APP/repo/" >> "$LOG" 2>&1
+        "$QUANTMODEL_APP/venv/bin/pip" install -q -r "$QUANTMODEL_APP/repo/quant/requirements.txt" >> "$LOG" 2>&1
+      fi
+      rm -rf "$tmp"
+    else
+      git -C "$QUANTMODEL_APP/repo" pull --ff-only >> "$LOG" 2>&1
+    fi ;;
   backup)
     if [ -n "${QUANTMODEL_S3_BUCKET:-}" ]; then
       aws s3 sync "$QUANTMODEL_INTRADAY_STORE" "s3://$QUANTMODEL_S3_BUCKET/intraday/" --only-show-errors >> "$LOG" 2>&1

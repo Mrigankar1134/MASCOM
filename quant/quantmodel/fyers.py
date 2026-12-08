@@ -51,7 +51,9 @@ API = "https://api-t1.fyers.in/api/v3"
 DATA = "https://api-t1.fyers.in/data"
 HOME = Path(os.environ.get("QUANTMODEL_HOME", Path.home() / ".quantmodel"))
 CHUNK_DAYS = 90            # minute-resolution history is requested in windows of this length
-PAUSE = 0.4                # seconds between requests (stay well inside the rate limits)
+# Measured Dec 2026: 5-minute history reaches back only some months (June 2026 served, June
+# 2025 not); daily bars back to 2022. Upstox (from January 2022) is the history source.
+PAUSE = 1.2                # seconds between requests: faster bursts get "Invalid input" from /data/history
 
 
 def _log(m: str) -> None:
@@ -210,7 +212,7 @@ def today_bars(tickers: list[str], resolution: str = "5", get=None) -> dict[str,
     cfg = config()
     tok = access_token()
     day = _today_ist()
-    frames = {t: history(cfg["FYERS_APP_ID"], tok, symbol(t), day, day, resolution, get=get, pause=0.15)
+    frames = {t: history(cfg["FYERS_APP_ID"], tok, symbol(t), day, day, resolution, get=get, pause=0.5)
               for t in tickers}
     frames = {t: df for t, df in frames.items() if len(df)}
     return {f: pd.DataFrame({t: df[f] for t, df in frames.items()}) for f in I.FIELDS}

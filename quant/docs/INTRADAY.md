@@ -44,7 +44,16 @@ against 89% on Yahoo).
 **One caveat:** the bars are not adjusted for splits, so sessions that gap more
 than 20% are skipped. Those are corporate actions, not stocks in play.
 
-## Fyers: years of free history (run on your own computer)
+## Fyers: live bars (and recent history)
+
+Measured on the live API (December 2026): Fyers serves **5-minute bars only
+for recent months**. June 2026 works and June 2025 does not; daily bars go back
+to 2022. Requests sent faster than about one a second are refused with
+"Invalid input". So Upstox is the history source, and Fyers is a second live
+feed. On the AWS server, the credentials live in SSM Parameter Store and the
+daily login is `quantmodel-run fyers-url`, then `quantmodel-run fyers-code '<address>'`.
+
+## Fyers: setup on your own computer
 
 A free Fyers API app gives years of 5-minute NSE history, plus today's bars for
 live scans, and its 09:15 bar carries real volume. Your app secret and the

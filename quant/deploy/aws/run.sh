@@ -10,6 +10,10 @@ cd "$QUANTMODEL_APP/repo/quant"
 PY="$QUANTMODEL_APP/venv/bin/python"
 LOG="/var/log/quantmodel/$JOB.log"
 export OMP_NUM_THREADS=2
+# Upstox read-only analytics token (optional): loaded from SSM for this job only, never written to disk.
+UT=$(aws ssm get-parameter --with-decryption --name /quantmodel/upstox/ACCESS_TOKEN \
+     --query Parameter.Value --output text 2>/dev/null) && [ -n "$UT" ] && export UPSTOX_ACCESS_TOKEN="$UT"
+unset UT
 # Outputs (reports, ledgers, model files) live on the data disk, not in the repo checkout.
 mkdir -p "$QUANTMODEL_DATA/output"
 [ -L output ] || { rm -rf output; ln -s "$QUANTMODEL_DATA/output" output; }

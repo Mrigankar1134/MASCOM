@@ -99,13 +99,13 @@ def _snapshot_frame(day, S, prev, tickers, k, cum_hist, prev2, close5, today_par
 
 
 def build(bars: dict, days: list | None = None, partial_day: pd.Timestamp | None = None,
-          upto_k: int | None = None) -> pd.DataFrame:
+          upto_k: int | None = None, full: dict | None = None) -> pd.DataFrame:
     """Snapshot rows (day, minute, ticker) with features and, for complete
     sessions, labels. `partial_day`: the session in progress, up to bar `upto_k`."""
     tickers = list(bars["close"].columns)
     if I.INDEX not in tickers:
         raise SystemExit("NIFTY (^NSEI) bars are missing from the store.")
-    full = _sessions(bars)
+    full = full if full is not None else _sessions(bars)
     order = sorted(full)
     cum = {d: np.nancumsum(full[d]["volume"], axis=0) for d in order}
     last_close = {d: full[d]["close"][-1] for d in order}
@@ -148,6 +148,21 @@ def _design(df: pd.DataFrame) -> pd.DataFrame:
     return X
 
 
+def center_logits(df: pd.DataFrame, col: str, base_rate: float = 0.5, eps: float = 1e-4) -> pd.Series:
+    """Probabilities re-centred per snapshot (date, minute) in logit space."""
+    p = df[col].clip(eps, 1 - eps)
+    lg = np.log(p / (1 - p))
+    lg = lg - lg.groupby([df["date"], df["minute"]]).transform("mean") + np.log(base_rate / (1 - base_rate))
+    return 1 / (1 + np.exp(-lg))
+
+
+TRADABLE_LAST = 15 * 60 + 0      # entries after 15:00 can't be held to the close under MIS square-off
+
+
+def _snap_time(minute: int) -> str:
+    return f"{pd.Timestamp('2000-01-01 09:15') + pd.Timedelta(minutes=int(minute)):%H:%M}"
+
+
 class TrackerModel:
     def fit(self, rows: pd.DataFrame) -> "TrackerModel":
         from sklearn.ensemble import HistGradientBoostingClassifier
@@ -163,19 +178,25 @@ class TrackerModel:
 
     def predict(self, rows: pd.DataFrame) -> pd.DataFrame:
         X = _design(rows)
-        out = rows[["date", "minute", "ticker", "price", "dso"]].copy()
+        out = rows[["date", "minute", "ticker", "price", "dso", "relvol", "m_dso"]].copy()
         out["p60"] = self.m60.predict_proba(X)[:, 1]
         out["pclose"] = self.mc.predict_proba(X)[:, 1]
+        # Market-level and time-of-day inputs move every stock's probability together
+        # (in the afternoon the whole cross-section can sit below 0.50). The question is
+        # relative, so centre each snapshot in logit space: ranks are unchanged and the
+        # snapshot's mean probability sits at 0.50.
+        for c in ("p60", "pclose"):
+            out[f"{c}_c"] = center_logits(out, c)
         g = out.groupby(["date", "minute"])
         out["tier60"] = np.ceil(g["p60"].rank(pct=True) * 10).clip(1, 10).astype(int)
         out["tierclose"] = np.ceil(g["pclose"].rank(pct=True) * 10).clip(1, 10).astype(int)
         return out
 
 
-def train(bars: dict, before: pd.Timestamp) -> TrackerModel:
-    full = sorted(d for d in _sessions(bars) if d < before)
-    days = full[-TRAIN_SESSIONS:]
-    rows = build(bars, days).dropna(subset=["exc"])
+def train(bars: dict, before: pd.Timestamp, full: dict | None = None) -> TrackerModel:
+    full = full if full is not None else _sessions(bars)
+    days = sorted(d for d in full if d < before)[-TRAIN_SESSIONS:]
+    rows = build(bars, days, full=full).dropna(subset=["exc"])
     if len(rows) < MIN_TRAIN_ROWS:
         raise SystemExit(f"Not enough history to train ({len(rows)} rows).")
     m = TrackerModel().fit(rows)
@@ -316,20 +337,152 @@ def report(day: pd.Timestamp, pred: pd.DataFrame, act: pd.DataFrame, title_note:
     return "\n".join(L)
 
 
-def report_all() -> str:
-    days = sorted(OUT.glob("compare_*.csv"))
-    if not days:
-        return "No compared sessions yet."
-    per = pd.concat([pd.read_csv(p).assign(day=p.stem.split("_", 1)[1]) for p in days])
-    L = ["# Intraday tracker: all sessions so far", "", "| Session | 60-min IC | 60-min top minus bottom | "
-         "To-close IC | To-close top minus bottom | Baseline to-close IC |", "|---|---|---|---|---|---|"]
-    for day, g in per.groupby("day"):
-        L.append(f"| {day} | {g['60 min|IC'].mean():+.3f} | {(g['60 min|top'] - g['60 min|bottom']).mean():+.2%} | "
-                 f"{g['to close|IC'].mean():+.3f} | {(g['to close|top'] - g['to close|bottom']).mean():+.2%} | "
-                 f"{g['to close|baseline IC'].mean():+.3f} |")
-    L += ["", f"Across {per['day'].nunique()} sessions: average to-close IC {per['to close|IC'].mean():+.3f}, "
-              f"60-min IC {per['60 min|IC'].mean():+.3f}."]
+def records(merged: pd.DataFrame) -> pd.DataFrame:
+    """Per-stock prediction records with outcomes and scoring that does not
+    depend on the snapshot's probability level:
+    * right_vs_nifty: centred P(beat NIFTY) >= 0.5 agrees with the actual sign;
+    * right_tier: a top-two-tier stock beat the snapshot's average stock, or a
+      bottom-two-tier stock lagged it (middle tiers: no call)."""
+    m = merged.copy()
+    if "pclose_c" not in m:
+        m["pclose_c"] = center_logits(m, "pclose")
+    m["snapshot"] = [_snap_time(x) for x in m["minute"]]
+    m["tradable"] = m["minute"] + 9 * 60 + 15 <= TRADABLE_LAST
+    m["vs_avg"] = m["exc"] - m.groupby(["date", "minute"])["exc"].transform("mean")
+    ok = m["exc"].notna()
+    m["right_vs_nifty"] = np.where(ok, (m["pclose_c"] >= 0.5) == (m["exc"] > 0), np.nan)
+    m["right_tier"] = np.where(ok & (m["tierclose"] >= 9), m["vs_avg"] > 0,
+                               np.where(ok & (m["tierclose"] <= 2), m["vs_avg"] < 0, np.nan))
+    cols = ["date", "snapshot", "minute", "tradable", "ticker", "price", "pclose", "pclose_c", "tierclose",
+            "exc", "vs_avg", "right_vs_nifty", "right_tier", "p60", "ex60", "dso", "relvol", "m_dso"]
+    return m[[c for c in cols if c in m]]
+
+
+RVOL_BINS = [0, 1.0, 1.5, 2.5, np.inf]
+RVOL_LABELS = ["quiet (<1.0x)", "normal (1.0-1.5x)", "active (1.5-2.5x)", "in play (>2.5x)"]
+
+
+def _snap_stats(g: pd.DataFrame, ret: str = "exc", prob: str = "pclose") -> pd.Series:
+    g = g.dropna(subset=[ret])
+    if len(g) < 20:
+        return pd.Series({"ic": np.nan, "base_ic": np.nan, "top_minus_bottom": np.nan})
+    ic = g[prob].rank().corr(g[ret].rank())
+    base = g["dso"].rank().corr(g[ret].rank())
+    q = g[prob].rank(pct=True)
+    tmb = g.loc[q > 0.8, ret].mean() - g.loc[q <= 0.2, ret].mean()
+    return pd.Series({"ic": ic, "base_ic": base, "top_minus_bottom": tmb, "m_dso": g["m_dso"].iloc[0]})
+
+
+def multi_day(rec: pd.DataFrame, cost: float = 0.0015) -> dict[str, pd.DataFrame]:
+    """Across sessions, tradable snapshots only (09:45-15:00):
+    * summary: one observation per day, so the t-statistics carry no
+      intraday-overlap inflation;
+    * by_time: average per snapshot time;
+    * by_regime_ex_post: days where the momentum baseline worked ('trend') or
+      failed ('reversal'); diagnostic only, as it uses the outcome;
+    * by_regime_ex_ante: NIFTY's move since the open at the snapshot (up, flat,
+      down), which a live gate could use;
+    * by_rvol: the same within same-time relative-volume buckets."""
+    t = rec[rec["tradable"].astype(bool)].copy()
+    for c in ("relvol", "m_dso", "dso"):
+        if c not in t:
+            t[c] = np.nan
+    snap = t.groupby(["date", "snapshot"]).apply(_snap_stats).reset_index()
+    snap["ic_vs_base"] = snap["ic"] - snap["base_ic"]
+    snap["regime_ex_post"] = np.where(snap["base_ic"] > 0, "trend (momentum worked)", "reversal (momentum failed)")
+    snap["regime_ex_ante"] = pd.cut(snap["m_dso"], [-np.inf, -0.003, 0.003, np.inf],
+                                    labels=["NIFTY down > 0.3%", "NIFTY flat", "NIFTY up > 0.3%"])
+    daily = snap.groupby("date")[["ic", "base_ic", "top_minus_bottom"]].mean()
+    n = len(daily)
+    summary = pd.DataFrame({"mean": daily.mean(), "t (one obs per day)": daily.mean() / (daily.std(ddof=1) / np.sqrt(n)),
+                            "share of days > 0": (daily > 0).mean(), "days": n})
+    cols = ["ic", "base_ic", "ic_vs_base", "top_minus_bottom"]
+    by_time = snap.groupby("snapshot")[cols].mean()
+    reg_post = snap.groupby("regime_ex_post")[cols].mean().assign(snapshots=snap.groupby("regime_ex_post").size())
+    reg_ante = snap.groupby("regime_ex_ante", observed=True)[cols].mean().assign(
+        snapshots=snap.groupby("regime_ex_ante", observed=True).size())
+    t["rvol_bucket"] = pd.cut(t["relvol"], RVOL_BINS, labels=RVOL_LABELS)
+    rv = []
+    for b, g in t.groupby("rvol_bucket", observed=True):
+        s_ = g.groupby(["date", "snapshot"]).apply(_snap_stats)
+        rv.append({"bucket": b, "rows": len(g), "ic": s_["ic"].mean(), "top_minus_bottom": s_["top_minus_bottom"].mean(),
+                   "clears cost floor": bool(s_["top_minus_bottom"].mean() > cost)})
+    by_rvol = pd.DataFrame(rv).set_index("bucket") if rv else pd.DataFrame()
+    return {"summary": summary, "by_time": by_time, "by_regime_ex_post": reg_post,
+            "by_regime_ex_ante": reg_ante, "by_rvol": by_rvol}
+
+
+def _md_table(df: pd.DataFrame, pct_cols=("top_minus_bottom",), digits=3) -> list[str]:
+    cols = list(df.columns)
+    L = ["| " + " | ".join([df.index.name or ""] + [str(c) for c in cols]) + " |",
+         "|" + "---|" * (len(cols) + 1)]
+    for idx, r in df.iterrows():
+        cells = []
+        for c in cols:
+            v = r[c]
+            if isinstance(v, (bool, np.bool_)):
+                cells.append("yes" if v else "no")
+            elif isinstance(v, (int, np.integer)):
+                cells.append(f"{v:,}")
+            elif isinstance(v, (float, np.floating)):
+                cells.append("—" if not np.isfinite(v) else (f"{v:+.2%}" if c in pct_cols else f"{v:+.{digits}f}"))
+            else:
+                cells.append(str(v))
+        L.append(f"| {idx} | " + " | ".join(cells) + " |")
+    return L
+
+
+def multi_day_report(rec: pd.DataFrame, title: str, cost: float = 0.0015) -> str:
+    r = multi_day(rec, cost)
+    s = r["summary"].copy()
+    s.index.name = "measure (to close)"
+    L = [f"# {title}", "",
+         f"{rec['date'].nunique()} sessions, tradable snapshots only (09:45-15:00; later entries cannot be held "
+         "to the close under intraday square-off). Top minus bottom = top fifth minus bottom fifth by the model's "
+         "score, return vs NIFTY to the close. Baseline = 'up most since the open keeps outperforming'. "
+         f"Intraday cost floor: about {cost:.2%} per round trip.", "",
+         "## Summary (one observation per day)", "",
+         *_md_table(s.drop(columns=["days"]), pct_cols=()), "",
+         f"Days: {int(s['days'].iloc[0])}. In this table 'top_minus_bottom' is in fractions (0.001 = 0.10%).", "",
+         "## By time of day", "", *_md_table(r["by_time"]), "",
+         "## By day type, after the fact (diagnostic: uses the outcome)", "", *_md_table(r["by_regime_ex_post"]), "",
+         "## By NIFTY's move since the open at the snapshot (usable live)", "", *_md_table(r["by_regime_ex_ante"]), "",
+         "## By relative volume at the snapshot (stocks in play)", "", *_md_table(r["by_rvol"]), ""]
     return "\n".join(L)
+
+
+def backtest(bars: dict, sessions: int = 250, refit_every: int = 21) -> pd.DataFrame:
+    """Walk-forward replay of the last `sessions` sessions: each predicted by a
+    model trained only on the TRAIN_SESSIONS sessions before its refit date,
+    with features from bars up to each snapshot only."""
+    idx = bars["close"].index
+    days_all = sorted(set(idx.normalize()))
+    keep = days_all[-(sessions + TRAIN_SESSIONS + 25):]
+    m = idx.normalize().isin(keep)
+    bars = {f: v.loc[m] for f, v in bars.items()}
+    full = _sessions(bars)
+    test_days = sorted(full)[-sessions:]
+    model, out = None, []
+    for i, d in enumerate(test_days):
+        if model is None or i % refit_every == 0:
+            model = train(bars, d, full)
+        rows = build(bars, [d], full=full)
+        if rows.empty:
+            continue
+        pred = model.predict(rows.drop(columns=["ex60", "exc"]))
+        merged = pred.merge(rows[["minute", "ticker", "ex60", "exc"]], on=["minute", "ticker"], how="left")
+        out.append(records(merged))
+        if i % 25 == 0:
+            _log(f"backtest {i + 1}/{len(test_days)} {d.date()}")
+    return pd.concat(out, ignore_index=True)
+
+
+def report_all() -> str:
+    files = sorted(OUT.glob("record_*.csv"))
+    if not files:
+        return "No compared sessions yet."
+    rec = pd.concat([pd.read_csv(f, parse_dates=["date"]) for f in files])
+    return multi_day_report(rec, "Intraday tracker: all live and replayed sessions")
 
 
 # --------------------------------------------------------------------------- #
@@ -393,12 +546,7 @@ def _report_day(day: pd.Timestamp, bars: dict, note: str = "") -> str:
     text = report(day, pred, act, note)
     per, merged = compare(pred, act)
     per.to_csv(OUT / f"compare_{day.date()}.csv", index=False)
-    rec = merged.assign(snapshot=[f"{pd.Timestamp('2000-01-01 09:15') + pd.Timedelta(minutes=int(m)):%H:%M}"
-                                  for m in merged["minute"]],
-                        right_to_close=np.where(merged["exc"].notna(),
-                                                (merged["pclose"] >= 0.5) == (merged["exc"] > 0), np.nan))
-    rec[["snapshot", "ticker", "price", "pclose", "tierclose", "exc", "right_to_close", "p60", "ex60"]].to_csv(
-        OUT / f"record_{day.date()}.csv", index=False)
+    records(merged).to_csv(OUT / f"record_{day.date()}.csv", index=False)
     (OUT / f"report_{day.date()}.md").write_text(text)
     return text
 
@@ -432,7 +580,20 @@ def cmd_replay(args) -> None:
     print(_report_day(day, bars, note))
 
 
+def cmd_backtest(args) -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    rec = backtest(I.load_store(), args.sessions)
+    rec.to_csv(OUT / "backtest_records.csv.gz", index=False)
+    text = multi_day_report(rec, f"Intraday tracker, walk-forward backtest ({rec['date'].nunique()} sessions, "
+                                 f"{pd.Timestamp(rec['date'].min()).date()} to {pd.Timestamp(rec['date'].max()).date()})")
+    (OUT / "backtest_report.md").write_text(text)
+    print(text)
+
+
 def add_commands(sub) -> None:
+    b = sub.add_parser("track-backtest", help="walk-forward replay of the tracker over past sessions")
+    b.add_argument("--sessions", type=int, default=250)
+    b.set_defaults(func=cmd_backtest)
     t = sub.add_parser("track-train", help="fit the intraday tracker on recent sessions (morning)")
     t.set_defaults(func=cmd_train)
     s = sub.add_parser("track-snapshot", help="predict now (60 min and to the close) and record it")

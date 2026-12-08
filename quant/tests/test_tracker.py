@@ -77,3 +77,34 @@ def test_store_fields_share_rows_and_session_hours(tmp_path, monkeypatch):
     out = I.load_store()
     assert all(v.index.equals(out["close"].index) for v in out.values())
     assert out["close"].index.max().strftime("%H:%M") == "15:25"
+
+
+def test_centering_keeps_ranks_and_moves_the_mean_to_half():
+    df = pd.DataFrame({"date": pd.Timestamp("2026-01-05"), "minute": [330] * 5,
+                       "pclose": [0.47, 0.30, 0.25, 0.20, 0.17]})
+    c = TR.center_logits(df, "pclose")
+    assert list(c.rank()) == list(df["pclose"].rank())
+    lg = np.log(c / (1 - c))
+    assert abs(lg.mean()) < 1e-9 and c.iloc[0] > 0.5                  # the top pick is back above 0.50
+
+
+def test_records_score_tiers_against_the_average_stock():
+    m = pd.DataFrame({"date": pd.Timestamp("2026-01-05"), "minute": 330, "ticker": list("ABCDEFGHIJ"),
+                      "price": 1.0, "pclose": np.linspace(0.6, 0.2, 10), "tierclose": list(range(10, 0, -1)),
+                      "exc": [0.004, 0.003, 0, 0, 0, 0, 0, 0, -0.001, -0.002], "p60": 0.5, "ex60": 0.0})
+    r = TR.records(m)
+    assert r.loc[r["ticker"] == "A", "right_tier"].item() == 1          # top tier beat the average
+    assert r.loc[r["ticker"] == "J", "right_tier"].item() == 1          # bottom tier lagged it
+    assert np.isnan(r.loc[r["ticker"] == "E", "right_tier"].item())     # middle tier: no call
+    late = TR.records(m.assign(minute=355))                              # 15:10
+    assert not late["tradable"].any()
+
+
+def test_multi_day_uses_one_observation_per_day(monkeypatch):
+    bars = _bars(n_days=50)
+    monkeypatch.setattr(TR, "TRAIN_SESSIONS", 20)
+    monkeypatch.setattr(TR, "MIN_TRAIN_ROWS", 1000)
+    rec = TR.backtest(bars, sessions=10, refit_every=5)
+    out = TR.multi_day(rec)
+    assert int(out["summary"]["days"].iloc[0]) == rec["date"].nunique() == 10
+    assert set(out["by_time"].index) <= {TR._snap_time(m) for m in TR.SNAP_MIN}

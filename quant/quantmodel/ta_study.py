@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -604,9 +605,10 @@ def _events(data, tag: str, universe: str) -> pd.DataFrame:
     return ev
 
 
-def _feature_ic(data, bench, dates, fwd_h, months_lo, months_hi):
+def _feature_ic(data, bench, dates, fwd_h, months_lo, months_hi, ta=None):
     feats = compute_features(data.close, data.volume, bench)
-    ta = T.ta_feature_block(data, bench, level="full", dates=dates)
+    if ta is None:
+        ta = T.ta_feature_block(data, bench, level="full", dates=dates)
     raw = set(T.TA_RAW)
     panel = build_panel(data.close, {**feats, **ta}, dates, fwd_h, raw_features=raw)
     lo, hi = pd.Timestamp(months_lo), pd.Timestamp(months_hi)
@@ -715,8 +717,20 @@ def main(argv=None):
         print(f"\nGated features (for R3): {list(gated) or 'none'}")
         return
 
-    ta = T.ta_feature_block(data, bench, level="full", dates=dates_all)
-    block = {k: ta[k] for k in TA_BLOCK}
+    _ta: dict = {}
+
+    def ta_block() -> dict:
+        """The full TA feature block, computed once and cached on disk."""
+        if not _ta:
+            cp = OUT / f"tablock_{a.universe}_{P.hash()}_{snap}.pkl"
+            if cp.exists():
+                _ta.update(pd.read_pickle(cp))
+            else:
+                _ta.update(T.ta_feature_block(data, bench, level="full", dates=dates_all))
+                tmp = cp.with_suffix(".tmp")
+                pd.to_pickle(dict(_ta), tmp)
+                os.replace(tmp, cp)
+        return _ta
 
     if a.stage == "model":
         gated_path = OUT / f"gated_{a.universe}.json"
@@ -728,15 +742,15 @@ def main(argv=None):
             if run == "R1":
                 extra = {}
             elif run == "R2":
-                extra = block
+                extra = {k: ta_block()[k] for k in TA_BLOCK}
             elif run == "R4":
-                extra = _permute_rows(block, SEED)
+                extra = _permute_rows({k: ta_block()[k] for k in TA_BLOCK}, SEED)
             elif run == "R3":
                 gated = json.loads(gated_path.read_text()) if gated_path.exists() else []
                 if not gated or set(gated) == set(TA_BLOCK):
                     print("[R3] not run: gated set empty or equal to the block", file=sys.stderr)
                     continue
-                extra = {k: ta[k] for k in gated}
+                extra = {k: ta_block()[k] for k in gated}
             else:
                 raise SystemExit(f"unknown run {run}")
             raw = frozenset(k for k in extra if k in T.TA_RAW)
@@ -797,7 +811,7 @@ def main(argv=None):
     tab = event_table(events, rets, cen, "holdout", np.random.default_rng(SEED + 1), a.placebo_sets)
     tab.to_csv(OUT / f"events_holdout_{a.universe}.csv")
     out.append(f"# Event study, HOLD-OUT ({a.universe})\n\n" + _md(tab))
-    ic = _feature_ic(data, bench, dates_all, fwd_h, "2022-12-01", "2100-01-01")
+    ic = _feature_ic(data, bench, dates_all, fwd_h, "2022-12-01", "2100-01-01", ta=ta_block())
     ic.to_csv(OUT / f"feature_ic_holdout_{a.universe}.csv")
     out.append("# Feature residual IC, HOLD-OUT\n\n" + _md(ic))
     rep = _paired_table(ics, "2022-12-01", "2100-01-01", (("2020-26", "2020-01-01", "2100-01-01"),

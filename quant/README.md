@@ -81,6 +81,7 @@ python -m quantmodel intraday-test         # walk-forward test: ORB5, ORB15, VWA
 python -m quantmodel intraday-scan         # during market hours: setups, scored, paper ledger
 python -m quantmodel intraday-collect --source upstox --start 2022-01-01   # free, no login: 5-minute bars since 2022
 python -m quantmodel fyers-login           # free Fyers account: daily login, then --source fyers for years of bars
+python -m quantmodel track-snapshot        # intraday: predict every 30 min, record; track-report compares after the close
 
 # Full report on one stock, ranked against a universe
 python -m quantmodel analyze RELIANCE.NS --universe india

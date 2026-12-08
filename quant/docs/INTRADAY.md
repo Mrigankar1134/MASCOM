@@ -175,3 +175,42 @@ If you later connect a broker for live trading, check your broker's and SEBI's c
 - order-rate limits;
 - price-protected orders;
 - an independent square-off before the broker's own.
+
+## Prediction tracker: predict, record, compare (`tracker.py`)
+
+```bash
+python -m quantmodel track-train                       # before the open: fit on the last 120 sessions
+python -m quantmodel track-snapshot --source upstox    # during the session: predict now and record it
+python -m quantmodel track-report --source upstox      # after the close: predictions vs what happened
+python -m quantmodel track-report --all                # every compared session so far
+python -m quantmodel track-replay --date 2026-12-08    # a past session, snapshot by snapshot
+```
+
+**What it predicts.** Every 30 minutes (09:45 to 14:45 IST), for every stock:
+- P(beats NIFTY over the next 60 minutes);
+- P(beats NIFTY from now to the close);
+- a tier (decile) for each.
+
+**What it uses.** The model reads, at each snapshot:
+- the move since the open, over the last 30 minutes and over the last 5 minutes;
+- the gap, and yesterday's and the last week's return;
+- the range so far and the position in it;
+- the distance from VWAP;
+- volume so far against the stock's normal volume up to the same time of day;
+- NIFTY's own move and gap.
+
+It is trained only on earlier sessions.
+
+**How it records.** Each prediction is written to `output/tracker/ledger_<date>.csv`
+with the price at that moment, before the outcome exists.
+
+**The daily report** (`output/tracker/report_<date>.md`) shows, per snapshot:
+- the rank correlation between predicted and actual moves (IC);
+- the top tier against the bottom tier;
+- how often top-tier stocks beat NIFTY;
+- a naive baseline, "the stocks up most since the open keep outperforming";
+- the top and bottom three picks, with their actual results.
+
+On the server it runs by itself: training at 09:05, snapshots at :46 and :16 past
+each hour, the report at 15:50. This horizon has no proven edge, so these are
+predictions to track, not trade calls.

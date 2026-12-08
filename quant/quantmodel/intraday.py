@@ -531,7 +531,13 @@ def evaluate(wf: pd.DataFrame, p: IntradayParams = P, seed: int = 0) -> dict:
         m = r["meta_filtered"]
         ok = (m.get("n", 0) >= p.min_oos_trades and m["net"] > 0 and m["t"] >= 2.0
               and r["first_half"].get("net", -1) > 0 and r["second_half"].get("net", -1) > 0)
-        if m.get("n", 0) < p.min_oos_trades:
+        a = r["all_setups"]
+        if m.get("n", 0) < p.min_oos_trades and a.get("n", 0) >= p.min_oos_trades and a["net"] <= 0:
+            # The filter takes too few trades to judge, but the setup itself has a clear record.
+            r["verdict"] = "NO EDGE"
+            r["reason"] = (f"taken on every signal ({a['n']:,} trades) it averages {a['net']:+.3%} after costs "
+                           f"(t {a['t']:.1f}); the meta filter approves only {m.get('n', 0)}")
+        elif m.get("n", 0) < p.min_oos_trades:
             r["verdict"] = "INSUFFICIENT DATA"
             r["reason"] = (f"{m.get('n', 0)} out-of-sample trades; at least {p.min_oos_trades} are needed. "
                            "Keep collecting: the store grows with every run.")

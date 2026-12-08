@@ -271,9 +271,11 @@ def _rows(model, now_rows, features, cal, skill, hz) -> list[dict]:
     pu = cal["p_up"].predict(pr["p_up_raw"].to_numpy())
     out = []
     for (_, tk), b, u, q10, q50, q90 in zip(pr.index, pb, pu, pr["q10"], pr["q50"], pr["q90"]):
-        call, conf = F.make_call(b, skill["verdict"])
+        base = skill.get("base_rate", 0.5)
+        call, conf = F.make_call(b, skill["verdict"], base, bool(skill.get("avoid_proven")))
         out.append({"ticker": tk, "horizon": hz.key, "label": hz.label, "p_beat": b, "p_up": u,
-                    "q10": q10, "q50": q50, "q90": q90, "band": F.band(b), "call": call,
+                    "base": base, "q10": q10, "q50": q50, "q90": q90, "band": F.band(b, base),
+                    "call": call,
                     "confidence": conf, "verdict": skill["verdict"],
                     "track": F.track_record(skill, b)})
     return out
@@ -288,6 +290,8 @@ def _bench_name(uni) -> str:
 
 
 def _verdict_text(s: dict) -> str:
+    if s["verdict"] != "PROVEN" and s.get("avoid_proven"):
+        return "AVOID calls only (losers are identifiable; winners do not pay for costs)"
     return {"PROVEN": "proven edge", "WEAK": "edge smaller than costs", "NONE": "no proven edge"}[s["verdict"]]
 
 
@@ -304,7 +308,8 @@ def predict_report(ticker: str, df: pd.DataFrame, meta: dict) -> str:
         if key not in d.index:
             continue
         r = d.loc[key]
-        L.append(f"| {r['label']} | **{r['call']}** | {r['confidence']} | {r['p_beat']:.0%} | "
+        L.append(f"| {r['label']} | **{r['call']}** | {r['confidence']} | {r['p_beat']:.0%} "
+                 f"(normal {r['base']:.0%}) | "
                  f"{r['p_up']:.0%} | {r['q10']:+.1%} to {r['q90']:+.1%} | "
                  f"{_verdict_text(meta['skills'][key])} |")
     L += ["", "What the calls are based on:", ""]
@@ -343,7 +348,7 @@ def picks_report(df: pd.DataFrame, meta: dict, top: int = 10) -> str:
         if g.empty:
             continue
         L += [f"## {s['label']}: {_verdict_text(s)}", ""]
-        if s["verdict"] != "PROVEN":
+        if s["verdict"] != "PROVEN" and not s.get("avoid_proven"):
             L += [f"No calls ({s['reason']}). Strongest leanings, for information only:", "",
                   f"* Most likely to beat {bn}: " + ", ".join(
                       f"{t} {p:.0%}" for t, p in zip(g['ticker'].head(5), g['p_beat'].head(5))),
@@ -351,13 +356,18 @@ def picks_report(df: pd.DataFrame, meta: dict, top: int = 10) -> str:
                       f"{t} {p:.0%}" for t, p in zip(g['ticker'].tail(5)[::-1], g['p_beat'].tail(5)[::-1])),
                   ""]
             continue
-        for action, sub in (("BUY", g[g["call"] == "BUY"].head(top)),
-                            ("AVOID", g[g["call"] == "AVOID"].sort_values("p_beat").head(top))):
+        lists = [("AVOID", g[g["call"] == "AVOID"].sort_values("p_beat").head(top))]
+        if s["verdict"] == "PROVEN":
+            lists.insert(0, ("BUY", g[g["call"] == "BUY"].head(top)))
+        else:
+            L += [f"No BUY calls ({s['reason']}).", ""]
+        for action, sub in lists:
             L += [f"**{action}** ({len(g[g['call'] == action])} stocks qualify)", ""]
             if sub.empty:
                 L += ["None today.", ""]
                 continue
-            L += [f"| Stock | Confidence | P(beat {bn}) | P(up) | Range vs {bn} (10-90%) | Past calls like this |",
+            L += [f"Normally {s['base_rate']:.0%} of stocks beat {bn} over this horizon.", "",
+                  f"| Stock | Confidence | P(beat {bn}) | P(up) | Range vs {bn} (10-90%) | Past calls like this |",
                   "|---|---|---|---|---|---|"]
             for _, r in sub.iterrows():
                 L.append(f"| {r['ticker']} | {r['confidence']} | {r['p_beat']:.0%} | {r['p_up']:.0%} | "
@@ -384,9 +394,27 @@ def _keys(arg: str | None) -> list[str]:
     return ks
 
 
+def rescore(universe: str, keys: list[str]) -> None:
+    """Re-evaluate saved out-of-sample predictions (after a change to the
+    evaluation rules) without re-running the models."""
+    uni = get_universe(universe)
+    for key in keys:
+        op = OUT / f"oos_{universe}_{key}.pkl"
+        if not op.exists():
+            continue
+        hz = H.INTRADAY if key == "intraday" else F.HORIZONS[key]
+        oos = pd.read_pickle(op)
+        skill = F.evaluate(oos, hz, _cost(hz, uni), cluster="session" if key == "intraday" else None)
+        F.save_skill(skill, OUT / f"skill_{universe}_{key}.json")
+        _log(f"{key}: {skill['verdict']} ({skill.get('reason', '')})")
+
+
 def cmd_forecast_test(args) -> None:
     keys = _keys(args.horizons)
-    run_test(args.universe, keys, args.start)
+    if args.rescore:
+        rescore(args.universe, keys)
+    else:
+        run_test(args.universe, keys, args.start)
     text = test_report(args.universe, ALL_KEYS)
     (OUT / f"report_{args.universe}.md").write_text(text)
     print(text)
@@ -420,6 +448,8 @@ def add_commands(sub) -> None:
     t.add_argument("--universe", default="india")
     t.add_argument("--horizons", default="all", help=f"comma list from {ALL_KEYS}")
     t.add_argument("--start", default="2006-01-01")
+    t.add_argument("--rescore", action="store_true",
+                   help="re-evaluate saved predictions without re-running the models")
     t.set_defaults(func=cmd_forecast_test)
 
     p = sub.add_parser("predict", help="one stock: calls and confidence for every horizon")

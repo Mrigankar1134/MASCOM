@@ -23,17 +23,21 @@ python -m quantmodel picks --universe india               # BUY and AVOID lists,
 - **P(beat index)**: the probability that the stock does better than the benchmark (NIFTYBEES for India) over the horizon.
 - **P(up)**: the probability that the stock's own price rises.
 - **Range vs index (10-90%)**: the stock's return minus the index's; it should land inside this range 8 times out of 10.
-- **Call and confidence**, from the calibrated P(beat index):
+- **Call and confidence**, from how far the calibrated P(beat index) sits
+  above or below the horizon's **normal odds**: the share of stocks that beat
+  the index over that horizon. These odds are usually a little under 50%,
+  because a few big winners pull the index average up. Over the rest of a
+  trading day, for example, only about 47% of stocks beat the NIFTY.
 
-| P(beat index) | Call |
+| P(beat index) minus the normal odds | Call |
 |---|---|
-| 60% or more | BUY, High confidence |
-| 55-60% | BUY, Medium |
-| 52-55% | BUY, Low |
-| 48-52% | HOLD / NEUTRAL |
-| 45-48% | AVOID, Low |
-| 40-45% | AVOID, Medium |
-| below 40% | AVOID, High |
+| +10 points or more | BUY, High confidence |
+| +5 to +10 | BUY, Medium |
+| +2 to +5 | BUY, Low |
+| −2 to +2 | HOLD / NEUTRAL |
+| −2 to −5 | AVOID, Low |
+| −5 to −10 | AVOID, Medium |
+| −10 or less | AVOID, High |
 
 - **Track record**, for example "past BUY-Medium calls: 4,120, 56% beat the index, average +0.9% vs index".
 
@@ -54,8 +58,12 @@ python -m quantmodel picks --universe india               # BUY and AVOID lists,
    - and BUY calls beat the index **after a round trip of trading costs**, with t ≥ 2.
 
    A horizon with real skill that does not pay for its costs is **WEAK**, and
-   one without reliable skill is **NONE**. Both show **NO CALL**; their
-   probabilities are printed as leanings only.
+   one without reliable skill is **NONE**. Neither makes BUY calls.
+4. **AVOID calls have a lower bar.** Not buying a stock costs nothing. A
+   horizon with real skill can therefore still make AVOID calls, even if its
+   BUY calls don't pay for costs, provided its past AVOID calls lagged the
+   index with t ≤ −2. Otherwise it shows **NO CALL**, and its probabilities
+   are printed as leanings only.
 
 ## How to use it
 

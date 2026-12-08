@@ -106,20 +106,30 @@ def round_trip_cost(hz: Horizon, market: str, cost_bps: float) -> float:
     return 2 * cost_bps / 1e4
 
 
-# Confidence bands on the calibrated P(beat index).
-BANDS = [  # (lower bound inclusive, name)
-    (0.60, "BUY-High"), (0.55, "BUY-Medium"), (0.52, "BUY-Low"),
-    (0.48, "NEUTRAL"), (0.45, "AVOID-Low"), (0.40, "AVOID-Medium"), (-1.0, "AVOID-High"),
-]
-BAND_ORDER = [b for _, b in BANDS]
+# Confidence bands: how far the calibrated P(beat index) sits above or below
+# the horizon's normal odds (the share of stocks that beat the index). Over a
+# day, for instance, only about 48% of stocks beat the index, because a few
+# big winners pull the index average up; 56% is then a strong call.
+BAND_ORDER = ["BUY-High", "BUY-Medium", "BUY-Low", "NEUTRAL", "AVOID-Low", "AVOID-Medium", "AVOID-High"]
 
 
-def band(p: float) -> str:
-    if not np.isfinite(p):
+def band(p: float, base: float = 0.5) -> str:
+    """Band of a calibrated probability `p` against the base rate `base`."""
+    if not (np.isfinite(p) and np.isfinite(base)):
         return "NEUTRAL"
-    for lo, name in BANDS:
-        if p >= lo:
-            return name
+    d = p - base
+    if d >= 0.10:
+        return "BUY-High"
+    if d >= 0.05:
+        return "BUY-Medium"
+    if d >= 0.02:
+        return "BUY-Low"
+    if d > -0.02:
+        return "NEUTRAL"
+    if d > -0.05:
+        return "AVOID-Low"
+    if d > -0.10:
+        return "AVOID-Medium"
     return "AVOID-High"
 
 
@@ -440,7 +450,7 @@ def evaluate(oos: pd.DataFrame, hz: Horizon, cost: float, cluster: str | None = 
     except ValueError:
         auc = np.nan
 
-    o = o.assign(band=[band(p) for p in o["p_beat"]], _key=np.asarray(key))
+    o = o.assign(band=[band(p, b) for p, b in zip(o["p_beat"], o["base_beat"])], _key=np.asarray(key))
     rows = {}
     for b in BAND_ORDER:
         g = o[o["band"] == b]
@@ -467,7 +477,7 @@ def evaluate(oos: pd.DataFrame, hz: Horizon, cost: float, cluster: str | None = 
 
     res = {
         "horizon": hz.key, "label": hz.label, "cost_round_trip": cost,
-        "n": len(o), "dates": int(d.nunique()),
+        "n": len(o), "dates": int(d.nunique()), "base_rate": float(y.mean()),
         "start": str(d.min().date()), "end": str(d.max().date()),
         "ic_mean": float(ic.mean()), "ic_t": nw_t(ic, lag),
         "ic_first_half": float(ic.iloc[:half].mean()), "ic_second_half": float(ic.iloc[half:].mean()),
@@ -481,6 +491,9 @@ def evaluate(oos: pd.DataFrame, hz: Horizon, cost: float, cluster: str | None = 
     }
     real = (res["ic_t"] >= 2.0 and res["ic_first_half"] > 0 and res["ic_second_half"] > 0)
     pays = (np.isfinite(res["buy_net_t"]) and res["buy_net_excess"] > 0 and res["buy_net_t"] >= 2.0)
+    # Avoiding a stock costs nothing, so AVOID calls need skill, not a cost hurdle.
+    res["avoid_proven"] = bool(real and np.isfinite(res["avoid_t"]) and res["avoid_excess"] < 0
+                               and res["avoid_t"] <= -2.0)
     if real and pays:
         res["verdict"], res["reason"] = "PROVEN", "clear ranking skill, and BUY calls beat the index after costs"
     elif real:
@@ -497,10 +510,15 @@ def evaluate(oos: pd.DataFrame, hz: Horizon, cost: float, cluster: str | None = 
 # Calls
 # --------------------------------------------------------------------------- #
 
-def make_call(p_beat: float, verdict: str) -> tuple[str, str]:
-    """(call, confidence) from a calibrated probability and the horizon's verdict."""
-    b = band(p_beat)
+def make_call(p_beat: float, verdict: str, base: float = 0.5,
+              avoid_proven: bool = False) -> tuple[str, str]:
+    """(call, confidence) from a calibrated probability, the horizon's base
+    rate and its verdict. A horizon whose BUY calls do not pay for their costs
+    can still make AVOID calls if those are proven."""
+    b = band(p_beat, base)
     if verdict != "PROVEN":
+        if avoid_proven and b.startswith("AVOID"):
+            return "AVOID", b.split("-")[1]
         return "NO CALL", "—"
     if b == "NEUTRAL":
         return "HOLD / NEUTRAL", "—"
@@ -510,7 +528,7 @@ def make_call(p_beat: float, verdict: str) -> tuple[str, str]:
 
 def track_record(skill: dict, p_beat: float) -> str:
     """One line on how past calls in the same band turned out."""
-    b = band(p_beat)
+    b = band(p_beat, skill.get("base_rate", 0.5))
     r = skill.get("bands", {}).get(b, {})
     if not r or not r.get("n"):
         return "no past calls in this band"

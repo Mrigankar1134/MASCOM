@@ -122,6 +122,18 @@ def test_calls_only_from_proven_horizons():
     assert F.band(0.30) == "AVOID-High"
 
 
+def test_bands_are_relative_to_the_normal_odds():
+    # Where only 48% of stocks normally beat the index, 53% is a BUY ...
+    assert F.band(0.53, base=0.48) == "BUY-Medium"
+    assert F.band(0.50, base=0.48) == "BUY-Low"
+    # ... and 49% is no better than normal.
+    assert F.band(0.49, base=0.48) == "NEUTRAL"
+    assert F.make_call(0.40, "PROVEN", base=0.48) == ("AVOID", "Medium")
+    # A horizon whose BUYs do not pay can still warn off losers.
+    assert F.make_call(0.40, "WEAK", base=0.48, avoid_proven=True) == ("AVOID", "Medium")
+    assert F.make_call(0.60, "WEAK", base=0.48, avoid_proven=True) == ("NO CALL", "—")
+
+
 def _bars(n_sessions=40, seed=0):
     rng = np.random.default_rng(seed)
     days = pd.bdate_range("2024-01-01", periods=n_sessions)

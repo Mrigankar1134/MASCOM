@@ -97,6 +97,13 @@ def selection(o: pd.DataFrame, hz: F.Horizon, cost: float, col: str = "p_beat_ra
             "dates": int(len(ic))}
 
 
+def _buy_band(o: pd.DataFrame) -> pd.Series:
+    """True where the calibrated probability is in a BUY band, whether or not
+    the horizon is allowed to make calls."""
+    return pd.Series([F.band(p, b).startswith("BUY") for p, b in zip(o["p_beat"], o["base_beat"])],
+                     index=o.index)
+
+
 def _calls(o: pd.DataFrame, skill: dict) -> pd.Series:
     return pd.Series([F.make_call(p, skill["verdict"], b, bool(skill.get("avoid_proven")))[0]
                       for p, b in zip(o["p_beat"], o["base_beat"])], index=o.index)
@@ -135,7 +142,7 @@ NAMED = {"2020 crash (Feb-Jun 2020)": ("2020-02-15", "2020-06-30"),
 
 def regime_table(universe: str, nifty: pd.Series, uni) -> list[str]:
     reg = regimes(nifty)
-    L = ["| Horizon | Period | Dates | Rank IC | BUY calls vs index | BUY calls vs average stock |",
+    L = ["| Horizon | Period | Dates | Rank IC | BUY band vs index | BUY band vs average stock |",
          "|---|---|---|---|---|---|"]
     for key in ["1m", "3m", "1y", "1w"]:
         o, s = _load(universe, key), _skill(universe, key)
@@ -143,7 +150,7 @@ def regime_table(universe: str, nifty: pd.Series, uni) -> list[str]:
             continue
         hz = F.HORIZONS[key]
         o = o.dropna(subset=["p_beat", "excess"])
-        calls = _calls(o, s)
+        isbuy = _buy_band(o)
         d = o.index.get_level_values(0)
         slices = [(r, np.asarray(reg.reindex(d) == r)) for r in ("Bull", "Sideways", "Drawdown")]
         slices += [(nm, np.asarray((d >= a) & (d <= b))) for nm, (a, b) in NAMED.items()]
@@ -152,7 +159,7 @@ def regime_table(universe: str, nifty: pd.Series, uni) -> list[str]:
             if q.empty:
                 continue
             sel = selection(q, hz, 0.0)
-            buy = q[calls[m] == "BUY"]
+            buy = q[isbuy[m].to_numpy()]
             allm = q.groupby(level=0)["excess"].mean()
             bm = buy.groupby(level=0)["excess"].mean()
             vs_avg = (bm - allm.reindex(bm.index)).mean() if len(bm) else np.nan
@@ -204,7 +211,7 @@ def next_open(universe: str, data, nifty_close: pd.Series, nifty_open: pd.Series
     o = o.mask(bad)
     nc, no = nifty_close.reindex(c.index), nifty_open.reindex(c.index)
     L = ["| Horizon | Selection alpha, close entry | Selection alpha, next-open entry | Retained | "
-         "BUY calls vs NIFTY, close entry | BUY calls vs NIFTY, next-open entry |", "|---|---|---|---|---|---|"]
+         "BUY band vs NIFTY, close entry | BUY band vs NIFTY, next-open entry |", "|---|---|---|---|---|---|"]
     for key in ["1d", "1w", "1m", "3m", "1y"]:
         oo, s = _load(universe, key), _skill(universe, key)
         if oo is None or s is None:
@@ -218,8 +225,7 @@ def next_open(universe: str, data, nifty_close: pd.Series, nifty_open: pd.Series
         q = oo.assign(ex_close=st(ex_close), ex_open=st(ex_open)).dropna(subset=["ex_close", "ex_open"])
         a_c = selection(q, hz, 0.0, excess="ex_close")
         a_o = selection(q, hz, 0.0, excess="ex_open")
-        calls = _calls(q, s)
-        b = q[calls == "BUY"]
+        b = q[_buy_band(q).to_numpy()]
         bc_ = b.groupby(level=0)["ex_close"].mean().mean() if len(b) else np.nan
         bo_ = b.groupby(level=0)["ex_open"].mean().mean() if len(b) else np.nan
         ret = a_o["top_vs_avg"] / a_c["top_vs_avg"] if a_c.get("top_vs_avg") else np.nan
@@ -454,7 +460,8 @@ def corporate_actions(universe: str, data, uni) -> list[str]:
     """Large one-day jumps that reverse, or unexplained gaps, left after the repairs."""
     c = data.close
     r = c.pct_change()
-    big = r[(r.abs() > 0.25)].stack()
+    st = r.stack()
+    big = st[st.abs() > 0.25]
     rep = int(data.repaired.sum().sum()) if data.repaired is not None else 0
     o, hi, lo = data.open, data.high, data.low
     bad_open = int(((o > hi * 1.0001) | (o < lo * 0.9999) | (o <= 0)).sum().sum())

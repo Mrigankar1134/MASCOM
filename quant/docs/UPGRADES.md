@@ -129,8 +129,10 @@ What this shows:
 * **Breadth exposure scaling (S3/S4)** rarely triggers and changed little
   (S4 ≈ S1). It is kept as an option and **not adopted** as a rule.
 
-The live `plan` command uses **v3 + S1L**: the top 15 among today's 100 most
-traded stocks, inverse-ATR weights, 25% name and 35% sector caps.
+The live `plan` command used **v3 + S1L** (top 15 among today's 100 most
+traded stocks, inverse-ATR weights, 25% name and 35% sector caps). It now uses
+a turnover-aware optimiser that does better after costs and tax: see
+docs/ROBUSTNESS.md.
 
 ## NSE delivery and futures data (v5): tested, not adopted
 

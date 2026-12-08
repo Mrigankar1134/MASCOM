@@ -396,6 +396,84 @@ class ResidualRidgeModel(LinearHorizonModel):
         return out
 
 
+class LGBMResidModel(ResidualRidgeModel):
+    """Gradient-boosted trees (LightGBM) on the same sector-neutral, volatility-scaled
+    target as `ResidualRidgeModel`.
+
+    objective="huber": regression with a Huber loss (delta 1 on a target measured in
+    volatility units), so a few huge single-stock moves cannot dominate the splits.
+    objective="lambdarank": learning to rank within each date; the relevance label is
+    the target's quintile on that date (0-4), so only the ordering of stocks matters.
+    Shallow, heavily regularised trees: 74-183 stocks per date is a small cross-section."""
+
+    def __init__(self, objective: str = "huber", seed: int = 7, **kw):
+        super().__init__(seed=seed, **kw)
+        self.objective, self.seed = objective, seed
+
+    def _params(self) -> dict:
+        return dict(n_estimators=300, learning_rate=0.03, num_leaves=15, max_depth=4, min_child_samples=300,
+                    subsample=0.7, subsample_freq=1, colsample_bytree=0.7, reg_lambda=5.0,
+                    random_state=self.seed, n_jobs=int(os.environ.get("OMP_NUM_THREADS", "2")), verbose=-1)
+
+    def fit(self, X: pd.DataFrame, fwd: pd.Series, excess: pd.Series, target=None) -> LGBMResidModel:
+        import lightgbm as lgb
+        from sklearn.linear_model import LogisticRegression, Ridge
+        if target is None:
+            raise ValueError("LGBMResidModel needs the 'target' column")
+        Z = self._prep(X, fit=True)
+        t = pd.Series(np.asarray(target, float), index=X.index)
+        ok = t.notna().to_numpy()
+        Xo, to = X[ok], t[ok]
+        lo_, hi_ = np.quantile(to, [0.005, 0.995])
+        to = to.clip(lo_, hi_)
+        if self.objective == "lambdarank":
+            order = np.argsort(Xo.index.get_level_values(0), kind="stable")
+            Xo, to = Xo.iloc[order], to.iloc[order]
+            d = Xo.index.get_level_values(0)
+            rel = to.groupby(d).rank(pct=True).mul(5).clip(upper=4.999).astype(int)
+            sizes = pd.Series(1, index=d).groupby(level=0, sort=False).size().to_numpy()
+            self.score = lgb.LGBMRanker(objective="lambdarank", **self._params()).fit(
+                Xo.to_numpy(float), rel.to_numpy(), group=sizes)
+        else:
+            self.score = lgb.LGBMRegressor(objective="huber", alpha=1.0, **self._params()).fit(
+                Xo.to_numpy(float), to.to_numpy())
+        self.score_sd_ = float(np.std(self.score.predict(Xo.to_numpy(float)))) or 1.0
+        self.up = LogisticRegression(C=self.C, max_iter=500).fit(Z, (fwd > 0).astype(int))
+        ye = excess.clip(excess.quantile(0.005), excess.quantile(0.995))
+        self.reg = Ridge(alpha=self.alpha).fit(Z, ye)
+        self.resid_sd_ = float(np.std(ye - self.reg.predict(Z)))
+        self.features_ = list(X.columns)
+        return self
+
+    def predict(self, X: pd.DataFrame) -> pd.DataFrame:
+        out = super().predict(X)
+        s = self.score.predict(X[self.features_].to_numpy(float))
+        out["p_beat_raw"] = 1 / (1 + np.exp(-(s - np.mean(s)) / self.score_sd_))
+        return out
+
+
+class RankBlendModel:
+    """Within-date rank average of several score models (e.g. Ridge and LightGBM,
+    whose errors are only loosely correlated). Other outputs come from the first."""
+
+    def __init__(self, makers, weights=None):
+        self.models = [m() for m in makers]
+        self.w = np.asarray(weights if weights is not None else [1.0] * len(self.models), float)
+        self.w = self.w / self.w.sum()
+
+    def fit(self, X, fwd, excess, target=None) -> RankBlendModel:
+        for m in self.models:
+            m.fit(X, fwd, excess, target=target)
+        return self
+
+    def predict(self, X: pd.DataFrame) -> pd.DataFrame:
+        outs = [m.predict(X) for m in self.models]
+        out = outs[0].copy()
+        rk = lambda s: s.rank(pct=True) if len(s) > 1 else s * 0 + 0.5  # noqa: E731
+        out["p_beat_raw"] = sum(w * rk(o["p_beat_raw"]) for w, o in zip(self.w, outs))
+        return out
+
+
 def sector_resid_target(fwd: pd.DataFrame, close: pd.DataFrame, sectors: dict[str, str], h: int) -> pd.DataFrame:
     """(return - sector median return) / (trailing 63-day daily volatility x sqrt(h)).
     Volatility uses only prices up to t; sectors with one stock use the

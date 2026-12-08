@@ -12,6 +12,10 @@ Variants (each adds one change to the one before, except v4 and v5, which branch
     v4  v3 with one feature group pruned (3m: momentum; 1m: volatility), as requested;
         judged on 2014-2019, which did not inform that choice
     v5  v3 + NSE delivery % and futures positioning (data from 2016)
+    v6  v3 + 12 formulaic price-volume alphas (Kakushadze 2016; `alphas.py`)
+    v7  v3 features, LightGBM with a Huber loss on the same target
+    v8  v3 features, LightGBM LambdaRank (rank stocks within each date)
+    v9  rank blend of v3 (Ridge) and v7 (LightGBM): two loosely correlated model families
 """
 
 from __future__ import annotations
@@ -29,7 +33,14 @@ from .universes import get_universe
 
 OUT = FC_OUT.parent / "upgrades"
 PRUNE = {"3m": "Momentum and trend", "1m": "Volatility and risk"}
-VARIANTS = ["v0", "v1", "v2", "v3", "v4", "v5"]
+VARIANTS = ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9"]
+MODELS = {
+    "ridge": lambda: F.LinearHorizonModel(),
+    "resid": lambda: F.ResidualRidgeModel(),
+    "lgbm_huber": lambda: F.LGBMResidModel("huber"),
+    "lgbm_rank": lambda: F.LGBMResidModel("lambdarank"),
+    "blend": lambda: F.RankBlendModel([F.ResidualRidgeModel, lambda: F.LGBMResidModel("huber")]),
+}
 
 
 def _log(m: str) -> None:
@@ -37,17 +48,21 @@ def _log(m: str) -> None:
 
 
 def _spec(v: str, key: str) -> dict:
-    s = {"universe": "india" if v == "v0" else "india_wide",
-         "model": "ridge" if v in ("v0", "v1") else "resid",
-         "neutral": v in ("v3", "v4", "v5"), "prune": PRUNE.get(key) if v == "v4" else None,
-         "nse": v == "v5"}
+    model = {"v0": "ridge", "v1": "ridge", "v7": "lgbm_huber", "v8": "lgbm_rank", "v9": "blend"}.get(v, "resid")
+    s = {"universe": "india" if v == "v0" else "india_wide", "model": model,
+         "neutral": v not in ("v0", "v1", "v2"), "prune": PRUNE.get(key) if v == "v4" else None,
+         "nse": v == "v5", "alphas": v == "v6"}
     return s
 
 
-def _panel(universe: str, key: str, nse: bool, start: str = "2006-01-01"):
+def _panel(universe: str, key: str, nse: bool, start: str = "2006-01-01", alphas: bool = False):
     data, bc, bo, uni = load_daily(universe, start)
     feats = F.daily_features(data, bc)
     names = list(F.DAILY_FEATURES)
+    if alphas:
+        from .alphas import ALPHA_FEATURES, formulaic_alphas
+        feats.update(formulaic_alphas(data))
+        names += ALPHA_FEATURES
     if nse:
         from .nsedata import NSE_FEATURES, nse_features, panels
         feats.update(nse_features(data.close, panels(list(data.close.columns))))
@@ -71,9 +86,9 @@ def run(key: str, variants: list[str]) -> None:
     cache = {}
     for v in variants:
         sp = _spec(v, key)
-        ck = (sp["universe"], sp["nse"])
+        ck = (sp["universe"], sp["nse"], sp["alphas"])
         if ck not in cache:
-            cache = {ck: _panel(sp["universe"], key, sp["nse"])}
+            cache = {ck: _panel(sp["universe"], key, sp["nse"], alphas=sp["alphas"])}
         panel, steps, names, data, uni = cache[ck]
         feats = list(names)
         p = panel
@@ -81,7 +96,7 @@ def run(key: str, variants: list[str]) -> None:
             p, feats = F.neutralize(panel, feats)
         if sp["prune"]:
             feats = [f for f in feats if f not in GROUPS[sp["prune"]]]
-        factory = (lambda: F.LinearHorizonModel()) if sp["model"] == "ridge" else (lambda: F.ResidualRidgeModel())
+        factory = MODELS[sp["model"]]
         snap = _hash(data.close.tail(500))
         _log(f"{key} {v}: {sp} ({len(feats)} features)")
         oos = F.run_walk_forward(p, steps, hz, feats, model_factory=factory,
@@ -156,7 +171,8 @@ def report(keys=("3m", "1m")) -> str:
             L.append("")
     L += ["v0: 74 stocks, Ridge (current). v1: 183 stocks. v2: + sector-neutral volatility-scaled target. "
           "v3: + size/beta-neutral features. v4: v3 with one group pruned (3m momentum, 1m volatility). "
-          "v5: v3 + NSE delivery and F&O features (available from 2016)."]
+          "v5: v3 + NSE delivery and F&O features (available from 2016). v6: v3 + 12 formulaic alphas. "
+          "v7: LightGBM (Huber). v8: LightGBM LambdaRank. v9: rank blend of v3 Ridge and v7 LightGBM."]
     return "\n".join(L)
 
 

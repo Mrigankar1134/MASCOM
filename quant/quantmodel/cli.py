@@ -351,6 +351,10 @@ def main(argv: list[str] | None = None) -> None:
     add_upgrades(sub)
     from .plan import add_commands as add_plan
     add_plan(sub)
+    from .construct import add_commands as add_construct
+    add_construct(sub)
+    from .robustness import add_commands as add_robust
+    add_robust(sub)
 
     args = p.parse_args(argv)
     args.func(args)

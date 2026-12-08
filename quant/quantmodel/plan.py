@@ -1,7 +1,7 @@
 """Decision layer: what to buy, when, and how much (docs/UPGRADES.md).
 
     python -m quantmodel plan-backtest --variant v3      # each layer of the decision rules, backtested
-    python -m quantmodel plan                            # today's 3-month basket with weights
+    python -m quantmodel plan                            # today's 3-month basket (default: the optimiser, construct.py)
 
 Built on the 3-month scores of an upgrade variant (`upgrades.py`). Layers, each
 added to the one before:
@@ -186,17 +186,18 @@ def backtest(variant: str = "v3", key: str = "3m") -> str:
     return text
 
 
-def live_plan(variant: str = "v3", key: str = "3m", layer: str = "S1L") -> str:
+def live_plan(variant: str = "v3", key: str = "3m", layer: str = "OPT") -> str:
     """Today's basket from a model fitted on all history with the variant's settings."""
     sp = _spec(variant, key)
-    panel, steps, names, data, uni = _panel(sp["universe"], key, sp["nse"])
+    panel, steps, names, data, uni = _panel(sp["universe"], key, sp["nse"], alphas=sp.get("alphas", False))
     feats = list(names)
     if sp["neutral"]:
         panel, feats = F.neutralize(panel, feats)
     if sp["prune"]:
         from .audit import GROUPS
         feats = [f for f in feats if f not in GROUPS[sp["prune"]]]
-    factory = (lambda: F.LinearHorizonModel()) if sp["model"] == "ridge" else (lambda: F.ResidualRidgeModel())
+    from .upgrades import MODELS
+    factory = MODELS[sp["model"]]
     hz = F.HORIZONS[key]
     model = F.fit_latest(panel, steps, hz, feats, model_factory=factory)
     last = steps[-1]
@@ -209,7 +210,20 @@ def live_plan(variant: str = "v3", key: str = "3m", layer: str = "S1L") -> str:
     ctx = {"atr": tr.reindex(c.index).rolling(20, min_periods=15).mean() / c, "ret_5d": c / c.shift(5) - 1,
            "sectors": dict(uni.sectors), "bench": bench, "bench_high": bench.rolling(252, min_periods=200).max(),
            "breadth": breadth(c), "liq": liquidity_rank(data)}
-    w, sleeve = basket(scores, last, layer, ctx)
+    if layer in ("OPT", "H"):
+        import json
+        from . import construct as C
+        prev_path = UP_OUT / f"plan_weights_{layer}.json"
+        held = json.loads(prev_path.read_text()) if prev_path.exists() else {}
+        cctx = C._context(data, dict(uni.sectors))
+        fn = C.target_opt if layer == "OPT" else C.target_h
+        w, sleeve = fn(scores, last, cctx, held), 1.0
+        w = w[w >= 0.005]                     # positions under 0.5% are not worth a trade
+        w = w / w.sum()
+        UP_OUT.mkdir(parents=True, exist_ok=True)
+        prev_path.write_text(json.dumps({k: round(float(v), 6) for k, v in w.items()}))
+    else:
+        w, sleeve = basket(scores, last, layer, ctx)
     L = [f"# 3-month basket for {last.date()} ({variant}, layer {layer})", "",
          f"Breadth: {ctx['breadth'].loc[last]:.0%} of stocks above their 50-day average; NIFTY at "
          f"{bench.loc[last] / ctx['bench_high'].loc[last]:.1%} of its 1-year high. Money in the basket: "
@@ -219,7 +233,11 @@ def live_plan(variant: str = "v3", key: str = "3m", layer: str = "S1L") -> str:
     for t_, wt in (w * sleeve).sort_values(ascending=False).items():
         L.append(f"| {t_} | {uni.sectors.get(t_, 'Other')} | {wt:.1%} | {int(rk[t_])} | "
                  f"{ctx['ret_5d'].loc[last, t_]:+.1%} |")
-    L += ["", "Research output, not advice. See docs/UPGRADES.md for the evidence behind each rule."]
+    if layer in ("OPT", "H"):
+        L += ["", f"The previous {layer} weights are read from and saved to `{prev_path.name}`, so the turnover "
+              "penalty (OPT) or the hold buffer (H) applies against what the last plan held. Rebalance about "
+              "monthly; in between, keep the positions."]
+    L += ["", "Research output, not advice. See docs/UPGRADES.md and docs/ROBUSTNESS.md for the evidence."]
     return "\n".join(L)
 
 
@@ -242,5 +260,5 @@ def add_commands(sub) -> None:
     p = sub.add_parser("plan", help="today's 3-month basket with weights and exposure")
     p.add_argument("--variant", default="v3")
     p.add_argument("--horizon", default="3m")
-    p.add_argument("--layer", default="S1L", choices=["S0", "S1", "S2", "S3", "S4", "S1L"])
+    p.add_argument("--layer", default="OPT", choices=["S0", "S1", "S2", "S3", "S4", "S1L", "H", "OPT"])
     p.set_defaults(func=cmd_plan)

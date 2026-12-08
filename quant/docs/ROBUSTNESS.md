@@ -1,0 +1,219 @@
+# Institutional checks: new models, portfolio construction, factor attribution, overfitting
+
+A review proposed pushing the model toward institutional practice. The proposal covered:
+* ranking losses and model ensembles;
+* formulaic alphas;
+* turnover-aware optimisation with a no-trade buffer;
+* attribution against the IIM Ahmedabad India factors;
+* defences against backtest overfitting (CSCV / PBO and the deflated Sharpe ratio).
+
+All of it was built and tested here, on the same data and walk-forward as
+before.
+
+    python -m quantmodel upgrade-run --horizon 3m --variants v6,v7,v8,v9
+    python -m quantmodel construct-backtest --variant v3   # -> output/upgrades/construct_v3_3m.md
+    python -m quantmodel robustness --variant v3           # -> output/upgrades/robustness_v3_3m.md
+    python -m quantmodel plan                              # today's basket, now from the optimiser
+
+## Summary
+
+| Question | Answer |
+|---|---|
+| Do LightGBM (Huber or LambdaRank) or a Ridge+LightGBM blend beat Ridge? | **No**, on the honest (size-neutral) measure. The trees rank slightly better on raw IC, but they quietly re-learn a small-cap tilt. |
+| Do the formulaic alphas help? | A little at 1 month (+0.08% a month, in every window), nothing that matters at 3 months. |
+| Does turnover-aware construction help? | **Yes**: about +2 points a year over the current rule after costs, and +2.8 after tax, with less than half the trading. **Adopted** for `plan`. |
+| Is there alpha after the India market, size, value and momentum factors? | **Not significantly**: about +1.6% a year, t 0.7. Most of the model's edge is momentum exposure. |
+| How much does survivorship inflate the backtests? | About **+7% a year**: today's 100 most liquid stocks, held equally, show +6.8% "alpha" (t 4.5) against the survivorship-adjusted factors. |
+| Does the result survive the number of things tried? | **Not at the 95% bar.** Deflated Sharpe is 60-74% for the model and 55-70% for the optimiser. |
+
+## 1. Model families (variants v6-v9)
+
+Columns: top fifth of stocks by score minus the average stock, per horizon,
+after the score's correlation with size is removed (t-statistic in brackets).
+The other columns are in `output/upgrades/report.md`.
+
+| Variant | 3 months, all dates | 3m, 2014-2019 | 3m, 2023+ | 1 month, all dates | 1m, 2023+ | Raw IC, 3m |
+|---|---|---|---|---|---|---|
+| v3 Ridge (current) | +2.20% (5.4) | +1.69% (3.5) | +2.87% (3.3) | +0.58% (5.2) | +0.69% (2.9) | 0.058 |
+| v6 v3 + 12 formulaic alphas | +2.29% (5.8) | +1.92% (4.5) | +2.83% (3.3) | +0.66% (5.8) | +0.74% (3.0) | 0.060 |
+| v7 LightGBM, Huber loss | +1.94% (6.0) | +1.86% (4.4) | +1.87% (3.5) | +0.56% (5.0) | +0.44% (2.5) | 0.071 |
+| v8 LightGBM LambdaRank | +1.98% (5.7) | +1.90% (4.3) | +1.80% (3.0) | +0.48% (4.7) | +0.56% (2.9) | 0.069 |
+| v9 rank blend of Ridge and LightGBM | +2.07% (5.6) | +1.74% (3.9) | +2.18% (3.3) | +0.58% (5.2) | +0.51% (2.4) | 0.071 |
+
+* **LightGBM** has the highest raw IC, but its size exposure comes back
+  (-0.05 to -0.11, against 0.00 for Ridge on neutralised features). The trees
+  rebuild size from interactions between features. Once that tilt is removed,
+  it is no better than Ridge, and it is weaker since 2023.
+* **The blend gains little** because the two families are not as different
+  here as the proposal assumed. Their within-date score correlation is 0.63
+  (Ridge vs Huber trees) and 0.60 (Ridge vs LambdaRank), not about 0.2. They
+  are trained on the same features, and most of the signal is shared.
+* **The formulaic alphas (v6)** add a small, consistent improvement at
+  1 month: +0.66% vs +0.58%, better in every window. At 3 months the gain is
+  within noise.
+  * This is one of 46 trials. The PBO test below shows that picking a variant
+    by its backtest is barely better than picking at random, so v6 is
+    **not adopted** on this evidence alone.
+  * It is a candidate to watch: re-test it once a year of new data arrives.
+
+## 2. Portfolio construction with costs and tax (v3 3-month scores, 2013-2026)
+
+Every row:
+* chooses among the 100 most traded stocks on each date;
+* rebalances every 20 trading days;
+* pays 0.20% per rupee traded, each way.
+
+Tax is simulated by financial year on realised gains: short-term 15%, then 20%
+from 23 July 2024; long-term 10% from April 2018, then 12.5%; losses offset
+gains and carry forward (`construct.py`).
+
+| Construction | CAGR before tax | CAGR after tax | vs equal-weight top 100 (before tax) | Sharpe | Max drawdown | Turnover a year (one way) | Stocks |
+|---|---|---|---|---|---|---|---|
+| S1L (previous plan): top 15, inverse-ATR, caps | +20.2% | +17.0% | +1.5% | 0.94 | -42.5% | 5.8x | 15 |
+| H: S1L + hold while in the top 30 | +21.5% | +18.7% | +2.8% | 0.99 | -40.3% | 3.3x | 15 |
+| **OPT: convex optimiser** | **+22.3%** | **+19.8%** | **+3.6%** | **1.08** | -40.6% | 2.4x | 42 |
+| H, hold while in top 20 | +19.3% | +16.4% | +0.6% | 0.91 | -42.6% | 4.6x | 15 |
+| H, hold while in top 45 | +20.0% | +17.7% | +1.3% | 0.92 | -41.1% | 2.7x | 15 |
+| OPT, risk aversion 3 | +22.7% | +19.8% | +4.0% | 1.01 | -41.5% | 3.0x | 20 |
+| OPT, risk aversion 30 | +20.9% | +19.0% | +2.2% | 1.08 | -39.0% | 1.8x | 73 |
+| OPT, no turnover penalty | +22.0% | +18.8% | +3.3% | 1.07 | -42.0% | 5.2x | 39 |
+| OPT, 3x turnover penalty | +19.8% | +18.4% | +1.1% | 0.98 | -40.0% | 0.9x | 50 |
+| Equal-weight top 100 then (no costs, no tax) | +18.7% | | | 1.02 | -38.4% | | 100 |
+| NIFTYBEES | +12.6% | | | 0.88 | -36.3% | | |
+
+The optimiser maximises
+
+    alpha'w - gamma (w-b)' S (w-b) - lambda |w - w_prev|_1
+
+where:
+* alpha = IC 0.05 x volatility x the score's normal z-value (Grinold's rule);
+* S = Ledoit-Wolf shrunk covariance over 252 days;
+* b = equal weight across the eligible stocks;
+* lambda = the trading cost.
+
+It is long only, fully invested, with at most 10% per stock and 35% per sector.
+
+* **The optimiser beats the 15-stock rule in every setting tried**: +1.1 to
+  +4.0 points over equal weight, against +1.5 for S1L. It turns over less than
+  half as much and pays less tax. Its gain comes from three things:
+  * holding more stocks, which cuts the noise of a 15-name basket;
+  * using the covariance, so correlated banks or metals are not a double bet;
+  * not trading small changes in rank.
+* **The no-trade buffer (H)** works too: +1.3 points before tax, +1.7 after,
+  with 40% less trading. But its result depends on the buffer width: top 20
+  or top 45 is no better than S1L.
+* **The tax effect is real.** S1L loses 3.2 points a year to tax and the
+  optimiser 2.5. A 3x turnover penalty cuts the drag to 1.3 points but gives
+  up more return than it saves.
+
+`plan` now uses OPT. It saves its weights (`output/upgrades/plan_weights_OPT.json`),
+so the next run charges turnover against what is actually held. Positions under
+0.5% are dropped from the live list.
+
+## 3. Factor attribution: IIM Ahmedabad survivorship-adjusted India factors
+
+The daily returns of each stream are regressed on four factors (Agarwalla,
+Jacob and Varma's data library, 1993-2025):
+* market (MF);
+* size (SMB);
+* value (HML);
+* momentum (WML).
+
+Newey-West t-statistics (10 lags) are shown in brackets. Long-only rows are
+measured over the risk-free rate.
+
+| Return stream | Alpha a year (t) | Market | Size | Value | Momentum | R² |
+|---|---|---|---|---|---|---|
+| v3 top fifth minus liquid top 100 (no costs) | +1.6% (0.7) | +0.13 | +0.08 | +0.05 | **+0.23 (t 11.8)** | 0.21 |
+| v3 top fifth minus bottom fifth (no costs) | +2.1% (0.6) | +0.21 | +0.13 | +0.09 | **+0.48 (t 15.9)** | 0.27 |
+| Plain 12-1 momentum, top fifth minus liquid top 100 | -1.7% (-0.8) | | +0.10 | +0.03 | +0.41 | 0.33 |
+| v3 minus plain momentum | +3.3% (1.4) | | -0.01 | +0.02 | -0.18 | 0.09 |
+| OPT portfolio minus equal-weight top 100 | +1.1% (0.8) | +0.06 | +0.04 | +0.02 | +0.15 (t 13.0) | 0.15 |
+| OPT portfolio, after costs | +3.3% (1.6) | +1.18 | +0.07 | +0.16 | +0.10 | 0.86 |
+| S1L portfolio (previous plan) | +0.4% (0.1) | +1.22 | +0.13 | +0.16 | +0.19 | 0.79 |
+| **Equal-weight top 100 then (the universe itself)** | **+6.8% (4.5)** | +1.02 | +0.07 | +0.14 | -0.04 | 0.91 |
+| NIFTYBEES | +1.8% (1.1) | +0.90 | -0.17 | -0.09 | -0.08 | 0.69 |
+
+* **Momentum drives most of the active return.** Once the four factors are
+  removed, the model's stock selection leaves about +1.6% a year, which is
+  not significant.
+* **The model is a better momentum strategy than momentum itself.** Its
+  active Sharpe is 0.63, against 0.33 for a plain 12-1 momentum ranking on the
+  same stocks; their monthly correlation is 0.53. What it adds beyond momentum
+  (+3.3% a year, t 1.4) is suggestive but unproven.
+* **Survivorship, measured.** Holding today's 100 most liquid stocks equally
+  shows +6.8% a year of "alpha" (t 4.5) against factors built without
+  survivorship bias. That is about how much any backtest on a list of
+  present-day stocks is flattered. It is why every comparison in these docs
+  is made against the same universe, not against NIFTY.
+
+## 4. Overfitting: CSCV / probability of backtest overfitting
+
+The monthly returns of every strategy tried are cut into 16 blocks. For each
+of the 12,870 ways to call 8 blocks "in sample", the method:
+* picks the best in-sample strategy;
+* records where that strategy ranks out of sample.
+
+| Strategies compared | Count | PBO | P(best in-sample loses out of sample) | Sharpe slope, in to out of sample |
+|---|---|---|---|---|
+| Model variants v0-v9, 1m and 3m (top fifth minus liquid top 100) | 20 | 62% | 3% | -0.69 |
+| Portfolio constructions (minus equal-weight top 100) | 9 | 26% | 5% | -0.92 |
+
+* **Model variants.** Nearly all of them make money out of sample: the
+  in-sample winner lost in only 3% of splits. But choosing between them by
+  backtest is no better than chance (PBO 62%). The differences between
+  variants are noise, and this is why v6 and the LightGBM models are not
+  adopted on their backtests.
+* **Constructions.** Picking by backtest is somewhat informative (PBO 26%),
+  although in-sample winners still shrink out of sample.
+
+## 5. Deflated Sharpe ratio
+
+The trials counted are the 46 configurations on the 1-month and 3-month path
+(`robustness.TRIALS`), and, more harshly, 200 for everything else tried in
+the project.
+
+| Strategy (monthly, active) | Sharpe | Trials | Sharpe that luck alone would reach | Probabilistic Sharpe (vs 0) | Deflated Sharpe |
+|---|---|---|---|---|---|
+| v3 3m top fifth minus liquid top 100 | 0.63 | 46 | 0.46 | 99% | 74% |
+| same | 0.63 | 200 | 0.57 | 99% | 60% |
+| OPT minus equal-weight top 100 | 0.60 | 46 | 0.46 | 99% | 70% |
+| same | 0.60 | 200 | 0.57 | 99% | 55% |
+| S1L minus equal-weight top 100 | 0.21 | 46 | 0.46 | 79% | 18% |
+
+On its own, the edge is clearly positive: 99% probability that the active
+Sharpe is above zero. After allowing for how many things were tried, it falls
+short of the usual 95% bar. The previous 15-stock rule (S1L) does not come
+close.
+
+## What was not done, and why
+
+* **Quality (QMJ) factors** need point-in-time accounting data: ROE, cash
+  flow, accruals and promoter pledges as they were known on each date. No
+  free source provides this for Indian stocks over ten-plus years. Yahoo
+  gives about four years of restated annual statements, which would leak the
+  future. This is the most promising missing piece, and it needs a paid
+  fundamentals feed (for example CMIE Prowess or Capitaline).
+* **Quarterly FII/DII shareholding shifts** have the same problem: the
+  history is not available point in time for free.
+* **Qlib, DoubleEnsemble, TRA, MASTER, FactorVAE.** These were not ported:
+  * with 100-183 stocks and about 13 years, the deep models would overfit
+    (as the proposal itself notes);
+  * the PBO result says that even the simpler variants cannot be told apart
+    by backtest.
+  More model capacity is not the bottleneck; better data (quality,
+  point-in-time membership) is.
+* **Implementation shortfall and drift monitoring** need live fills. The
+  system places no orders, so there are none to measure yet.
+
+## What this means in practice
+
+The 3-month model is a disciplined momentum-plus tilt within liquid Indian
+stocks. Built into a turnover-aware portfolio, it has beaten its own universe
+by about 2-4 points a year before tax, in a backtest that is still flattered
+by survivorship. It is not proven to be more than momentum, and it is not
+proven against the number of variants tried. The honest expectation is a
+small edge over an equal-weight liquid basket, with long stretches of
+underperformance.
+
+Research output, not investment advice.

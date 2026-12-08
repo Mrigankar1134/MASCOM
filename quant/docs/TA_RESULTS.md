@@ -163,3 +163,109 @@ borderline). The point estimate is negative, so power is not why it failed.
    continuation persists.
 5. The hold-out portfolio guard-rail (criterion 5) is reported for
    completeness. With criterion 1 failed, it cannot lead to adoption.
+
+## 6. HOLD-OUT (opened once, 2026-12-08, after §5 was committed)
+
+### Events, 2023-01 to 2026-11
+
+The full table is in `docs/ta_results/events_holdout_india.csv`. The hold-out
+has about 47 months, so most detectors have a quarter of their DISCOVERY count.
+
+| Claim | DISCOVERY | HOLD-OUT | Pre-registered outcome |
+|---|---|---|---|
+| Money Flow Index divergence | +0.49% (t 2.81), SUPPORTED | +0.13% (t 0.48), n 692; −0.3% after 40 bps | **CONFIRMED** by the rule (same sign), but the effect shrank by three-quarters and does not pay for its costs |
+| Climax volume stops the move | −0.52% (t −2.95), CONTRADICTED | −0.50% (t −2.05), factor-adjusted t −3.5 | Contradiction **persists**: after a volume climax, the move tends to continue |
+| Hammer (closest miss) | +0.60% (t 2.26) | +0.08% (t 0.26) | Gone |
+| Valid 63-day breakout | −0.29% (t −2.12), wrong sign | −0.28% (t −1.65) | Still the wrong sign: breakouts in this universe slightly *under*-perform matched stocks over the next month |
+
+Across the 30 detectors that were testable in both samples, 16 have the same
+sign in both, which is what chance alone would give. The book's claims as a
+set do not replicate. One family is consistent: all three divergences (RSI,
+MACD, MFI) are positive in both samples. Individually, none of them is
+significant in the hold-out.
+
+### Features
+
+No hold-out decision depends on the feature IC; it is reported for
+completeness (`docs/ta_results/feature_ic_holdout_india.csv`).
+- `retr_depth` (how far price has retraced its last up-leg) has a hold-out
+  residual IC of +0.045 (t 3.75). In DISCOVERY it was −0.000 (t −0.04), so it
+  is not a stable signal, and one t of 3.75 among 30 features is not enough
+  to act on.
+- `breakout_state` and `updown_vol_63`, the two strongest DISCOVERY features,
+  turned negative.
+
+### Model runs (paired IC, 47 hold-out months, 2022-12 to 2026-10)
+
+| Run | Mean IC | Gain over R1 | Paired t | 2020-26 gain (t) | 2010-26 gain (t) |
+|---|---|---|---|---|---|
+| R1 baseline | 0.020 | | | | |
+| R2 + TA block | 0.041 | +0.021 | 1.90 | +0.010 (1.22) | +0.003 (0.60) |
+| R4 placebo | 0.027 | +0.007 | 1.39 | +0.009 (2.07) | +0.002 (0.73) |
+| R2 vs R4 | | +0.014 | 1.12 | | |
+
+- Criterion 4 (hold-out gain ≥ 0, 2020-26 gain > 0) is met.
+- The hold-out gain is not distinguishable from the permuted placebo (t 1.12).
+- Over the full 2010-26 period the gain is +0.003 (t 0.60).
+- The baseline itself has weakened: its IC is 0.020 in 2023-26, against 0.042 in 2010-22.
+
+### Portfolio guard-rail (2010-26, 20 bps, from saved predictions)
+
+| Run | Variant | CAGR | Volatility | Sharpe | Max drawdown | After-tax CAGR |
+|---|---|---|---|---|---|---|
+| R1 | risk overlay | 19.4% | 13.5% | 1.38 | −35.2% | 15.3% |
+| R2 | risk overlay | 19.9% | 13.4% | 1.42 | −30.1% | 15.7% |
+| R4 | risk overlay | 19.4% | 13.4% | 1.39 | −33.3% | 15.3% |
+| R1 | fully invested | 27.1% | 16.4% | 1.54 | −36.7% | 21.3% |
+| R2 | fully invested | 27.2% | 16.5% | 1.54 | −34.8% | 21.4% |
+| R4 | fully invested | 26.5% | 16.5% | 1.51 | −36.7% | 20.9% |
+
+The 90% interval of the Sharpe difference, R2 minus R1, is [−0.11, +0.17] with
+the risk overlay and [−0.13, +0.13] fully invested. The guard-rail passes: the
+TA block does no harm, and it shows no clear benefit either.
+
+These CAGRs are flattered by survivorship (today's constituents only). Compare
+the runs with each other, not with an index.
+
+## 7. Verdict
+
+| Item | Verdict | Effect on the code |
+|---|---|---|
+| TA feature block in the model | **REJECT** (DISCOVERY criteria 1-3 failed; decided before the hold-out) | Default features stay at the 17 price features; `BOOK_WEIGHTS` unchanged |
+| Money Flow Index divergence | **CONFIRMED, REPORT-ONLY**: real in 2006-22, too small to trade since | Shown in `analyze` with that label |
+| Climax volume | **CONTRADICTED** in both samples | `analyze` labels it as such |
+| All other book claims | Not supported, or too rare to test | `analyze` labels each signal with its verdict |
+| The `analyze` checklist | Kept as a **descriptive** tool | Trend, ranges, zones, Fibonacci levels, stop, target and size follow the book; none of them is claimed to predict |
+
+What this means in practice:
+
+- The workbook is a useful way to *describe* a chart and to *size a trade*.
+  These are the stop, the 2% risk and the reward/risk rule, which are risk
+  management and need no predictive edge.
+- As a source of *predictions* on large Indian stocks over 1-63 days, its
+  patterns add nothing measurable to a momentum and low-risk model.
+- Where it says something specific and testable, it is more often wrong than
+  right: breakouts, climaxes and the bullish engulfing.
+
+## 8. Graveyard (tried and dropped, all reported above)
+
+- Twenty-seven confirmatory event claims: 1 confirmed but too small to trade, 1 contradicted, 25 not supported.
+- Six claims were too rare to test, and six more were underpowered.
+- Thirty-one TA features: none passed the false-discovery control in DISCOVERY.
+- The 12-feature TA block in the model.
+- R3 (the gated block) was never run, because nothing passed the gate.
+
+## 9. Limitations
+
+- **Survivorship:** today's 74 constituents. This flatters long-side reversal
+  and breakout patterns, so the true results for the book's claims are, if
+  anything, worse than reported.
+- **NSE closes** are a 30-minute volume-weighted average, not the last trade.
+  This blurs candle bodies and shadows, so the candle tests are of the book's
+  rules applied to the data that is available.
+- **One market, large caps, daily data.** The book's intraday rules (p41, p102,
+  p120-124) and futures rules were not testable.
+- **Yahoo data:** prices are auto-adjusted, with no split/bonus calendar. Opens
+  more than 20% from the prior close and repaired bars were masked instead.
+- **The hold-out is short:** about 47 months. Its event estimates have wide
+  intervals.

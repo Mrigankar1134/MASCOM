@@ -70,7 +70,7 @@ book's prediction.
 | Stochastic 80/20 crossover (p93-96) | Detector `stoch_cross`, feature `stoch_d` | Nothing (n 20,166) |
 | Williams %R (p97-98) | Primitive only | Equals stochastic %K minus 100, so it adds no information |
 | MACD 12/26/9 signal cross (p103-105) | Detector `macd_cross`, feature `macd_hist_pct` | Event: nothing. Feature: residual IC **−0.024** (t −2.13), the **opposite** of the book's reading; fails BH |
-| Divergences: RSI, MACD, MFI (p91-109) | Detectors `div_rsi`, `div_macd`, `div_mfi`; feature `div_score` | **Money Flow Index divergence is SUPPORTED**: +0.49% over 21 days, t 2.81, factor-adjusted t 3.05, beats 200 random-date placebos, positive in both halves. RSI and MACD divergences point the same way but are not significant |
+| Divergences: RSI, MACD, MFI (p91-109) | Detectors `div_rsi`, `div_macd`, `div_mfi`; feature `div_score` | **Money Flow Index divergence is SUPPORTED** in 2006-22: +0.49% over 21 days, t 2.81, factor-adjusted t 3.05, beats 200 random-date placebos, positive in both halves. In the 2023-26 hold-out it is still positive (CONFIRMED by the rule) but only +0.13%, which is negative after costs. RSI and MACD divergences are positive in both samples but never significant |
 | Money Flow Index (p107-109) | `mfi`, feature `mfi_minus_rsi` | No residual IC |
 | Bollinger squeeze and %b (p109-110) | Features `bb_width_pctile`, `bb_pctb` | No residual IC |
 | On-balance volume and up/down volume (p111-115) | `obv`, feature `updown_vol_63` | Residual IC +0.018 (t 2.39); fails BH |
@@ -103,7 +103,7 @@ book's prediction.
 |---|---|---|
 | Always use a stop; size from the stop; risk at most 2-5% per trade (p159-162) | `analyze` checklist: stop under support or at 2 ATR, position size at 2% risk | Checklist only |
 | Reward/risk of at least 1.5 (p150, 153, 161) | `analyze` checklist PASS/FAIL, target = first resistance at least 1 ATR away | Checklist only |
-| "Big volume kills moves" (p163) | Detector `climax` | **CONTRADICTED**: the move tends to continue (−0.52% against the predicted reversal, t −2.95). Caveat: random dates for the same stocks show a similar effect (placebo p 0.68), and the factor-adjusted t is −1.77. This is more likely a stock-composition effect than a timing signal, but it is still not what the book says |
+| "Big volume kills moves" (p163) | Detector `climax` | **CONTRADICTED**: the move tends to continue (−0.52% against the predicted reversal, t −2.95). Caveat: random dates for the same stocks show a similar effect (placebo p 0.68), and the factor-adjusted t is −1.77. This is more likely a stock-composition effect than a timing signal, but it is still not what the book says. The 2023-26 hold-out repeats it (−0.50%, t −2.05) |
 | "The first sharp dip always finds buyers" (p163) | Detector `first_dip` | Wrong sign, not significant |
 | "Bulls live above the 200 day" | Already in the model and the regime dial | — |
 | Six to eight stocks; sector at most 10% | Existing `--top-n`, `--sector-cap` options | — |

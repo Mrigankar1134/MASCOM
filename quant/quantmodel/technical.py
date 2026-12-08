@@ -1394,7 +1394,29 @@ def snapshot_checklist(snap: dict, params: TAParams = P) -> list[str]:
     res = fmt(snap["resistance"]) or "none within a year"
     L.append(f"* Support zones: {zones}. Resistance zones: {res} (p46-52)")
     if snap["recent_events"]:
-        ev = "; ".join(f"{d} {k.replace('_', ' ')} ({'bullish' if s > 0 else 'bearish'})"
+        ev = "; ".join(f"{d} {k.replace('_', ' ')} ({'bullish' if s > 0 else 'bearish'}; "
+                       f"{STUDY_VERDICTS.get(k, 'not tested')})"
                        for d, k, s in snap["recent_events"][-8:])
-        L.append(f"* Signals in the last 10 days: {ev}")
+        L.append(f"* Signals in the last 10 days: {ev}. Verdicts are from the NSE test, "
+                 "2006-2026 (docs/TA_RESULTS.md)")
     return L
+
+
+# What the pre-registered NSE study (docs/TA_RESULTS.md) found for each detector,
+# shown next to any recent signal so the checklist does not oversell it.
+_TOO_RARE = "too rare to test"
+STUDY_VERDICTS: dict[str, str] = {
+    "div_mfi": "confirmed, but only +0.1% in 2023-26 and negative after costs",
+    "climax": "contradicted: the move tended to continue",
+    "hammer": "near miss in 2006-22, nothing in 2023-26",
+    **{k: _TOO_RARE for k in ("morning_star", "double_top", "double_bottom", "gap_runaway",
+                              "gap_exhaustion", "island", "piercing", "bullish_harami_cross",
+                              "bearish_harami_cross", "evening_star", "inverse_hs",
+                              "gap_breakaway")},
+}
+for _k in ("inverted_hammer", "hanging_man", "shooting_star", "bullish_engulfing",
+           "bearish_engulfing", "dark_cloud", "bullish_harami", "bearish_harami", "doji_top",
+           "doji_bottom", "breakout", "head_shoulders", "rounded_bottom", "rounded_top",
+           "gap_common", "rsi_recross", "stoch_cross", "macd_cross", "div_rsi", "div_macd",
+           "first_dip", "breakout_123", "pullback_resume", "wave5_exhaust"):
+    STUDY_VERDICTS.setdefault(_k, "no edge found")

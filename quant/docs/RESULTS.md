@@ -159,6 +159,22 @@ artefact of the pipeline.
    history, so the quality, value and growth weights in the live ranking are
    priors from the literature, not tested numbers.
 
+## Technical analysis (NSE workbook)
+
+Every pattern and indicator rule in the NSE NCFM *Technical Analysis Module*
+that could be coded was tested on the Indian universe. The protocol was fixed
+in advance and the 2023-26 hold-out stayed sealed until the decisions were
+made. Full results are in [TA_RESULTS.md](TA_RESULTS.md).
+
+- Of 27 testable event claims, one (Money Flow Index divergence) held up, and
+  it is too small to trade after costs. One (climax volume stops a move) was
+  contradicted in both samples.
+- Adding 12 TA features to the model did not improve it (paired IC gain
+  −0.003, t −0.46, 2010-22), so the model's features are unchanged.
+- The `analyze` report keeps a technical checklist for describing a chart and
+  sizing a trade (stop, 2% risk, reward/risk). Each signal it lists carries
+  the tested verdict.
+
 ## Market regime today
 
 Snapshot from `python -m quantmodel regime --universe <name>` on 2026-12-07.

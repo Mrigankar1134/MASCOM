@@ -284,3 +284,8 @@ def test_refractory_keeps_one_event_per_window():
         ev[c] = np.nan
     kept = T._refractory(ev, idx, 21)
     assert list(kept["date"]) == [idx[0], idx[25]]
+
+
+def test_every_detector_has_a_study_verdict():
+    from quantmodel import ta_study as S
+    assert set(S.DETECTORS) == set(T.STUDY_VERDICTS)

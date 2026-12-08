@@ -338,3 +338,33 @@ costs are, if anything, understated.
   20%-gap guard missed.
 * **The live setup scan was removed from the schedule**, since 5 years of tests showed no edge.
   The tracker keeps running.
+
+---
+
+# Round 3: closing the gaps (deals, filings, macro, quality, intraday)
+
+## Stock-specific macro tailwinds (v10): tested, not adopted
+
+* **How the feature was built:** a 63-session beta of each stock to each macro series' previous-session
+  move (copper, Brent, gold, USD/INR, the US 10-year yield), winsorised and shrunk halfway toward the
+  sector median. Implied tailwind = Σ beta × the series' move over 5 and 21 sessions.
+* **Size and beta:** neutralised like the other v3 features.
+
+| | 3 months, size-neutral top fifth vs average (t) | 1 month (t) |
+|---|---|---|
+| v3 | +2.20% (5.4) | +0.58% (5.2) |
+| v10 = v3 + macro tailwinds | +2.18% (5.3) | +0.59% (5.2) |
+
+On their own the tailwinds have rank IC +0.001 to +0.012 (t ≤ 1.0, 2012-2026). Indian stocks
+already price these macro moves within the session, so there is no lead to capture.
+(`python -m quantmodel upgrade-run --variants v10`; `macro.py`.)
+
+## Intraday tracker training window: adopted
+
+| 250 sessions, Dec 2025 - Dec 2026 | IC (t) | Top fifth minus bottom fifth (t) |
+|---|---|---|
+| 120 sessions (old default) | +0.037 (6.9) | t 4.2 |
+| **500 sessions, half-life 120 (new default)** | **+0.041 (6.9)** | **t 4.8** |
+
+The longer window spans both trending and reverting stretches. Weighting recent sessions keeps it
+current.

@@ -339,6 +339,8 @@ def main(argv: list[str] | None = None) -> None:
     from .forecast_cli import add_commands
     add_commands(sub)
     add_audit(sub)
+    from .intraday import add_commands as add_intraday
+    add_intraday(sub)
 
     args = p.parse_args(argv)
     args.func(args)

@@ -75,6 +75,11 @@ python -m quantmodel picks --universe india
 python -m quantmodel review --universe india          # what it said a month ago vs what happened
 python -m quantmodel audit --universe india           # model audit checklist (docs/AUDIT.md)
 
+# Intraday (free Yahoo 5-minute bars; see docs/INTRADAY.md)
+python -m quantmodel intraday-collect      # grow the local bar store (run at least monthly)
+python -m quantmodel intraday-test         # walk-forward test: ORB5, ORB15, VWAP fade, meta-labelling
+python -m quantmodel intraday-scan         # during market hours: setups, scored, paper ledger
+
 # Full report on one stock, ranked against a universe
 python -m quantmodel analyze RELIANCE.NS --universe india
 python -m quantmodel analyze WBC.AX --universe asx
@@ -135,6 +140,7 @@ portfolio respects its caps.
 | `quantmodel/ta_study.py` | Pre-registered event study, feature IC, paired model test, hold-out unseal |
 | `quantmodel/forecast.py` | Multi-horizon models, walk-forward, calibration, skill verdicts, calls |
 | `quantmodel/hourly.py` | Hourly bars, intraday features and labels |
+| `quantmodel/intraday.py` | Intraday: 5-minute bar store, stocks in play, ORB/VWAP setups, triple-barrier labels, meta-labelling, costs |
 | `quantmodel/audit.py` | Model audit: baselines, purge, regimes, costs, next-open, sectors, earnings, importance |
 | `quantmodel/forecast_cli.py` | `forecast-test`, `predict` and `picks` commands and reports |
 | `quantmodel/universes.py` | India (NSE), US, ASX and "book" universes with sectors and market defaults |

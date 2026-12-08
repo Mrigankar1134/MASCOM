@@ -18,8 +18,10 @@ before t, so no future information leaks into any forecast.
 
 from __future__ import annotations
 
+import os
 import warnings
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -117,10 +119,14 @@ def training_rows(panel: pd.DataFrame, date_pos: pd.Series, t: pd.Timestamp,
 
 def walk_forward_predict(panel: pd.DataFrame, trading_dates: pd.DatetimeIndex,
                          predict_dates: list[pd.Timestamp], cfg: Config,
-                         use_ml: bool = True, features: list[str] | None = None) -> pd.DataFrame:
+                         use_ml: bool = True, features: list[str] | None = None,
+                         checkpoint: str | os.PathLike | None = None) -> pd.DataFrame:
     """Out-of-sample predictions for every date in `predict_dates`.
 
-    `features` names the model's columns (default: the 17 price features)."""
+    `features` names the model's columns (default: the 17 price features).
+    With `checkpoint`, the predictions so far and the fitted model are saved
+    after every date, and a later call with the same path resumes from there
+    with identical results."""
     cols = list(features or FEATURES)
     date_pos = pd.Series(np.arange(len(trading_dates)), index=trading_dates)
     preds = []
@@ -128,8 +134,16 @@ def walk_forward_predict(panel: pd.DataFrame, trading_dates: pd.DatetimeIndex,
     months_since_fit = cfg.retrain_every
     min_rows_days = int(cfg.min_train_years * TRADING_DAYS)
     panel_dates = set(panel.index.get_level_values("date"))
+    done: set = set()
+    ckpt = Path(checkpoint) if checkpoint else None
+    if ckpt is not None and ckpt.exists():
+        state = pd.read_pickle(ckpt)
+        preds, model, months_since_fit, done = (state["preds"], state["model"],
+                                                state["months_since_fit"], set(state["done"]))
 
     for t in predict_dates:
+        if t in done:
+            continue
         rows_t = panel.xs(t, level="date", drop_level=False) if t in panel_dates else None
         if rows_t is None or rows_t.empty:
             continue
@@ -153,6 +167,12 @@ def walk_forward_predict(panel: pd.DataFrame, trading_dates: pd.DatetimeIndex,
                 out = out.join(model.predict(rows_t[cols]))
             months_since_fit += 1
         preds.append(out)
+        done.add(t)
+        if ckpt is not None:
+            tmp = ckpt.with_suffix(".tmp")
+            pd.to_pickle({"preds": preds, "model": model, "months_since_fit": months_since_fit,
+                          "done": sorted(done)}, tmp)
+            os.replace(tmp, ckpt)
 
     if not preds:
         return pd.DataFrame()

@@ -96,6 +96,22 @@ def test_model_finds_planted_signal(market):
     assert np.nanmean(ics) > 0.02
 
 
+def test_walk_forward_resumes_from_checkpoint(market, tmp_path):
+    """An interrupted walk-forward resumed from its checkpoint gives identical predictions."""
+    data, bench, _ = market
+    cfg = Config(min_train_years=2.0, retrain_every=3, gbm_max_iter=20)
+    feats = compute_features(data.close, data.volume, bench)
+    rebal = month_end_dates(data.close.index)
+    panel = build_panel(data.close, feats, data.close.index[::5].union(pd.DatetimeIndex(rebal)), cfg.horizon)
+    dates = [d for d in rebal if d >= data.close.index[0] + pd.DateOffset(years=3)]
+    full = walk_forward_predict(panel, data.close.index, dates, cfg)
+    ck = tmp_path / "wf.pkl"
+    cut = len(dates) // 2 + 1                 # stop part-way through a refit cycle
+    walk_forward_predict(panel, data.close.index, dates[:cut], cfg, checkpoint=ck)
+    resumed = walk_forward_predict(panel, data.close.index, dates, cfg, checkpoint=ck)
+    pd.testing.assert_frame_equal(full, resumed)
+
+
 def test_no_edge_on_pure_noise():
     """With no planted signal the model must not report a large edge (leakage check)."""
     data, bench, _ = synthetic_prices(n_assets=30, n_days=252 * 6, seed=5, signal=0.0)

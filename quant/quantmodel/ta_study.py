@@ -755,7 +755,8 @@ def main(argv=None):
                 raise SystemExit(f"unknown run {run}")
             raw = frozenset(k for k in extra if k in T.TA_RAW)
             res = run_backtest(data.close, bench, cfg, data.volume, dict(uni.sectors), None,
-                               score_mode="ml", extra_features=extra, raw_features=raw)
+                               score_mode="ml", extra_features=extra, raw_features=raw,
+                               checkpoint=str(OUT / f"ckpt_{run}_{a.universe}_{P.hash()}_{snap}.pkl"))
             pred = res.predictions
             dd = pred.index.get_level_values("date")
             pred[dd <= pd.Timestamp("2022-11-30")].to_csv(path)

@@ -86,14 +86,16 @@ def run_backtest(close: pd.DataFrame, benchmark: pd.Series, cfg: Config,
                  score_mode: str = "blend",
                  regime_extras: dict[str, pd.Series] | None = None,
                  extra_features: dict[str, pd.DataFrame] | None = None,
-                 raw_features: frozenset[str] = frozenset()) -> BacktestResult:
+                 raw_features: frozenset[str] = frozenset(),
+                 checkpoint: str | None = None) -> BacktestResult:
     """Run the walk-forward backtest.
 
     `predictions` lets an ablation reuse an earlier run's out-of-sample
     forecasts. `score_mode` picks the ranking signal: "blend" (default),
     "ml" (ML forecast only) or "book" (book rules only). `extra_features`
     (such as the technical-analysis block) are added to the model's columns;
-    names in `raw_features` enter unranked.
+    names in `raw_features` enter unranked. `checkpoint` makes the
+    walk-forward resumable (see `walk_forward_predict`).
     """
     close = close.sort_index()
     benchmark = benchmark.reindex(close.index).ffill()
@@ -121,7 +123,7 @@ def run_backtest(close: pd.DataFrame, benchmark: pd.Series, cfg: Config,
 
     if predictions is None:
         pred = walk_forward_predict(panel, close.index, trade_dates, cfg, use_ml=use_ml,
-                                    features=model_cols)
+                                    features=model_cols, checkpoint=checkpoint)
     else:
         pred = predictions.copy()
     if score_mode == "ml" and pred["ml_score"].notna().any():

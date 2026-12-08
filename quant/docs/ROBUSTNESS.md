@@ -217,3 +217,124 @@ small edge over an equal-weight liquid basket, with long stretches of
 underperformance.
 
 Research output, not investment advice.
+
+---
+
+# Fine-tuning round: after tax, real accounts, real benchmarks
+
+    python -m quantmodel construct-finetune      # -> output/upgrades/fine_tune_v3_3m.md
+
+## Apples-to-apples, after tax
+
+**How every row is treated:**
+* It pays 0.20% per rupee traded each way, a 0.40% round trip.
+* It is taxed on realised gains by financial year.
+* It is **sold at the end**, so unrealised gains are taxed too.
+
+**Funds** bought once pay 12.5% long-term gains tax on the whole gain at the sale and nothing on
+their internal rebalancing. The momentum fund also pays a 0.40% yearly expense ratio.
+
+| Strategy, 2013-2026 | Before tax | After tax | vs equal-weight top 100 | vs Momentum 30 fund | Sharpe | Max drawdown | Turnover |
+|---|---|---|---|---|---|---|---|
+| S1L: top 15 (old plan) | 19.7% | 16.5% | +0.1% | −5.5% | 0.94 | −42.5% | 5.8x |
+| OPT: optimiser | 21.8% | 19.1% | +2.8% | −2.8% | 1.08 | −40.6% | 2.4x |
+| **OPT, tax-aware selling** | 21.4% | **20.1%** | +3.7% | −1.9% | 1.06 | −39.6% | **1.3x** |
+| OPT, crash guard: risk aversion 30 | 21.8% | 19.2% | +2.8% | −2.8% | 1.10 | −39.2% | 2.5x |
+| **OPT, crash guard: half in NIFTYBEES** | 21.7% | 19.3% | +3.0% | −2.6% | 1.11 | **−38.4%** | 2.6x |
+| Equal-weight top 100 (same costs and tax) | 17.8% | 16.4% | 0 | −5.6% | 1.00 | −39.3% | 0.9x |
+| NIFTY 200 Momentum 30 fund (replica on the same stocks) | 23.1% | **22.0%** | +5.6% | 0 | 1.14 | −37.4% | |
+| NIFTYBEES | 12.3% | 11.5% | −4.9% | −10.5% | 0.88 | −36.3% | |
+
+**What the comparison shows:**
+* **Tax-aware selling** turns into a full point a year after tax and halves turnover. Selling a
+  winner costs its trading cost plus a quarter of the tax it brings forward. Within 270-365 days
+  of purchase it also costs the 20%→12.5% rate difference. **Adopted.**
+* **The crash guard** fires on 10% of days (NIFTY below its 200-day average *and* 20-day
+  volatility above its 3-year 80th percentile). Putting half the sleeve in NIFTYBEES then improves
+  the drawdown and Sharpe slightly and costs nothing. **Adopted** as the sheet's HALF-SIZE state.
+* **A momentum index fund beat the plan over the full period.** A replica of the NIFTY 200
+  Momentum 30 method on the same stocks returned 22.0% a year after tax, against 20.1% for the
+  best version of the plan. The replica approximates the published method: 6- and 12-month
+  returns over volatility, the top 30, score-tilted weights capped at 5%, rebalanced every June
+  and December. It inherits the same survivorship, so the comparison is fair. The plan's edge
+  over an equal-weight basket is real in this backtest, but a simple momentum index did better.
+
+The two adopted rules together (what `plan` now runs): 21.4% before tax, **20.0% after tax**,
+Sharpe 1.09, maximum drawdown −37.1%, turnover 1.8x a year.
+
+## Since a real Momentum 30 ETF has traded (September 2022 onward)
+
+| | Before tax | After tax |
+|---|---|---|
+| OPT (empty account on 1 Sep 2022) | 23.1% | 19.7% |
+| Equal-weight top 100 | 19.0% | 16.5% |
+| **Momentum 30 ETF (MOMENTUM.NS, actual)** | 11.5% | 10.3% |
+| Momentum 30 replica | 16.9% | 15.2% |
+| NIFTYBEES | 10.6% | 9.4% |
+
+The actual ETF made 5.4 points a year less than the replica. That gap is mostly the survivorship
+our universe adds, which flatters every row here except the ETF and NIFTYBEES. Over these four
+years the plan beat both momentum rows, but the plan's own figure carries that same flattery.
+**Verdict:**
+* Neither the backtest nor the short live ETF history shows the plan clearly beating a low-cost
+  momentum index fund after tax and survivorship.
+* Until the live scorecard says otherwise, a NIFTY 200 Momentum 30 fund is the sensible default
+  for a momentum sleeve; the plan is tracked against it.
+
+## Real account sizes
+
+Each account buys whole shares only, pays a ₹15.93 depository charge per stock sold, and only
+holds stocks priced under 5% of the account.
+
+| Account | Construction | Before tax | After tax |
+|---|---|---|---|
+| Unlimited | OPT (about 42 stocks) | 21.8% | 19.1% |
+| ₹1 lakh | OPT | 20.6% | 17.9% |
+| ₹1 lakh | OPT, 15 stocks | 19.9% | 16.2% |
+| ₹3 lakh | OPT | 21.3% | 18.7% |
+| ₹3 lakh | OPT, 15 stocks | 21.7% | 18.7% |
+| ₹10 lakh | OPT | 21.6% | 19.0% |
+| ₹10 lakh | OPT, 15 stocks | 22.1% | 19.0% |
+
+* From about ₹3 lakh the plan works almost as well as with unlimited money.
+* At ₹1 lakh, rounding and DP charges cost 1-3 points a year.
+* A 15-stock version is as good as the full one from ₹3 lakh, at higher turnover.
+
+Old share prices here are split-adjusted, so they are lower than the real ones were; rounding
+costs are, if anything, understated.
+
+## Checks on the mechanics
+
+* **Units.** Everything in the optimiser is per 20-trading-day rebalance:
+  * the covariance is the daily Ledoit-Wolf estimate × 20;
+  * alpha = IC × 20-day volatility × z;
+  * the turnover penalty charges the 0.20% cost on each buy and each sell (a 0.40% round trip),
+    once per trade.
+
+  The IC of 0.05 comes from the 3-month horizon, so the per-period alpha is about 1.8× a
+  pro-rata share. If anything, that leans toward trading. But tripling the penalty lowered the
+  after-tax return, so the penalty is not too small.
+* **Costs.** 0.20% a side covers:
+  * STT 0.1%;
+  * stamp duty 0.015% on buys;
+  * exchange, SEBI and GST charges;
+  * about 0.07% of spread and impact for liquid stocks.
+
+  That is conservative against the usual 0.25-0.35% statutory round trip. DP charges are modelled
+  in the account-size test.
+* **`w_prev`.** The sheet reads current holdings from `holdings.json` (shares, average price,
+  purchase date), not from the last plan. It rebalances only when 20 trading days have passed
+  since the last real rebalance; it acts in between only on a news veto.
+
+## Intraday changes
+
+* **Live snapshots read Upstox only.** One fetch takes seconds, so a 09:46 prediction is not
+  delayed by Fyers' four-minute pacing. Fyers is used live only if Upstox fails or misses more
+  than 10% of stocks. The full Upstox-vs-Fyers cross-check runs after the close
+  (`track-report --source combined`).
+* **Corporate actions.** Broker bars are not adjusted for splits, bonuses or demergers. Each
+  session's last bar is compared with Yahoo's adjusted close. Wherever that ratio steps by more
+  than 4% (a 1:5 bonus is −16.7%), the earlier bars are rescaled. This catches the actions the
+  20%-gap guard missed.
+* **The live setup scan was removed from the schedule**, since 5 years of tests showed no edge.
+  The tracker keeps running.

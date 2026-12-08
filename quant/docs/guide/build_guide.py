@@ -176,7 +176,7 @@ def fig_overview():
         arrow(d, [(x + mw / 2, h - 254), (x + mw / 2, h - 276)])
     note(d, 0, h - 266, "3  DECISIONS", bold=True, color=C_OUT[1])
     outs = [("Picks and calls", "BUY / NEUTRAL / AVOID with confidence, only where a horizon is proven"),
-            ("3-month plan", "optimised weights: turnover penalty, risk model, 10% stock / 35% sector caps"),
+            ("Rebalance sheet", "GO / HALF / PAUSE, whole-share orders vs your holdings, tax-aware, news gate"),
             ("Live record", "predicted vs actual, every snapshot, multi-day tally")]
     for i, (t, s) in enumerate(outs):
         x = i * (mw + 8)
@@ -264,7 +264,7 @@ def fig_plan():
     arrow(d, [(bw / 2, h - 50), (bw / 2, h - 66)])
     ins = [("Expected return", "alpha = IC 0.05 × volatility × score z-value"),
            ("Risk model", "Ledoit-Wolf shrunk covariance, last 252 days"),
-           ("Last plan's weights", "so trading costs only what changes")]
+           ("Your holdings", "holdings.json: shares, cost, purchase date")]
     cx = bw + 26
     iw = 142
     for i, (t, s) in enumerate(ins):
@@ -275,20 +275,84 @@ def fig_plan():
     ox = cx + iw + 24
     ow = w - ox
     box(d, ox, h - 162, ow, 156, "Convex optimiser (cvxpy)",
-        "maximise  alpha·w − γ·risk(w − b) − λ·|w − w_prev|   subject to: fully invested, long only, "
-        "≤ 10% per stock, ≤ 35% per sector. b = equal weight across eligible stocks, γ = 10, "
-        "λ = trading cost 0.20%", C_CHECK)
+        "maximise  alpha·w − γ·risk(w − b) − buy cost − sell cost   subject to: fully invested, long only, "
+        "≤ 10% per stock, ≤ 35% per sector, news caps. γ = 10; cost 0.20% a side; selling a winner also "
+        "costs a quarter of the tax it brings forward, plus the 20%→12.5% gap in months 9-12", C_CHECK)
     for i in range(3):
         y = h - 28 - i * 56
         arrow(d, [(cx + iw, y), (ox - 2, y)])
-    box(d, ox, h - 230, ow * 0.48, 50, "Weights", "positions under 0.5% dropped; about 30-40 stocks", C_OUT)
-    box(d, ox + ow * 0.52, h - 230, ow * 0.48, 50, "Saved", "plan_latest.md and the weights file for next time",
+    box(d, ox, h - 230, ow * 0.48, 50, "Weights", "under 0.5% dropped; half size in the crash-risk state", C_OUT)
+    box(d, ox + ow * 0.52, h - 230, ow * 0.48, 50, "Orders", "whole shares vs holdings, in the rebalance sheet",
         C_OUT)
     arrow(d, [(ox + ow * 0.24, h - 162), (ox + ow * 0.24, h - 178)])
     arrow(d, [(ox + ow * 0.48, h - 205), (ox + ow * 0.52 - 2, h - 205)])
     arrow(d, [(ox + ow * 0.76, h - 230), (ox + ow * 0.76, h - 244), (cx + iw / 2, h - 244),
               (cx + iw / 2, h - 162)], color=C_FEAT[1])
-    note(d, cx + iw / 2 + 4, h - 240, "next run", size=6.4, color=C_FEAT[1])
+    note(d, cx + iw / 2 + 4, h - 240, "after you trade", size=6.4, color=C_FEAT[1])
+    return d
+
+
+def fig_sheet():
+    w, h = CONTENT_W, 270
+    d = Drawing(w, h)
+    lw = 150
+    ins = [("Data gate", "closes present; Yahoo vs NSE bhavcopy ≤ 0.5%; price bands; ASM/GSM lists", C_CHECK),
+           ("Regime gate", "NIFTY < 200-day avg AND 20-day vol > 80th pctile → crash-risk state", C_CHECK),
+           ("News gate", "HARD_VETO → cap 0; severe negative filing → no adding, half alpha", C_CHECK),
+           ("Holdings", "holdings.json: shares, cost, date → current weights and tax state", C_DATA),
+           ("Model stability", "Ridge coefficients vs last run: sign flips, size", C_CHECK)]
+    for i, (t, sub, pal) in enumerate(ins):
+        y = h - 46 - i * 50
+        box(d, 0, y, lw, 42, t, sub, pal, title_size=7.6, sub_size=6.4)
+        arrow(d, [(lw, y + 21), (lw + 26, y + 21)])
+    mx = lw + 28
+    box(d, mx, 4, 30, h - 8, "", None, (colors.white, LINE))
+    note(d, mx + 15, h / 2, "→", size=12, anchor="middle")
+    ox = mx + 44
+    ow = w - ox
+    box(d, ox, h - 64, ow, 58, "Status", "PAUSED if data or model checks fail · HALF-SIZE in the crash-risk state · "
+        "otherwise ACTIVE; rebalance only every 20 trading days (a news veto acts at once)", C_MODEL)
+    box(d, ox, h - 134, ow, 58, "Optimiser → whole-share orders", "tax-aware selling, news caps, stocks under 5% "
+        "of the account; BUY / ADD / TRIM / SELL with limit band, tax notes, cost", C_MODEL)
+    arrow(d, [(ox + ow / 2, h - 64), (ox + ow / 2, h - 76)])
+    box(d, ox, h - 204, ow, 58, "plan_latest.md + plan_latest.json", "1 status · 2 orders · 3 why (tier, size-neutral "
+        "z, drivers, risk share, flags) · 4 guardrails · 5 live scorecard vs NIFTYBEES, Momentum 30 ETF, "
+        "equal weight", C_OUT)
+    arrow(d, [(ox + ow / 2, h - 134), (ox + ow / 2, h - 146)])
+    box(d, ox, h - 264, ow, 48, "Next morning", "you place the orders; the 09:46 tracker snapshot checks whether each "
+        "buy is stretched above VWAP; then update holdings.json", C_OUT)
+    arrow(d, [(ox + ow / 2, h - 204), (ox + ow / 2, h - 216)])
+    return d
+
+
+def fig_news():
+    w, h = CONTENT_W, 200
+    d = Drawing(w, h)
+    steps = [("NSE RSS", "announcements and corporate actions, every 15 min", C_DATA),
+             ("Map to tickers", "company names via NSE's equity list", C_DATA),
+             ("Rule classifier", "HARD_VETO, EARNINGS, MATERIAL, ROUTINE; no LLM", C_FEAT),
+             ("Ledger", "published and ingested times; after 15:30 → next session", C_FEAT)]
+    bw = (w - 3 * 14) / 4
+    for i, (t, sub, pal) in enumerate(steps):
+        x = i * (bw + 14)
+        box(d, x, h - 52, bw, 46, t, sub, pal)
+        if i < 3:
+            arrow(d, [(x + bw, h - 29), (x + bw + 12, h - 29)])
+    lx = 3 * (bw + 14) + bw / 2
+    half = (w - 14) / 2
+    box(d, 0, h - 128, half, 50, "Lane 1: event gate (live now)",
+        "caps and vetoes inside the optimiser; badges in the rebalance sheet; can only remove risk", C_OUT)
+    box(d, half + 14, h - 128, half, 50, "Lane 2: features, logged forward",
+        "attention shock, decayed sentiment, news-price divergence; not used by the model yet", C_MODEL)
+    arrow(d, [(lx, h - 52), (lx, h - 66), (half / 2, h - 66), (half / 2, h - 78)])
+    arrow(d, [(lx, h - 66), (half + 14 + half / 2, h - 66), (half + 14 + half / 2, h - 78)])
+    box(d, half + 14, h - 192, half, 50, "June 2027: forward test", "IC t ≥ 2 on data recorded live → late fusion "
+        "0.85 price + 0.15 news, as a new counted trial", C_CHECK)
+    arrow(d, [(half + 14 + half / 2, h - 128), (half + 14 + half / 2, h - 140)])
+    for i, ln in enumerate(["Why rules, not a language model: a model trained", "on later text already knows how prices moved",
+                            "after old news (look-ahead). Rules cannot. LLM", "scoring can only be validated forward, and the",
+                            "forward record starts now."]):
+        note(d, 0, h - 146 - i * 9.5, ln, size=6.8)
     return d
 
 
@@ -300,8 +364,8 @@ def fig_tracker():
         C_MODEL)
     note(d, 0, h - 62, "EVERY 30 MINUTES, 09:46 - 14:46", bold=True, color=C_DATA[1])
     box(d, 0, h - 112, lw * 0.48, 42, "Upstox", "all 183 stocks + NIFTY, seconds", C_DATA)
-    box(d, lw * 0.52, h - 112, lw * 0.48, 42, "Fyers", "same stocks, about 4 minutes", C_DATA)
-    box(d, 0, h - 172, lw, 42, "Merge and cross-check", "Upstox first, Fyers fills gaps; closes compared (0.2%)",
+    box(d, lw * 0.52, h - 112, lw * 0.48, 42, "Fyers", "only if Upstox misses > 10%", C_DATA)
+    box(d, 0, h - 172, lw, 42, "Adjust", "corporate actions rescaled against Yahoo; full Fyers cross-check at 15:50",
         C_CHECK)
     arrow(d, [(lw * 0.24, h - 112), (lw * 0.24, h - 128)])
     arrow(d, [(lw * 0.76, h - 112), (lw * 0.76, h - 128)])
@@ -363,7 +427,7 @@ def fig_setups():
         if i < 4:
             arrow(d, [(x + bw, 52), (x + bw + 12, 52)])
     note(d, 0, 8, "Five years of Upstox bars, 60,477 setups: about −0.11% per trade after costs. Verdict: NO EDGE, so "
-         "the setups are logged for paper trading only.", size=6.8)
+         "the setups are no longer scanned live.", size=6.8)
     return d
 
 
@@ -428,6 +492,9 @@ def on_first(c, doc):
 # Content
 # --------------------------------------------------------------------------- #
 
+TRACKER_TEST = Spacer(1, 1)
+
+
 def build():
     st = []
     cw = CONTENT_W
@@ -450,9 +517,9 @@ def build():
     st += [Spacer(1, 12 * mm), P("Contents", "h2")]
     toc = ["1. The system at a glance", "2. Data", "3. Features", "4. What is predicted",
            "5. How models are trained and tested", "6. Status of each horizon",
-           "7. The 3-month engine and the portfolio plan", "8. Intraday: setups and the live tracker",
-           "9. Is the edge real?", "10. Infrastructure and daily schedule", "11. Commands",
-           "12. Limits, and how to read the results"]
+           "7. The 3-month engine and the portfolio plan", "8. The rebalance sheet", "9. Company news",
+           "10. Intraday: setups and the live tracker", "11. Is the edge real?",
+           "12. Infrastructure and daily schedule", "13. Commands", "14. Limits, and how to read the results"]
     st += bullets(toc)
     st.append(PageBreak())
 
@@ -635,7 +702,8 @@ def build():
                ["1 month", "Gated (probation)", "Edge did not clear a 0.40% round trip after survivorship"],
                ["3 months (forecast command)", "Gated", "Old engine's edge was a small-cap tilt"],
                ["3 months (v3 plan)", "Used for the plan", "Size-neutral edge +2.2% a quarter vs the average stock "
-                "(t 5.4), but not significant after factor and overfitting checks (section 9)"],
+                "(t 5.4); not significant after factor and overfitting checks, and not clearly better than a "
+                "Momentum 30 index fund after tax (sections 7 and 11)"],
                ["1 year", "Gated", "Edge came from size, mostly survivorship"],
            ], [38 * mm, 32 * mm, cw - 70 * mm]),
            Spacer(1, 6),
@@ -658,30 +726,82 @@ def build():
            figure(fig_plan(), "Figure 4. How the 3-month plan turns scores into weights. The optimiser trades off "
                   "expected return, risk relative to an equal-weight basket, and the cost of changing last time's "
                   "holdings."),
-           P("Backtest of portfolio construction, 2013-2026, after 0.20% costs and simulated Indian capital-gains tax "
-             "(short-term 15%, then 20% from July 2024; long-term 10% from April 2018, then 12.5%):"),
+           P("Backtest 2013-2026, apples to apples:"),
+           *bullets([
+               "every strategy pays 0.20% a side and Indian capital-gains tax by financial year (short-term 15%, "
+               "then 20% from July 2024; long-term 10% from April 2018, then 12.5%), and is sold at the end so "
+               "unrealised gains are taxed too;",
+               "funds bought once pay long-term tax on the whole gain at the sale, plus their expense ratio.",
+           ]),
            table([
-               ["Construction", "CAGR before tax", "After tax", "vs equal-weight top 100", "Sharpe", "Turnover a year"],
-               ["Top 15, capped (previous)", "20.2%", "17.0%", "+1.5%", "0.94", "5.8x"],
-               ["Top 15 + hold while in top 30", "21.5%", "18.7%", "+2.8%", "0.99", "3.3x"],
-               ["Optimiser (current plan)", "22.3%", "19.8%", "+3.6%", "1.08", "2.4x"],
-               ["Equal-weight top 100 (no costs or tax)", "18.7%", "", "", "1.02", ""],
-               ["NIFTYBEES", "12.6%", "", "", "0.88", ""],
-           ], [55 * mm, 22 * mm, 18 * mm, 32 * mm, 15 * mm, cw - 142 * mm]),
-           P("All of these are flattered by survivorship (about 7% a year, section 9). Compare the rows with each "
-             "other and with the equal-weight row, not with NIFTY.", "small")]
-    st.append(CondPageBreak(110 * mm))
+               ["Strategy", "Before tax", "After tax", "Sharpe", "Max drawdown", "Turnover a year"],
+               ["Top 15, capped (old plan)", "19.7%", "16.5%", "0.94", "−42.5%", "5.8x"],
+               ["Optimiser", "21.8%", "19.1%", "1.08", "−40.6%", "2.4x"],
+               ["Optimiser + tax-aware selling + crash guard (current plan)", "21.4%", "20.0%", "1.09", "−37.1%",
+                "1.8x"],
+               ["Equal-weight top 100, same costs and tax", "17.8%", "16.4%", "1.00", "−39.3%", "0.9x"],
+               ["NIFTY 200 Momentum 30 fund (replica, same stocks)", "23.1%", "22.0%", "1.14", "−37.4%", ""],
+               ["NIFTYBEES", "12.3%", "11.5%", "0.88", "−36.3%", ""],
+           ], [74 * mm, 20 * mm, 18 * mm, 15 * mm, 22 * mm, cw - 149 * mm]),
+           P("The plan beats an equal-weight basket by about 3.6 points a year after tax, but a simple momentum index "
+             "fund built the same way did better over the full period. The real Momentum 30 ETF (since September "
+             "2022) made 10.3% after tax, against 19.7% for the plan; that window is short and the plan's figure "
+             "carries survivorship. All rows except the ETF and NIFTYBEES are flattered by about 7% a year "
+             "(section 11).", "small"),
+           P("Account size", "h2"),
+           P("With whole shares, a ₹15.93 depository charge per stock sold, and only stocks priced under 5% of the "
+             "account: ₹1 lakh loses about 1.2 points a year after tax, ₹3 lakh about 0.4, ₹10 lakh almost nothing. "
+             "A 15-stock version matches the full plan from ₹3 lakh.")]
+    st.append(CondPageBreak(150 * mm))
 
-    # 8 intraday
-    st += [P("8. Intraday: setups and the live tracker", "h1"),
-           P("8.1 Setup model (research, paper only)", "h2"),
-           figure(fig_setups(), "Figure 5. The intraday setup pipeline, following a classic 'stocks in play' "
+    # 8 sheet
+    st += [P("8. The rebalance sheet", "h1"),
+           P("The plan's output is one page that answers three questions in order. Is the data good enough to act "
+             "on? Is this a normal market? What exactly should be bought and sold, in whole shares, against what "
+             "you already hold?"),
+           figure(fig_sheet(), "Figure 7. How plan_latest.md is built. Any failed data or model check pauses the "
+                  "sheet; the crash-risk state halves the sleeve."),
+           *bullets([
+               "<b>Tiers, not probabilities.</b> Each stock shows its decile among the 100 most traded (10 = best) "
+               "and a size-neutral z-score, because raw probabilities suggest false precision.",
+               "<b>Drivers by feature group</b> (momentum, volatility, reversal...), since correlated features "
+               "get offsetting weights in Ridge and single features would mislead.",
+               "<b>Tax cliffs.</b> A winner held 300-364 days is flagged with the days left to the 12.5% rate, and "
+               "the optimiser charges extra for selling it.",
+               "<b>holdings.json</b> is the single source of truth for what you own. Update it after trading; the "
+               "live scorecard tracks its value against NIFTYBEES, the Momentum 30 ETF and an equal-weight "
+               "basket.",
+           ])]
+    st.append(CondPageBreak(120 * mm))
+
+    # 9 news
+    st += [P("9. Company news", "h1"),
+           P("News is kept out of the 3-month model's features. Price data is dense across 13 years; filings are "
+             "sparse and decay in days, and mixing them would dilute the model. Instead, two lanes:"),
+           figure(fig_news(), "Figure 8. Company news: a live risk gate now, a forward-only test of news "
+                  "features later."),
+           table([
+               ["Class", "Examples", "Effect"],
+               ["HARD_VETO", "SEBI order, auditor resignation, fraud, default, insolvency, raid, pledge invocation, "
+                "delisting", "Cannot be held for 10 sessions; sold even between rebalances"],
+               ["MATERIAL, negative", "USFDA warning letter, plant shutdown, rating downgrade, penalty",
+                "No adding for 5 sessions; expected return halved"],
+               ["EARNINGS / MATERIAL", "Results, orders, approvals, M&A, buybacks, splits", "Flag in the sheet"],
+               ["ROUTINE", "Trading window, newspaper copies, AGM procedure", "Dropped"],
+           ], [30 * mm, 80 * mm, cw - 110 * mm]),
+           P("Details and the step-by-step plan: docs/NEWS.md.", "small")]
+    st.append(PageBreak())
+
+    # 10 intraday
+    st += [P("10. Intraday: setups and the live tracker", "h1"),
+           P("10.1 Setup model (research only; no longer scanned live)", "h2"),
+           figure(fig_setups(), "Figure 9. The intraday setup pipeline, following a classic 'stocks in play' "
                   "blueprint with triple-barrier exits and meta-labelling."),
-           P("8.2 The live tracker", "h2"),
+           P("10.2 The live tracker", "h2"),
            P("The tracker asks a narrower question than a trading system: at each half hour, which stocks are more "
              "likely than the average stock to beat NIFTY, in the next hour and by the close? It records every "
              "prediction and scores it against what happened."),
-           figure(fig_tracker(), "Figure 6. One trading day of the intraday tracker.")]
+           figure(fig_tracker(), "Figure 10. One trading day of the intraday tracker.")]
     st += [P("How it is scored", "h2"),
            *bullets([
                "<b>Right vs the average stock</b>: a stock predicted in the top tier should beat the average stock "
@@ -693,20 +813,25 @@ def build():
                "and by relative volume.",
            ]),
            CondPageBreak(70 * mm),
-           P("8.3 Upstox and Fyers combined", "h2"),
-           P("Both brokers are asked for the same bars at the same time:"),
+           P("10.3 Upstox and Fyers", "h2"),
            *bullets([
-               "Upstox, which needs no daily login, is the main source.",
-               "Fyers fills any missing bar and cross-checks the rest: every close both report is compared, and "
-               "differences over 0.2% are logged by stock.",
-               "On 8 December 2026 the two agreed on 14,061 bars, with 10 differences and a median difference of "
-               "zero.",
+               "<b>Live snapshots read Upstox only</b> (seconds), so a 09:46 prediction is not delayed by Fyers' "
+               "four-minute pacing. Fyers is used live only if Upstox fails or misses over 10% of stocks.",
+               "<b>After the close</b> both feeds are compared bar by bar; Fyers fills any gap and closes that "
+               "differ by over 0.2% are logged. On 8 December 2026 they agreed on 14,061 bars, with 10 "
+               "differences and a median difference of zero.",
+               "<b>Corporate actions.</b> Broker bars are not adjusted for splits, bonuses or demergers. Each "
+               "session's last bar is compared with Yahoo's adjusted close, and wherever that ratio steps by more "
+               "than 4%, the earlier bars are rescaled.",
+               "<b>Plan timing.</b> Each snapshot also checks the sheet's pending buys: a stock stretched more than "
+               "1% above VWAP is marked 'wait'.",
            ]),
-           figure(fig_fyers_login(), "Figure 7. The daily Fyers login, kept out of chat and code.")]
+           TRACKER_TEST,
+           figure(fig_fyers_login(), "Figure 11. The daily Fyers login, kept out of chat and code.")]
     st.append(CondPageBreak(110 * mm))
 
-    # 9 robustness
-    st += [P("9. Is the edge real?", "h1"),
+    # 11 robustness
+    st += [P("11. Is the edge real?", "h1"),
            P("Several independent checks were run on the 3-month engine and the plan."),
            table([
                ["Check", "Result", "Meaning"],
@@ -727,25 +852,26 @@ def build():
            ], [52 * mm, 34 * mm, cw - 86 * mm]),
            Spacer(1, 8),
            P("What this adds up to: the 3-month engine is a disciplined momentum-plus tilt within liquid Indian "
-             "stocks. Built into the turnover-aware plan, it has beaten an equal-weight liquid basket by about 2-4 "
-             "points a year before tax in a backtest that is still flattered by survivorship. A realistic "
-             "expectation is a small edge with long stretches of underperformance.")]
+             "stocks. Built into the tax-aware plan, it has beaten an equal-weight liquid basket by about 3.6 points "
+             "a year after tax, in a backtest still flattered by survivorship, but not a momentum index fund built "
+             "the same way. Until the live scorecard shows otherwise, a low-cost NIFTY 200 Momentum 30 fund is the "
+             "sensible default for a momentum sleeve.")]
     st.append(PageBreak())
 
-    # 10 infra
-    st += [P("10. Infrastructure and daily schedule", "h1"),
-           figure(fig_infra(), "Figure 8. Where the system runs and how code, secrets and data move."),
+    # 12 infra
+    st += [P("12. Infrastructure and daily schedule", "h1"),
+           figure(fig_infra(), "Figure 12. Where the system runs and how code, secrets and data move."),
            table([
                ["Time (IST)", "Job", "What happens"],
                ["08:00-14:59, every minute", "fyers-auto", "Picks up today's Fyers login from SSM if you saved one"],
                ["09:05", "track-train", "Trains the intraday tracker on the last 120 sessions"],
-               ["09:25-14:30, every 5 min", "scan", "Intraday setups logged to the paper ledger (no orders)"],
-               ["09:46, 10:16 ... 14:46", "track-snapshot", "Upstox + Fyers bars, predictions recorded"],
+               ["09:00-15:45, every 15 min; 16:05-21:05 hourly", "news", "NSE filings into the news ledger"],
+               ["09:46, 10:16 ... 14:46", "track-snapshot", "Upstox bars (Fyers as fallback), predictions recorded"],
                ["15:45", "collect", "Adds the day's 5-minute bars to the store"],
-               ["15:50", "track-report", "Predicted vs actual for today and all days"],
-               ["16:05", "paper", "Scores the paper trades"],
+               ["15:50", "track-report", "Upstox vs Fyers cross-check; predicted vs actual, today and all days"],
                ["18:30", "picks", "Daily-horizon calls for the 74 large caps"],
-               ["18:50", "plan", "3-month optimised basket"],
+               ["20:05", "news-report", "Material filings; forward-logged news features"],
+               ["20:15", "plan", "The rebalance sheet (after NSE publishes the bhavcopy)"],
                ["Saturday 10:00", "review", "Look-back: what each horizon said a month ago vs what happened"],
                ["First Saturday", "forecast-test, intraday-test, audit", "Full re-tests of every horizon"],
                ["Sunday 09:00", "update", "Pulls the latest code bundle from S3"],
@@ -758,11 +884,11 @@ def build():
                      "Each job reads only the secret it needs, at run time, and never writes it to disk or logs.",
                      "The Upstox token is a read-only analytics token, valid to December 2027. Upstox refuses "
                      "account-level requests from the server, so it cannot trade from there.",
-                     "Fyers needs a fresh login each day (Figure 7)."])]
+                     "Fyers needs a fresh login each day (Figure 11)."])]
     st.append(PageBreak())
 
-    # 11 commands
-    st += [P("11. Commands", "h1"),
+    # 13 commands
+    st += [P("13. Commands", "h1"),
            P("Run from the quant/ folder as <font face='Mono'>python -m quantmodel &lt;command&gt;</font>. "
              "On the server, scheduled jobs run through <font face='Mono'>quantmodel-run &lt;job&gt;</font>."),
            table([
@@ -773,12 +899,16 @@ def build():
                ["review --universe india", "What it said a month ago vs what happened"],
                ["audit --universe india", "The 74-stock audit checklist (docs/AUDIT.md)"],
                ["upgrade-run / upgrade-report", "The model-upgrade variants v0-v9 and their comparison"],
-               ["plan", "Today's 3-month optimised basket"],
-               ["construct-backtest", "Portfolio construction with costs and capital-gains tax"],
+               ["plan [--capital N] [--force]", "The rebalance sheet: status, orders against holdings.json, "
+                "rationale, guardrails, scorecard"],
+               ["construct-backtest / construct-finetune", "Portfolio construction with costs and tax; after-tax "
+                "comparison with index funds, tax-aware and crash-guard variants, account sizes"],
+               ["news-collect / news-report", "NSE filings into the ledger; today's material events"],
                ["robustness", "Factor alpha, probability of backtest overfitting, deflated Sharpe"],
                ["intraday-collect --source upstox", "Grows the 5-minute bar store"],
                ["intraday-test", "Walk-forward test of the intraday setups"],
-               ["track-snapshot --source combined", "Live tracker snapshot from Upstox + Fyers"],
+               ["track-snapshot --source auto", "Live tracker snapshot (Upstox; Fyers as fallback)"],
+               ["track-backtest [--train-sessions N --half-life H --no-market]", "Walk-forward test of the tracker"],
                ["track-report [--all]", "Predicted vs actual for today, or all days"],
                ["track-replay --date YYYY-MM-DD", "Replays a past session snapshot by snapshot"],
                ["nse-collect", "Downloads NSE delivery and futures files (run on the server)"],
@@ -786,10 +916,10 @@ def build():
            ], [62 * mm, cw - 62 * mm]),
            Spacer(1, 6),
            P("Write-ups with every number: docs/FORECAST.md, docs/AUDIT.md, docs/INTRADAY.md, docs/UPGRADES.md, "
-             "docs/ROBUSTNESS.md.", "small")]
+             "docs/ROBUSTNESS.md, docs/NEWS.md.", "small")]
 
-    # 12 limits
-    st += [P("12. Limits, and how to read the results", "h1"),
+    # 14 limits
+    st += [P("14. Limits, and how to read the results", "h1"),
            *bullets([
                "<b>Survivorship.</b> Free data gives today's stocks, not the stocks that existed then. Delisted and "
                "dropped companies are missing, which flatters any backtest by about 7% a year. Liquidity filters "
@@ -798,7 +928,11 @@ def build():
                "and FII/DII shareholding are the most promising missing inputs. They need a paid point-in-time "
                "feed.",
                "<b>Costs and size.</b> The plan holds 30-40 stocks. With ₹10,000, most cannot be bought in whole "
-               "shares, and per-stock depository charges would take 5-6%. It needs a few lakh rupees to follow.",
+               "shares, and per-stock depository charges would take 5-6%. From about ₹3 lakh it works almost as "
+               "well as with unlimited money.",
+               "<b>The benchmark to beat is a momentum index fund.</b> After tax, the plan has not clearly beaten "
+               "one. Price-only research is frozen at v3; the next real improvements need point-in-time index "
+               "membership and quality fundamentals, and the news features' forward record.",
                "<b>Probabilities are modest by design.</b> 55% means a small, real tilt, not a near-certainty. "
                "Losing days and months are normal even when the edge is real.",
                "<b>Live record first.</b> Backtests set expectations; the live tracker and the weekly review show "

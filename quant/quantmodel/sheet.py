@@ -332,7 +332,7 @@ def build_sheet(capital: float | None = None, force: bool = False, variant: str 
     UP_OUT.mkdir(parents=True, exist_ok=True)
     (UP_OUT / "plan_latest.md").write_text(md)
     (UP_OUT / "plan_latest.json").write_text(json.dumps(stamp, indent=1, default=str))
-    if due and status != "PAUSED" and len(blot) and (blot["qty"] != 0).any():
+    if have_h and due and status != "PAUSED" and len(blot) and (blot["qty"] != 0).any():
         STATE.write_text(json.dumps({"last_rebalance": str(day.date())}))
     return {"md": md, "json": stamp}
 

@@ -31,9 +31,11 @@ EXPERIMENTS = {  # name: (horizons, model factory, purge)
     "depth3": (["3m", "1y"], lambda: F.HorizonModel(max_depth=3), True),
     "nopurge": (["1m", "1y"], lambda: F.HorizonModel(), False),
     "nosize": (["1m", "3m", "1y"], lambda: F.HorizonModel(), True),
+    "ridge_nosize": (["1m", "3m"], lambda: F.LinearHorizonModel(), True),
 }
 # Feature sets for experiments that drop a group (default: all daily features).
-EXPERIMENT_FEATURES = {"nosize": [f for f in F.DAILY_FEATURES if f not in ("dollar_vol_63", "amihud_63")]}
+NO_SIZE = [f for f in F.DAILY_FEATURES if f not in ("dollar_vol_63", "amihud_63")]
+EXPERIMENT_FEATURES = {"nosize": NO_SIZE, "ridge_nosize": NO_SIZE}
 
 GROUPS = {
     "Momentum and trend": ["mom_12_1", "mom_6_1", "mom_3_1", "dist_52w_high", "trend_200", "sma_50_200"],
@@ -478,6 +480,29 @@ def size_check(universe: str, uni) -> list[str]:
     return L
 
 
+def selection_net(universe: str, uni) -> list[str]:
+    """Stock-picking edge against the equal-weight universe, net of a round trip.
+    Unlike 'vs index', this strips out the lift every survivor gets, so the
+    survivorship tailwind cannot hide cost drag."""
+    L = ["| Horizon | Engine | Top fifth vs average stock | Net of round trip | Without size features, net |",
+         "|---|---|---|---|---|"]
+    from .forecast_cli import ENGINES
+    for key in ["1w", "1m", "3m", "1y"]:
+        hz = F.HORIZONS[key]
+        cost = _cost(hz, uni)
+        eng = ENGINES.get(key, "")
+        o = _load(universe, key)
+        ns = _load(universe, key, "ridge_nosize" if eng == "ridge" else "nosize")
+        if o is None:
+            continue
+        a = selection(o, hz, cost)
+        b = selection(ns, hz, cost) if ns is not None else {}
+        nb = f"{b['top_vs_avg'] - cost:+.2%} (t {b['top_vs_avg_t']:.1f} before costs)" if b else "—"
+        L.append(f"| {hz.label} | {eng or 'gbdt'} | {a['top_vs_avg']:+.2%} (t {a['top_vs_avg_t']:.1f}) | "
+                 f"**{a['top_vs_avg'] - cost:+.2%}** | {nb} |")
+    return L
+
+
 def corporate_actions(universe: str, data, uni) -> list[str]:
     """Large one-day jumps that reverse, or unexplained gaps, left after the repairs."""
     c = data.close
@@ -516,6 +541,7 @@ def report(universe: str) -> str:
     size_rows = size_check(universe, uni)
     reg_rows = regime_table(universe, nifty_close, uni)
     cost_rows = cost_stress(universe, uni)
+    net_rows = selection_net(universe, uni)
     _log("next-open entry")
     open_rows = next_open(universe, data, nifty_close, nifty_open)
     _log("sectors, calibration, corporate actions")
@@ -537,6 +563,7 @@ def report(universe: str) -> str:
           "## Survivorship: skill without size and liquidity", "", *size_rows, "",
           "## Regimes", "", *reg_rows, "",
           "## Cost stress", "", *cost_rows, "",
+          "## Selection alpha vs the equal-weight universe, net of costs", "", *net_rows, "",
           "## Next-open entry", "", *open_rows, "",
           "## Sector concentration", "", *sec_rows, "",
           "## Calibration", "", *cal_rows, "",

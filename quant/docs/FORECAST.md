@@ -18,6 +18,23 @@ python -m quantmodel picks --universe india               # BUY and AVOID lists,
 | 3 months | 63 trading days | Daily bars | 0.40% |
 | 1 year | 252 trading days | Daily bars | 0.40% |
 
+## Status after the model audit (docs/AUDIT.md)
+
+| Horizon | Model | Calls |
+|---|---|---|
+| Intraday (rest of today) | Boosted trees | AVOID only |
+| Next session | Boosted trees | AVOID only |
+| Next day, 1 week | Boosted trees | None: the edge is smaller than trading costs |
+| 1 month | Boosted trees | None: on probation; net stock-picking edge is about 0 after costs |
+| **3 months** | **Ridge / logistic** | **BUY**: the one horizon with a durable edge after costs and survivorship checks |
+| 1 year | Boosted trees | None: gated; the edge is mostly survivorship |
+
+Reports show a **tier** for each stock: today's decile on the horizon's model,
+10 being the top tenth. Each tier comes with its out-of-sample record, for
+example "decile 10: 61% beat the index, +3.14% vs the average stock". The
+exact probabilities are not shown, because they forecast no better than the
+normal odds. BUY lists take at most 35% of their names from one sector.
+
 ## What you get for each stock and horizon
 
 - **P(beat index)**: the probability that the stock does better than the benchmark (NIFTYBEES for India) over the horizon.

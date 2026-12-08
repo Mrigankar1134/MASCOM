@@ -182,3 +182,20 @@ def test_open_to_close_labels_drop_impossible_bars(market):
     fwd, ex = F.daily_labels(d2, bench, (bench, bench.shift(1)), F.HORIZONS["next_session"])
     assert np.isnan(fwd.at[prev, tk]) and np.isnan(ex.at[prev, tk])
     assert np.isfinite(fwd.at[prev, data.close.columns[1]])
+
+
+def test_sector_cap_keeps_strongest_and_limits_each_sector():
+    from quantmodel.forecast_cli import sector_cap
+    sub = pd.DataFrame({"ticker": list("ABCDEFG")})
+    sectors = {"A": "Bank", "B": "Bank", "C": "Bank", "D": "Bank", "E": "IT", "F": "IT", "G": "Energy"}
+    kept, left = sector_cap(sub, sectors, cap=0.35)    # 7 calls: at most 2 per sector
+    assert kept["ticker"].tolist() == ["A", "B", "E", "F", "G"]
+    assert left == ["C (Bank)", "D (Bank)"]
+
+
+def test_audit_gates_override_the_tested_verdict():
+    from quantmodel.forecast_cli import _gate
+    s = _gate("1y", {"verdict": "PROVEN", "avoid_proven": True, "reason": "x"})
+    assert s["verdict"] == "GATED" and s["verdict_tested"] == "PROVEN" and not s["avoid_proven"]
+    assert F.make_call(0.9, s["verdict"], 0.5, s["avoid_proven"]) == ("NO CALL", "—")
+    assert _gate("3m", {"verdict": "PROVEN"})["verdict"] == "PROVEN"

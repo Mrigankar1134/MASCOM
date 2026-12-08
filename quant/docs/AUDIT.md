@@ -237,7 +237,77 @@ The check used 5,190 results dates from Yahoo, for 73 of the 74 stocks (JIOFIN l
 | Indian cost floor, intraday (0.08-0.15%) | BUY side negative after costs for both intraday horizons | **RED FLAG** for BUY calls, which already aren't made. AVOID calls cost nothing and are kept. |
 | Probability calibration | Calls at 57-63% beat NIFTY 55% (1 month), 58% (3 months), 53% (1 year). Brier skill is at or slightly below the normal-odds baseline for next day (−0.0001), 1 month (−0.0001) and 3 months (−0.0017). | **RED FLAG**: the ranking is useful, but the exact probabilities are not better than the normal odds. Treat P(beat) as a ranking and band, not a precise %. |
 
-## What this means for the calls
+## Follow-up: selection alpha net of costs, and the changes made
+
+### Selection alpha vs the equal-weight universe, net of costs (new check, section 5)
+
+This row was added after a second review. "BUY vs NIFTY" mixes stock-picking
+skill with the lift every survivor gets against the index. "Top fifth vs
+average stock" is pure selection. Net of a 0.40% round trip, it is what a
+stock picker actually keeps.
+
+| Horizon | Engine | Top fifth vs average stock | Net of 0.40% round trip | Without size features, net |
+|---|---|---|---|---|
+| 1 week | GBDT | +0.17% (t 5.3) | **−0.23%** | — |
+| 1 month | GBDT | +0.43% (t 2.9) | **+0.03%** | −0.18% |
+| 3 months | **Ridge** | +1.90% (t 3.9) | **+1.50%** | +0.74% (t 2.3 before costs) |
+| 1 year | GBDT | +10.44% (t 4.6) | **+10.04%** | +3.55% (t 1.9, not significant) |
+
+The 1-month edge is about breakeven once costs are paid, and negative without
+size features. The 3-month Ridge edge clears costs with and without size.
+
+### Engine comparison, with and without size, and on non-overlapping dates
+
+| Horizon | Engine | Rank IC (HAC t) | Top fifth vs avg (HAC t) | Non-overlapping dates: vs avg (t, n) | 2023-24 rally vs avg |
+|---|---|---|---|---|---|
+| 1 month | GBDT | +0.042 (3.7) | +0.43% (2.9) | +0.53% (3.1, 136) | +0.42% |
+| 1 month | Ridge | +0.035 (3.1) | +0.36% (2.6) | +0.40% (2.1, 136) | +0.43% |
+| 1 month | 50/50 | +0.044 (3.9) | +0.45% (3.0) | +0.45% (2.3, 136) | +0.29% |
+| 1 month | GBDT, no size | +0.031 (2.5) | +0.22% (1.3) | +0.20% (0.9, 136) | +0.13% |
+| 1 month | Ridge, no size | +0.027 (2.3) | +0.34% (2.4) | +0.52% (2.6, 136) | +0.18% |
+| 3 months | GBDT | +0.051 (2.9) | +1.31% (3.1) | +1.30% (2.0, 52) | +2.19% |
+| 3 months | **Ridge** | **+0.069 (3.1)** | **+1.90% (3.9)** | **+2.00% (3.2, 52)** | **+2.99%** |
+| 3 months | 70/30 Ridge/GBDT | +0.068 (3.1) | +1.82% (3.9) | +1.65% (2.7, 52) | +2.56% |
+| 3 months | 50/50 | +0.066 (3.2) | +1.64% (3.7) | +1.68% (2.4, 52) | +2.41% |
+| 3 months | GBDT, no size | +0.042 (2.2) | +0.86% (1.9) | +1.02% (1.2, 52) | +1.63% |
+| 3 months | Ridge, no size | +0.045 (1.9) | +1.14% (2.3) | +1.48% (2.1, 52) | +2.49% |
+| 3 months | 70/30, no size | +0.046 (1.9) | +1.12% (2.3) | +1.59% (2.1, 52) | +2.11% |
+
+- **The t-statistics already allow for overlap.** They use Newey-West with a lag equal to the label overlap: 5 at 1 month (weekly predictions), 13 at 3 months, 51 at 1 year.
+- **Non-overlapping dates agree.** Spacing predictions at least one horizon apart gives the same picture: 3-month Ridge t 3.2 on 52 independent quarters.
+- **Ridge beats the 70/30 and 50/50 blends at 3 months**, so it is used alone.
+
+### Intraday AVOID as an entry gate: tested, not adopted
+
+The rule tested: when a 3-month BUY stock also has a next-session AVOID flag,
+delay the entry by one session.
+
+| 3-month BUY band | Cases | 3-month excess, enter today | Enter one session later | Gain from waiting |
+|---|---|---|---|---|
+| With a next-session AVOID flag | 1,438 | +5.98% | +5.97% | −0.007% (t −0.2) |
+| Without | 4,765 | +3.59% | +3.59% | +0.002% (t 0.5) |
+
+The one-session dip the flag predicts is noise against a 3-month holding period.
+
+### Feature pruning: not done
+
+The importance table (section 4) was measured on July 2020 onward. Dropping
+the groups that "hurt" in that window, then scoring on the same years, would be
+selection on the test set. Ridge's regularisation is the honest version of
+that fix. It already beats the trees at 3 months, and it is now the 3-month
+engine.
+
+### Changes applied (`quantmodel/forecast_cli.py`: `ENGINES`, `GATES`, `SECTOR_CAP`)
+
+| Horizon | Before | Now |
+|---|---|---|
+| 3 months | GBDT, BUY calls | **Ridge, BUY calls.** Re-tested: PROVEN. Rank IC +0.070 (t 3.0); BUY calls +2.22% a quarter vs the average stock (t 3.4); Brier skill now positive (+0.0008). The skill was 0.104 in the first half of the test and 0.035 in the second, so it is fading. |
+| 1 month | BUY calls | **Probation: no calls, leanings only.** Net selection alpha is about 0 after costs. |
+| 1 year | BUY calls | **Gated: no calls, leanings only.** The edge comes from size, i.e. survivorship; without size features it is not significant. |
+| All BUY lists | no limit | **At most 35% from one sector**, keeping the strongest calls. |
+| Output | P(beat) % | **Tier** (today's decile, 10 = top) and that decile's out-of-sample record, because the exact percentages have about zero Brier skill. |
+
+## What this means for the calls (as first assessed)
 
 | Horizon | Calls today | After the audit |
 |---|---|---|

@@ -31,6 +31,24 @@ VERSION = "f1"
 MARKET_TZ = {"india": "Asia/Kolkata", "us": "America/New_York", "asx": "Australia/Sydney"}
 ALL_KEYS = F.DAILY_ORDER + ["intraday"]
 OC_BENCH = {"india": "^NSEI"}
+SECTOR_CAP = 0.35
+# Decisions from the model audit (docs/AUDIT.md).
+ENGINES = {"3m": "ridge"}                     # horizon: model (default: boosted trees)
+FACTORIES = {"ridge": lambda: F.LinearHorizonModel()}
+GATES = {
+    "1y": "gated by the audit: its edge comes mostly from size, which in a list of today's large caps "
+          "is largely survivorship; without size features it is not significant",
+    "1m": "on probation after the audit: its stock-picking edge does not clear a 0.40% round trip "
+          "once the survivorship tailwind is removed",
+}
+
+
+def _gate(key: str, skill: dict) -> dict:
+    """Apply an audit gate: the horizon's tested verdict is kept for the record."""
+    if key in GATES and skill.get("verdict") != "GATED":
+        skill = {**skill, "verdict_tested": skill.get("verdict"), "verdict": "GATED",
+                 "avoid_proven": False, "reason": GATES[key]}
+    return skill
 LABEL_VERSION = {"next_session": "oc2"}     # bump when a horizon's labels change
 
 
@@ -109,9 +127,10 @@ def run_test(universe: str, keys: list[str], start: str = "2006-01-01") -> dict[
             fwd, ex = F.daily_labels(data, bc, bo, hz)
             panel = _with_labels(base, fwd, ex)
             _log(f"{key}: walk-forward ({len(panel):,} rows)")
-            oos = F.run_walk_forward(panel, steps, hz, F.DAILY_FEATURES,
+            eng = ENGINES.get(key, "")
+            oos = F.run_walk_forward(panel, steps, hz, F.DAILY_FEATURES, model_factory=FACTORIES.get(eng),
                                      checkpoint=OUT / f"ckpt_{universe}_{key}_{VERSION}"
-                                                       f"{LABEL_VERSION.get(key, '')}_{snap}.pkl")
+                                                       f"{LABEL_VERSION.get(key, '')}{eng}_{snap}.pkl")
             results[key] = _finish(oos, hz, uni, universe, "Y", None)
     if "intraday" in keys:
         uni = get_universe(universe)
@@ -138,6 +157,7 @@ def _finish(oos: pd.DataFrame, hz: F.Horizon, uni, universe: str, period: str,
         oos = F.calibrate_rolling(oos, period)
         skill = F.evaluate(oos, hz, _cost(hz, uni), cluster=cluster)
         oos.to_pickle(OUT / f"oos_{universe}_{hz.key}.pkl")
+    skill = _gate(hz.key, skill)
     F.save_skill(skill, OUT / f"skill_{universe}_{hz.key}.json")
     _log(f"{hz.key}: {skill['verdict']} ({skill.get('reason', '')})")
     return skill
@@ -147,7 +167,7 @@ def _load_test(universe: str, key: str):
     sp, op = OUT / f"skill_{universe}_{key}.json", OUT / f"oos_{universe}_{key}.pkl"
     if not sp.exists():
         return None, None
-    skill = json.loads(sp.read_text())
+    skill = _gate(key, json.loads(sp.read_text()))
     cal = F.calibrator(pd.read_pickle(op)) if op.exists() else None
     return skill, cal
 
@@ -238,8 +258,11 @@ def live_forecasts(universe: str, extra: list[str] | tuple = (), keys: list[str]
             meta["skills"][key] = skill
             fwd, ex = F.daily_labels(data, bc, bo, hz)
             panel = _with_labels(base, fwd, ex)
-            model = _cached_model(OUT / f"live_{universe}_{key}_{last.date()}_{_hash(data.close.tail(5))}.pkl",
-                                  lambda hz=hz, panel=panel: F.fit_latest(panel, steps, hz, F.DAILY_FEATURES))
+            eng = ENGINES.get(key, "")
+            model = _cached_model(
+                OUT / f"live_{universe}_{key}{eng}_{last.date()}_{_hash(data.close.tail(5))}.pkl",
+                lambda hz=hz, panel=panel, eng=eng: F.fit_latest(panel, steps, hz, F.DAILY_FEATURES,
+                                                                 model_factory=FACTORIES.get(eng)))
             if model is None:
                 continue
             rows += _rows(model, now_rows, F.DAILY_FEATURES, cal, skill, hz)
@@ -279,16 +302,25 @@ def _rows(model, now_rows, features, cal, skill, hz) -> list[dict]:
     pr = model.predict(now_rows[features])
     pb = cal["p_beat"].predict(pr["p_beat_raw"].to_numpy())
     pu = cal["p_up"].predict(pr["p_up_raw"].to_numpy())
+    # Tier: decile of today's score across the universe (10 = top).
+    dec = np.ceil(pr["p_beat_raw"].rank(pct=True) * 10).clip(1, 10).astype(int)
     out = []
-    for (_, tk), b, u, q10, q50, q90 in zip(pr.index, pb, pu, pr["q10"], pr["q50"], pr["q90"]):
+    for (_, tk), b, u, q10, q50, q90, k in zip(pr.index, pb, pu, pr["q10"], pr["q50"], pr["q90"], dec):
         base = skill.get("base_rate", 0.5)
         call, conf = F.make_call(b, skill["verdict"], base, bool(skill.get("avoid_proven")))
         out.append({"ticker": tk, "horizon": hz.key, "label": hz.label, "p_beat": b, "p_up": u,
                     "base": base, "q10": q10, "q50": q50, "q90": q90, "band": F.band(b, base),
-                    "call": call,
-                    "confidence": conf, "verdict": skill["verdict"],
-                    "track": F.track_record(skill, b)})
+                    "call": call, "confidence": conf, "verdict": skill["verdict"], "tier": int(k),
+                    "tier_record": tier_record(skill, int(k)), "track": F.track_record(skill, b)})
     return out
+
+
+def tier_record(skill: dict, k: int) -> str:
+    r = skill.get("deciles", {}).get(str(k))
+    if not r:
+        return ""
+    return (f"decile {k}: {r['hit']:.0%} beat the index, {r['vs_avg']:+.2%} vs the average stock "
+            f"({r['n']:,} past cases)")
 
 
 # --------------------------------------------------------------------------- #
@@ -300,6 +332,8 @@ def _bench_name(uni) -> str:
 
 
 def _verdict_text(s: dict) -> str:
+    if s["verdict"] == "GATED":
+        return "no calls (gated by the model audit)"
     buy, avoid = s["verdict"] == "PROVEN", bool(s.get("avoid_proven"))
     if buy and avoid:
         return "proven edge (BUY and AVOID calls)"
@@ -310,6 +344,21 @@ def _verdict_text(s: dict) -> str:
     return {"WEAK": "edge smaller than costs", "NONE": "no proven edge"}.get(s["verdict"], s["verdict"])
 
 
+def sector_cap(sub: pd.DataFrame, sectors: dict, cap: float = SECTOR_CAP) -> tuple[pd.DataFrame, list[str]]:
+    """Keep calls in order of strength, so that no sector exceeds `cap` of the
+    list (at least one per sector). Returns (kept, names left out)."""
+    limit = max(1, int(np.floor(cap * len(sub))))
+    count, keep, left = {}, [], []
+    for i, r in sub.iterrows():
+        sec = sectors.get(r["ticker"], "Other")
+        if count.get(sec, 0) < limit:
+            count[sec] = count.get(sec, 0) + 1
+            keep.append(i)
+        else:
+            left.append(f"{r['ticker']} ({sec})")
+    return sub.loc[keep], left
+
+
 def predict_report(ticker: str, df: pd.DataFrame, meta: dict) -> str:
     uni = meta["universe"]
     bn = _bench_name(uni)
@@ -317,44 +366,44 @@ def predict_report(ticker: str, df: pd.DataFrame, meta: dict) -> str:
     L = [f"# {ticker}: forecasts by horizon", "",
          f"Daily data to {meta.get('daily_asof', '—')}"
          + (f"; hourly data to {meta['intraday_asof']}" if "intraday_asof" in meta else "") + ".",
-         "", f"| Horizon | Call | Confidence | P(beat {bn}) | P(up) | Range vs {bn} (10-90%) | "
-         "Horizon's record |", "|---|---|---|---|---|---|---|"]
+         "", "Tier = where the stock ranks today among the universe on this horizon's model (10 = top "
+         "tenth). The record shows how that tier did out of sample.", "",
+         f"| Horizon | Call | Confidence | Tier | Record of this tier | Range vs {bn} (10-90%) | "
+         "Horizon's status |", "|---|---|---|---|---|---|---|"]
     for key in ALL_KEYS:
         if key not in d.index:
             continue
         r = d.loc[key]
-        L.append(f"| {r['label']} | **{r['call']}** | {r['confidence']} | {r['p_beat']:.0%} "
-                 f"(normal {r['base']:.0%}) | "
-                 f"{r['p_up']:.0%} | {r['q10']:+.1%} to {r['q90']:+.1%} | "
+        L.append(f"| {r['label']} | **{r['call']}** | {r['confidence']} | {r['tier']}/10 | "
+                 f"{r['tier_record']} | {r['q10']:+.1%} to {r['q90']:+.1%} | "
                  f"{_verdict_text(meta['skills'][key])} |")
-    L += ["", "What the calls are based on:", ""]
+    L += ["", "Horizon notes:", ""]
     for key in ALL_KEYS:
         if key in d.index:
-            r = d.loc[key]
-            s = meta["skills"][key]
-            L.append(f"* **{r['label']}**: {r['track']}. Horizon: {s['reason']}.")
+            L.append(f"* **{d.loc[key, 'label']}**: {meta['skills'][key]['reason']}.")
     for n in meta["notes"]:
         L.append(f"* {n}")
     calls = d[d["call"].isin(["BUY", "AVOID"])]
     L += ["", "## Bottom line", ""]
     if calls.empty:
-        L.append(f"No horizon gives a call for {ticker} today. Either the horizon has no proven edge, "
-                 "or the model's probability is too close to 50% to act on.")
+        L.append(f"No horizon gives a call for {ticker} today.")
     else:
         for key, r in calls.iterrows():
-            L.append(f"* {r['label']}: **{r['call']}** ({r['confidence']} confidence), "
-                     f"P(beat {bn}) {r['p_beat']:.0%}; {r['track']}.")
-    L += ["", "Probabilities are calibrated on this model's own out-of-sample history. They are "
-          "estimates with real uncertainty, not guarantees, and this is not financial advice."]
+            L.append(f"* {r['label']}: **{r['call']}** ({r['confidence']} confidence, tier {r['tier']}/10); "
+                     f"{r['tier_record']}.")
+    L += ["", "Not financial advice. See docs/AUDIT.md for what the model can and cannot do."]
     return "\n".join(L)
 
 
 def picks_report(df: pd.DataFrame, meta: dict, top: int = 10) -> str:
     uni = meta["universe"]
     bn = _bench_name(uni)
+    sectors = dict(uni.sectors)
     L = [f"# Picks by horizon ({len(df['ticker'].unique()) if not df.empty else 0} stocks)", "",
          f"Daily data to {meta.get('daily_asof', '—')}"
-         + (f"; hourly data to {meta['intraday_asof']}" if "intraday_asof" in meta else "") + ".", ""]
+         + (f"; hourly data to {meta['intraday_asof']}" if "intraday_asof" in meta else "") + ".", "",
+         "Tier = rank today on the horizon's model (10 = top tenth of the universe); the record is how "
+         "that tier did out of sample. BUY lists are capped at 35% per sector.", ""]
     for key in ALL_KEYS:
         s = meta["skills"].get(key)
         if s is None:
@@ -364,39 +413,44 @@ def picks_report(df: pd.DataFrame, meta: dict, top: int = 10) -> str:
             continue
         L += [f"## {s['label']}: {_verdict_text(s)}", ""]
         if s["verdict"] != "PROVEN" and not s.get("avoid_proven"):
-            L += [f"No calls ({s['reason']}). Strongest leanings, for information only:", "",
-                  f"* Most likely to beat {bn}: " + ", ".join(
-                      f"{t} {p:.0%}" for t, p in zip(g['ticker'].head(5), g['p_beat'].head(5))),
-                  "* Least likely: " + ", ".join(
-                      f"{t} {p:.0%}" for t, p in zip(g['ticker'].tail(5)[::-1], g['p_beat'].tail(5)[::-1])),
-                  ""]
+            top10 = g[g["tier"] == 10]["ticker"].tolist()
+            low = g[g["tier"] == 1]["ticker"].tolist()
+            L += [f"No calls: {s['reason']}.", "", "Leanings, for information only:", "",
+                  f"* Tier 10: {', '.join(top10) or 'none'}. {tier_record(s, 10)}.",
+                  f"* Tier 1: {', '.join(low) or 'none'}. {tier_record(s, 1)}.", ""]
             continue
         lists = []
         if s["verdict"] == "PROVEN":
-            lists.append(("BUY", g[g["call"] == "BUY"].head(top)))
+            lists.append(("BUY", g[g["call"] == "BUY"]))
         else:
             L += [f"No BUY calls ({s['reason']}).", ""]
         if s.get("avoid_proven"):
-            lists.append(("AVOID", g[g["call"] == "AVOID"].sort_values("p_beat").head(top)))
+            lists.append(("AVOID", g[g["call"] == "AVOID"].sort_values("p_beat")))
         else:
             L += ["No AVOID calls: past AVOID calls on this horizon did not lag the index and the "
                   "average stock.", ""]
         for action, sub in lists:
-            L += [f"**{action}** ({len(g[g['call'] == action])} stocks qualify)", ""]
+            n_all = len(sub)
+            left = []
+            if action == "BUY":
+                sub, left = sector_cap(sub, sectors)
+            sub = sub.head(top)
+            L += [f"**{action}** ({n_all} stocks qualify)", ""]
             if sub.empty:
                 L += ["None today.", ""]
                 continue
-            L += [f"Normally {s['base_rate']:.0%} of stocks beat {bn} over this horizon.", "",
-                  f"| Stock | Confidence | P(beat {bn}) | P(up) | Range vs {bn} (10-90%) | Past calls like this |",
+            L += [f"| Stock | Sector | Confidence | Tier | Record of this tier | Range vs {bn} (10-90%) |",
                   "|---|---|---|---|---|---|"]
             for _, r in sub.iterrows():
-                L.append(f"| {r['ticker']} | {r['confidence']} | {r['p_beat']:.0%} | {r['p_up']:.0%} | "
-                         f"{r['q10']:+.1%} to {r['q90']:+.1%} | {r['track']} |")
+                L.append(f"| {r['ticker']} | {sectors.get(r['ticker'], 'Other')} | {r['confidence']} | "
+                         f"{r['tier']}/10 | {r['tier_record']} | {r['q10']:+.1%} to {r['q90']:+.1%} |")
+            if left:
+                L.append(f"\nLeft out by the 35% sector cap: {', '.join(left)}.")
             L.append("")
     for n in meta["notes"]:
         L.append(f"* {n}")
     L += ["", "Calls come only from horizons whose out-of-sample test showed an edge after trading "
-          "costs (`forecast-test`). Not financial advice."]
+          "costs and passed the model audit (docs/AUDIT.md). Not financial advice."]
     return "\n".join(L)
 
 
@@ -424,7 +478,7 @@ def rescore(universe: str, keys: list[str]) -> None:
             continue
         hz = H.INTRADAY if key == "intraday" else F.HORIZONS[key]
         oos = pd.read_pickle(op)
-        skill = F.evaluate(oos, hz, _cost(hz, uni), cluster="session" if key == "intraday" else None)
+        skill = _gate(key, F.evaluate(oos, hz, _cost(hz, uni), cluster="session" if key == "intraday" else None))
         F.save_skill(skill, OUT / f"skill_{universe}_{key}.json")
         _log(f"{key}: {skill['verdict']} ({skill.get('reason', '')})")
 

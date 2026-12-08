@@ -408,7 +408,7 @@ def run_walk_forward(panel: pd.DataFrame, steps: pd.DatetimeIndex, hz: Horizon,
 
 def fit_latest(panel: pd.DataFrame, steps: pd.DatetimeIndex, hz: Horizon, features: list[str],
                steps_per_year: float = TRADING_DAYS, seed: int = 7, max_iter: int = 100,
-               min_rows: int = 3000) -> HorizonModel | None:
+               min_rows: int = 3000, model_factory=None) -> HorizonModel | None:
     """Model trained on all purged history before the last step, for live use."""
     pos = pd.Series(np.arange(len(steps)), index=steps)
     row_pos = pos.reindex(panel.index.get_level_values(0)).to_numpy()
@@ -417,7 +417,8 @@ def fit_latest(panel: pd.DataFrame, steps: pd.DatetimeIndex, hz: Horizon, featur
     if m.sum() < min_rows:
         return None
     tr = panel[m]
-    return HorizonModel(seed, max_iter).fit(tr[features], tr["fwd"], tr["excess"])
+    mk = model_factory or (lambda: HorizonModel(seed, max_iter))
+    return mk().fit(tr[features], tr["fwd"], tr["excess"])
 
 
 # --------------------------------------------------------------------------- #
@@ -541,8 +542,20 @@ def evaluate(oos: pd.DataFrame, hz: Horizon, cost: float, cluster: str | None = 
            .groupby("bin").agg(predicted=("p_beat", "mean"), observed=("excess", lambda s: (s > 0).mean()),
                                n=("excess", "size")))
 
+    # Tiers: deciles of the model's score within each date (10 = top), with how
+    # each decile did against the index and against the average stock.
+    dec = np.ceil(o.groupby(level=0)["p_beat_raw"].rank(pct=True) * 10).clip(1, 10).astype(int)
+    vs_avg = o["excess"] - o.groupby("_key")["excess"].transform("mean")
+    deciles = {}
+    for k in range(1, 11):
+        m_ = (dec == k).to_numpy()
+        if m_.any():
+            deciles[str(k)] = {"n": int(m_.sum()), "hit": float((o["excess"][m_] > 0).mean()),
+                               "mean_excess": float(o["excess"][m_].mean()),
+                               "vs_avg": float(vs_avg[m_].mean())}
+
     res = {
-        "horizon": hz.key, "label": hz.label, "cost_round_trip": cost,
+        "horizon": hz.key, "label": hz.label, "cost_round_trip": cost, "deciles": deciles,
         "n": len(o), "dates": int(d.nunique()), "base_rate": float(y.mean()),
         "start": str(d.min().date()), "end": str(d.max().date()),
         "ic_mean": float(ic.mean()), "ic_t": nw_t(ic, lag),

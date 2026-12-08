@@ -397,3 +397,15 @@ the estimation window, not the horizon.
 
   Returns use NSE's previous close, which is already adjusted for splits and bonuses on the
   ex-date. `pit-universe` reports how much of each year's top 100 is missing from today's list.
+
+## Intraday tracker features: adopted
+
+| 250 sessions, Dec 2025 - Dec 2026 | IC (t) | Top fifth minus bottom fifth (t) | Days with IC > 0 |
+|---|---|---|---|
+| 500 sessions, half-life 120, original 15 features | +0.041 (6.9) | t 4.8 | 67% |
+| **+ sector-relative moves (since the open and over 30 minutes), (close − VWAP)/ATR14 × log relative volume, no NIFTY-level inputs** | **+0.048 (9.0)** | **t 5.9** | **72%** |
+| NIFTY-level inputs simply dropped (120 sessions) | +0.035 (6.9) | t 4.0 | 68% |
+
+The gain comes from the new features, not from dropping NIFTY's. The spread is still
++0.06-0.11% per snapshot, below the ~0.15% round trip, so the tracker remains a tracking and
+buy-timing tool.

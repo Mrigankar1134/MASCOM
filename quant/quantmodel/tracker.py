@@ -236,6 +236,7 @@ def train(bars: dict, before: pd.Timestamp, full: dict | None = None, sessions: 
           half_life: float | None = TRAIN_HALF_LIFE, features: list[str] | None = None) -> TrackerModel:
     full = full if full is not None else _sessions(bars)
     days = sorted(d for d in full if d < before)[-sessions:]
+    features = features or SECTOR_FEATURES          # adopted 8 Dec 2026 (docs/ROBUSTNESS.md)
     rows = build(bars, days, full=full).dropna(subset=["exc"])
     if len(rows) < MIN_TRAIN_ROWS:
         raise SystemExit(f"Not enough history to train ({len(rows)} rows).")
@@ -718,6 +719,8 @@ def cmd_backtest(args) -> None:
     feats = [f for f in FEATURES if f not in RAW] if args.no_market else None
     if args.feature_set == "sector":
         feats = SECTOR_FEATURES
+    elif feats is None:
+        feats = FEATURES
     if args.report_only and path.exists():
         rec = pd.read_csv(path, parse_dates=["date"])
     else:
@@ -743,7 +746,7 @@ def add_commands(sub) -> None:
                    "(0 = none)")
     b.add_argument("--no-market", action="store_true", help="drop market-level and time features")
     b.add_argument("--tag", default="", help="suffix for the output files")
-    b.add_argument("--feature-set", default="base", choices=["base", "sector"])
+    b.add_argument("--feature-set", default="sector", choices=["base", "sector"])
     b.set_defaults(func=cmd_backtest)
     t = sub.add_parser("track-train", help="fit the intraday tracker on recent sessions (morning)")
     t.set_defaults(func=cmd_train)

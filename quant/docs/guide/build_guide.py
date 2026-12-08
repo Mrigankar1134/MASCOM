@@ -360,7 +360,7 @@ def fig_tracker():
     w, h = CONTENT_W, 262
     d = Drawing(w, h)
     lw = 150
-    box(d, 0, h - 48, lw, 42, "09:05  Train", "last 500 sessions (recent ones count more), snapshots 09:45 ... 14:45",
+    box(d, 0, h - 48, lw, 42, "09:05  Train", "500 sessions (recent count more); sector-relative features",
         C_MODEL)
     note(d, 0, h - 62, "EVERY 30 MINUTES, 09:46 - 14:46", bold=True, color=C_DATA[1])
     box(d, 0, h - 112, lw * 0.48, 42, "Upstox", "all 183 stocks + NIFTY, seconds", C_DATA)
@@ -369,8 +369,8 @@ def fig_tracker():
         C_CHECK)
     arrow(d, [(lw * 0.24, h - 112), (lw * 0.24, h - 128)])
     arrow(d, [(lw * 0.76, h - 112), (lw * 0.76, h - 128)])
-    box(d, 0, h - 232, lw, 42, "Snapshot features", "return so far, last 30 min, gap, VWAP distance, relative "
-        "volume, NIFTY's moves, time", C_FEAT)
+    box(d, 0, h - 232, lw, 42, "Snapshot features", "moves vs own sector, VWAP x volume conviction, gap, VWAP "
+        "distance, relative volume", C_FEAT)
     arrow(d, [(lw / 2, h - 172), (lw / 2, h - 188)])
     rx = lw + 30
     rw = w - rx
@@ -862,8 +862,9 @@ def build():
                ["250 sessions, Dec 2025 - Dec 2026", "IC (t)", "Top fifth − bottom fifth (t)", "Status"],
                ["120 sessions of training (old)", "+0.037 (6.9)", "t 4.2", ""],
                ["500 sessions, half-life 120", "+0.041 (6.9)", "t 4.8", "Adopted"],
-               ["Sector-relative moves + VWAP × volume conviction, no NIFTY-level inputs", "pending", "pending",
-                "Adopted only if both t-statistics are higher"],
+               ["+ sector-relative moves + VWAP × volume conviction, no NIFTY-level inputs", "+0.048 (9.0)", "t 5.9",
+                "Adopted"],
+               ["NIFTY-level inputs simply dropped (120 sessions)", "+0.035 (6.9)", "t 4.0", "Not better"],
            ], [80 * mm, 24 * mm, 36 * mm, cw - 140 * mm]),
            figure(fig_fyers_login(), "Figure 11. The daily Fyers login, kept out of chat and code.")]
     st.append(CondPageBreak(110 * mm))
@@ -901,7 +902,8 @@ def build():
                ["Quality-value score from NSE filings (earnings yield, margin change, profit growth, promoter "
                 "change; ranked within sector)", "0.75 v3 + 0.25 quality, 3m and 1m",
                 "Pending (data downloading)", "Adopted only if both horizons improve with no sector tilt > 3 pts"],
-               ["Intraday sector-relative features", "Tracker walk-forward", "Pending", "See section 10"],
+               ["Intraday sector-relative + VWAP × volume features", "Tracker walk-forward, 250 sessions",
+                "IC +0.048 (t 9.0) vs +0.041 (t 6.9); top-bottom t 5.9 vs 4.8", "Adopted (still below the cost floor)"],
                ["63-day + 126-day target blend", "Selection and the after-tax plan",
                 "+2.27% vs +2.20% a quarter; plan 19.8% vs 20.0% after tax", "Rejected"],
                ["Immediate crash-risk trim", "The plan as run, 2013-2026", "19.3% vs 20.0% after tax; deeper "

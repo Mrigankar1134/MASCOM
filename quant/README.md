@@ -81,6 +81,9 @@ python -m quantmodel.ta_study events     # event study on 2006-2022 (DISCOVERY)
 python -m quantmodel.ta_study ic         # residual IC of every TA feature
 python -m quantmodel.ta_study model      # walk-forward R1 (base), R2 (+TA), R4 (placebo)
 python -m quantmodel.ta_study unseal     # one-time 2023-26 hold-out test
+# Running stages in parallel? Set OMP_NUM_THREADS=1 for each process; several
+# gradient-boosting fits sharing a few cores otherwise slow down by 20x or more.
+# Model runs save a checkpoint each month and resume if interrupted.
 
 # Market regime dashboard (india adds India VIX and rupee stress)
 python -m quantmodel regime --market india

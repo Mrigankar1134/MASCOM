@@ -292,25 +292,17 @@ def collect(tickers: list[str]) -> str:
     return msg
 
 
-def event_study(close: pd.DataFrame) -> str:
-    from .deals import event_study as es
+def event_study(data, sectors: dict | None = None) -> str:
+    from .eventstudy import render, study
     led = ledger()
-    led = led[led["ticker"].isin(close.columns)]
-    L = ["# Company filings: what happened after them", "",
-         "Returns vs the equal-weight universe. 'Reaction' = the session the filing could first act on; "
-         "'drift' = from that session's close onward (what a next-day trade could still catch).", ""]
+    led = led[led["ticker"].isin(data.close.columns)]
+    L = ["# Company filings: what happened after them, from the first trade the system could make", "",
+         "Measured from the first open after a 20:15 `plan` run that could have seen the filing, against the "
+         "equal-weight average of the other stocks; tails compared with those stocks' same windows.", ""]
     for cls in ("HARD_VETO", "CATALYST_NEG", "CATALYST_POS", "EARNINGS"):
-        ev = led[led["event_class"] == cls][["session", "ticker"]].rename(columns={"session": "date"})
-        ev["date"] = pd.to_datetime(ev["date"])
+        ev = led[led["event_class"] == cls][["ticker", "published_at_ist"]].rename(columns={"published_at_ist": "published"})
         ev = ev.drop_duplicates()
-        prev = ev.assign(date=ev["date"] - pd.offsets.BDay(1))
-        prev = prev[prev["date"].isin(close.index)]
-        react = es(prev, close, horizons=(1,))
-        ev = ev[ev["date"].isin(close.index)]
-        drift = es(ev, close, horizons=(5, 15, 40))
-        L += [f"## {cls} ({len(ev)} events)", "",
-              f"Reaction day: {react['mean vs universe'].iloc[0]:+.2%} (t {react['t'].iloc[0]:.1f}).", "",
-              drift.to_markdown(index=False, floatfmt=".4f"), ""]
+        L += render(f"{cls} ({len(ev)} filings)", study(ev, data), sectors)
     return "\n".join(L)
 
 
@@ -321,8 +313,8 @@ def cmd_backfill(args) -> None:
 
 def cmd_study(args) -> None:
     from .forecast_cli import load_daily
-    data, _, _, _ = load_daily("india_wide")
-    text = event_study(data.close)
+    data, _, _, uni = load_daily("india_wide")
+    text = event_study(data, dict(uni.sectors))
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "event_study.md").write_text(text)
     print(text)

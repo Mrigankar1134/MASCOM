@@ -108,10 +108,10 @@ def _load(sym: str) -> pd.DataFrame | None:
         return None
     df["avail"] = _available(df["broadcast"].fillna(df["end"] + pd.Timedelta(days=60)))
     # Yahoo prices are adjusted for later splits and bonuses; filings report the share count of
-    # their day. Express shares on today's basis: a jump of 40% or more between filings is a split
+    # their day. Express shares on today's basis: a jump of 20% or more between filings is a split
     # or bonus, and every earlier count is scaled by it. `k` = adjusted / reported shares.
     sh = df["shares"].ffill()
-    jump = (sh / sh.shift(1)).where(lambda r: (r >= 1.4) | (r <= 1 / 1.4), 1.0).fillna(1.0)
+    jump = (sh / sh.shift(1)).where(lambda r: (r >= 1.2) | (r <= 1 / 1.2), 1.0).fillna(1.0)   # 1:4 bonus = 1.25
     k = jump[::-1].cumprod()[::-1].shift(-1).fillna(1.0)
     df["k"] = k
     df["shares_adj"] = df["shares"] * k
@@ -134,6 +134,16 @@ def shares_panel(tickers: list[str], dates: pd.DatetimeIndex) -> pd.DataFrame | 
         df = _load(t.removesuffix(".NS"))
         if df is not None:
             cols[t] = _asof(df, "shares_adj", dates)
+    return pd.DataFrame(cols) if cols else None
+
+
+def raw_shares_panel(tickers: list[str], dates: pd.DatetimeIndex) -> pd.DataFrame | None:
+    """Shares as reported on each date (no adjustment), for sizing deals in traded units."""
+    cols = {}
+    for t in tickers:
+        df = _load(t.removesuffix(".NS"))
+        if df is not None:
+            cols[t] = _asof(df, "shares", dates)
     return pd.DataFrame(cols) if cols else None
 
 
@@ -166,17 +176,41 @@ def panels(tickers: list[str], dates: pd.DatetimeIndex, close: pd.DataFrame) -> 
     return {k: pd.DataFrame(v).reindex(columns=tickers) for k, v in out.items()}
 
 
-def quality_value(tickers, dates, close) -> pd.DataFrame:
-    """Equal-weight average of cross-sectional z-scores (ranks mapped to normal); NaN-safe."""
+FINANCIALS = {"Financials"}
+
+
+def _within_sector_z(df: pd.DataFrame, sector: pd.Series, min_n: int = 4) -> pd.DataFrame:
+    """Rank within each sector on each date, mapped to a normal z. Sectors with fewer than
+    `min_n` reporting stocks fall back to the all-stock rank, so tiny groups do not get extremes."""
     from scipy.stats import norm
+    out = pd.DataFrame(np.nan, index=df.index, columns=df.columns)
+    allz = (df.rank(axis=1) - 0.5).div(df.notna().sum(axis=1), axis=0)
+    for g, cols in sector.groupby(sector).groups.items():
+        cols = [c for c in cols if c in df.columns]
+        sub = df[cols]
+        n = sub.notna().sum(axis=1)
+        pct = (sub.rank(axis=1) - 0.5).div(n, axis=0)
+        pct = pct.where(n.to_numpy()[:, None] >= min_n, allz[cols])
+        out[cols] = pct
+    return pd.DataFrame(norm.ppf(out.clip(0.001, 0.999)), index=df.index, columns=df.columns).where(df.notna())
+
+
+def quality_value(tickers, dates, close, sectors: dict | None = None) -> pd.DataFrame:
+    """Equal-weight average of z-scores ranked WITHIN SECTOR (so banks are compared with banks);
+    margin change and profit growth are not used for Financials, whose 'revenue' is interest
+    income and whose margins mean something else. NaN-safe; needs at least two inputs."""
+    if sectors is None:
+        from .universes import get_universe
+        sectors = dict(get_universe("india_wide").sectors)
+    sec = pd.Series({t: sectors.get(t, "Other") for t in tickers})
+    fin = [t for t in tickers if sec[t] in FINANCIALS]
     pn = panels(tickers, dates, close)
     zs = []
     for k, df in pn.items():
-        r = df.rank(axis=1, pct=True)
-        n = df.notna().sum(axis=1)
-        z = pd.DataFrame(norm.ppf(((r * n.values[:, None]) - 0.5).div(n, axis=0).clip(0.001, 0.999)),
-                         index=df.index, columns=df.columns)
-        zs.append(z.where(df.notna()))
+        if k in ("margin_chg", "growth"):
+            df = df.copy()
+            df[fin] = np.nan
+        zs.append(_within_sector_z(df, sec))
     stack = np.stack([z.to_numpy() for z in zs])
     with np.errstate(invalid="ignore"):
         m = np.nanmean(stack, axis=0)
@@ -189,7 +223,16 @@ def cmd_collect(args) -> None:
     collect(list(get_universe("india_wide").tickers), args.start)
 
 
+def _sectors() -> dict:
+    from .universes import get_universe
+    return dict(get_universe("india_wide").sectors)
+
+
+SECTORS: dict = {}
+
+
 def cmd_test(args) -> None:
+    SECTORS.update(_sectors())
     from scipy.stats import norm
 
     from . import forecast as F
@@ -215,13 +258,20 @@ def cmd_test(args) -> None:
         lines += [f"## {hz.label} ({o.index.get_level_values(0).min().date()} onward, "
                   f"{o.index.get_level_values(0).nunique()} dates)", "",
                   "| Score | IC (t) | Top fifth vs average (t) | Size-neutral (t) |", "|---|---|---|---|"]
+        tops = {}
         for name, sc in variants.items():
             x = o.assign(p_beat_raw=sc)
             m = selection(x, hz, 0.004)
             sn = selection(_size_neutral(x), hz, 0.004)
             lines.append(f"| {name} | {m['ic']:+.3f} ({m['ic_t']:.1f}) | {m['top_vs_avg']:+.2%} ({m['top_vs_avg_t']:.1f}) | "
                          f"{sn['top_vs_avg']:+.2%} ({sn['top_vs_avg_t']:.1f}) |")
-        lines.append("")
+            q80 = sc.groupby(level=0).transform(lambda v: v.rank(pct=True)) > 0.8
+            sec = pd.Series(o.index.get_level_values(1), index=o.index).map(lambda t: SECTORS.get(t, "Other"))
+            tops[name] = sec[q80].groupby(level=0).value_counts(normalize=True).unstack(fill_value=0).mean()
+        tilt = (pd.DataFrame(tops).fillna(0))
+        tilt["blend minus v3"] = tilt["0.75 v3 + 0.25 quality-value"] - tilt["v3 alone"]
+        lines += ["", "Sector shares of the top fifth (average over dates): does the blend add a sector tilt?", "",
+                  tilt.sort_values("blend minus v3").to_markdown(floatfmt=".3f"), ""]
     text = "\n".join(lines)
     (OUT / "fund_test.md").write_text(text)
     print(text)

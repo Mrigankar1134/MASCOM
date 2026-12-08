@@ -52,3 +52,28 @@ def test_deal_client_types():
     assert client_type("GRAVITON RESEARCH CAPITAL LLP", "Adani Power Limited") == "prop"
     assert client_type("ADANI PROPERTIES PRIVATE LIMITED", "Adani Power Limited") == "promoter"
     assert client_type("RAMESH KUMAR", "Adani Power Limited") == "other"
+
+
+def test_action_day_after_plan_run():
+    from quantmodel.eventstudy import action_day
+    s = pd.bdate_range("2026-12-01", periods=10)
+    assert action_day(pd.Timestamp("2026-12-02 11:00"), s) == pd.Timestamp("2026-12-03")   # seen at 20:15 that day
+    assert action_day(pd.Timestamp("2026-12-02 21:00"), s) == pd.Timestamp("2026-12-04")   # after the run
+    assert action_day(pd.Timestamp("2026-12-05 10:00"), s) == pd.Timestamp("2026-12-08")   # Saturday -> Monday run
+
+
+def test_deal_size_in_raw_units_across_a_later_split():
+    import numpy as np
+
+    from quantmodel.deals import overhang
+    idx = pd.bdate_range("2025-01-01", periods=40)
+    close = pd.DataFrame({"X.NS": 100.0}, index=idx)            # Yahoo-adjusted: 500 raw before a 1:5 split
+    k = pd.DataFrame({"X.NS": np.where(idx < idx[30], 5.0, 1.0)}, index=idx)
+    raw_shares = pd.DataFrame({"X.NS": np.where(idx < idx[30], 1e7, 5e7)}, index=idx)
+    # an institution sells 1% of the company (100,000 raw shares at 490, 2% below the raw close of 500)
+    d = pd.DataFrame({"date": [idx[10]], "symbol": ["X"], "client": ["SBI MUTUAL FUND"], "side": ["SELL"],
+                      "qty": [1e5], "price": [490.0], "type": ["institution"]})
+    ev = overhang(d, close, raw_shares, k=k)
+    assert len(ev) == 1
+    assert abs(ev["size_pct"].iloc[0] + 0.0098) < 1e-6           # -1% of market cap (490 vs 500), not -0.2%
+    assert abs(ev["discount"].iloc[0] + 0.02) < 1e-9

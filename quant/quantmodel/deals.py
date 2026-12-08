@@ -114,6 +114,9 @@ def net_flows(d: pd.DataFrame, types=("institution", "promoter")) -> pd.DataFram
 
 def overhang(d: pd.DataFrame, close: pd.DataFrame, shares: pd.DataFrame | None, window: int = 10,
              min_pct: float = 0.005, min_discount: float = 0.01, k: pd.DataFrame | None = None) -> pd.DataFrame:
+    """All sizes in traded (unadjusted) units: deal value = raw quantity x raw price; market cap =
+    shares as reported at the time x the raw close (Yahoo's adjusted close x k, where k undoes
+    later splits and bonuses). `shares` must be the raw point-in-time count (`raw_shares_panel`)."""
     """Event rows: dates where the trailing `window`-session net institutional/promoter sale is at
     least `min_pct` of market cap (or of 63-day traded value x 20 without share counts) and the
     sales were done at least `min_discount` below the previous close."""
@@ -126,14 +129,14 @@ def overhang(d: pd.DataFrame, close: pd.DataFrame, shares: pd.DataFrame | None, 
     net = f.pivot_table(index="date", columns="ticker", values="net_value", aggfunc="sum").reindex(idx).fillna(0)
     sv = f.pivot_table(index="date", columns="ticker", values="sell_value", aggfunc="sum").reindex(idx).fillna(0)
     sp = f.pivot_table(index="date", columns="ticker", values="sell_price", aggfunc="mean").reindex(idx)
+    kk = k.reindex(index=idx, columns=net.columns).ffill().fillna(1.0) if k is not None else 1.0
+    raw_close = close[net.columns] * kk
     if shares is not None:
-        mcap = shares.reindex(index=idx, columns=net.columns).ffill() * close[net.columns]
+        mcap = shares.reindex(index=idx, columns=net.columns).ffill() * raw_close
     else:
         mcap = pd.DataFrame(np.nan, index=idx, columns=net.columns)
     size_pct = net.rolling(window, min_periods=1).sum() / mcap
-    # deal prices are as traded; Yahoo closes are adjusted for later splits (raw = adjusted x k)
-    kk = k.reindex(index=idx, columns=net.columns).ffill().fillna(1.0) if k is not None else 1.0
-    disc = sp / (close[net.columns] * kk).shift(1) - 1
+    disc = sp / raw_close.shift(1) - 1
     disc10 = disc.where(sv > 0).rolling(window, min_periods=1).min()
     hit = (size_pct <= -min_pct) & (disc10 <= -min_discount)
     prev = hit.astype(float).shift(1).rolling(15, min_periods=1).max().fillna(0) > 0
@@ -195,18 +198,26 @@ def cmd_collect(args) -> None:
 
 def cmd_study(args) -> None:
     from .forecast_cli import load_daily
-    from .fundamentals_pit import shares_panel, split_factor_panel
+    from .fundamentals_pit import raw_shares_panel, split_factor_panel
     data, _, _, _ = load_daily("india_wide")
     d = load()
-    sh = shares_panel(list(data.close.columns), data.close.index)
+    sh = raw_shares_panel(list(data.close.columns), data.close.index)
     kf = split_factor_panel(list(data.close.columns), data.close.index)
     print(f"# Bulk and block deals: event study ({len(d):,} deal rows after removing round trips)\n")
     print(d["type"].value_counts().to_string(), "\n")
+    from .eventstudy import render, study
+    _, _, _, uni = load_daily("india_wide")
+    lines = []
     for pct in (0.0025, 0.005, 0.01):
         ev = overhang(d, data.close, sh, min_pct=pct, k=kf)
-        print(f"## Net institutional / promoter sale ≥ {pct:.2%} of market cap in 10 sessions, at ≥ 1% discount\n")
-        print(event_study(ev, data.close).to_markdown(index=False, floatfmt=".4f") if len(ev) else "No events.")
-        print()
+        # deal data is published after the close: the evening plan run sees it
+        ev = ev.assign(published=ev["date"] + pd.Timedelta(hours=18)) if len(ev) else ev
+        title = f"Net institutional / promoter sale ≥ {pct:.2%} of market cap in 10 sessions, at ≥ 1% discount"
+        lines += render(title, study(ev, data), dict(uni.sectors)) if len(ev) else [f"## {title}", "", "No events.", ""]
+    text = "\n".join(lines)
+    from .forecast_cli import OUT as FC_OUT
+    (FC_OUT.parent / "deals_study.md").write_text(text)
+    print(text)
 
 
 def add_commands(sub) -> None:

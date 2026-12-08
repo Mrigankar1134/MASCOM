@@ -108,6 +108,7 @@ def _snapshot_frame(day, S, prev, tickers, k, cum_hist, prev2, close5, today_par
     with np.errstate(divide="ignore", invalid="ignore"):
         a = atr if atr is not None else np.full(len(tickers), np.nan)
         f["conv"] = (vwap_dist / a) * np.log(np.clip(relvol, 1e-3, None))
+        f["atr_pct"] = a
     f["minute"], f["dow"] = (k + 1) * 5, day.dayofweek
     f["price"] = c[k]
     if not today_partial:
@@ -629,10 +630,16 @@ def _plan_timing(pred: pd.DataFrame, rows: pd.DataFrame) -> None:
         if t not in p.index:
             continue
         stretch = float(v.loc[t, "vwap_dist"]) if "vwap_dist" in v and t in v.index else np.nan
+        atr = float(v.loc[t, "atr_pct"]) if "atr_pct" in v and t in v.index else np.nan
+        k_atr = stretch / atr if np.isfinite(stretch) and np.isfinite(atr) and atr > 0 else np.nan
         tier = int(np.ceil(p["pclose_c"].rank(pct=True)[t] * 10)) if "pclose_c" in p else None
-        advice = ("wait: stretched above VWAP" if np.isfinite(stretch) and stretch > 0.01
-                  else "fine to buy near VWAP" if np.isfinite(stretch) and abs(stretch) <= 0.01 else "below VWAP")
-        lines.append(f"{t.replace('.NS', '')} (to-close tier {tier}, {stretch:+.1%} vs VWAP: {advice})")
+        if np.isfinite(k_atr) and k_atr > 1.5 and (tier or 10) <= 5:
+            advice = "wait for the afternoon: extended above VWAP with a weak intraday rank"
+        elif np.isfinite(k_atr) and k_atr > 1.5:
+            advice = "extended but strong: buy half now, half later"
+        else:
+            advice = "fine to buy"
+        lines.append(f"{t.replace('.NS', '')} (to-close tier {tier}, {k_atr:+.1f} ATR vs VWAP: {advice})")
     if lines:
         print("\nPlan buys, timing check: " + "; ".join(lines))
 

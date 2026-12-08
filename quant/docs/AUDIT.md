@@ -302,7 +302,7 @@ engine.
 | Horizon | Before | Now |
 |---|---|---|
 | 3 months | GBDT, BUY calls | **Ridge, BUY calls.** Re-tested: PROVEN. Rank IC +0.070 (t 3.0); BUY calls +2.22% a quarter vs the average stock (t 3.4); Brier skill now positive (+0.0008). The skill was 0.104 in the first half of the test and 0.035 in the second, so it is fading. |
-| 1 month | BUY calls | **Probation: no calls, leanings only.** Net selection alpha is about 0 after costs. |
+| 1 month | GBDT, BUY calls | **50/50 GBDT + Ridge blend, on probation: no calls, leanings only.** Re-tested on the blend: rank IC +0.042 (t 3.5), but BUY calls beat the average stock by only +0.29% (t 1.8). That fails the PROVEN rule even before the gate. The top fifth nets +0.05% after a 0.40% round trip. Skill was 0.070 in the first half of the test and 0.015 in the second. |
 | 1 year | BUY calls | **Gated: no calls, leanings only.** The edge comes from size, i.e. survivorship; without size features it is not significant. |
 | All BUY lists | no limit | **At most 35% from one sector**, keeping the strongest calls. |
 | Output | P(beat) % | **Tier** (today's decile, 10 = top) and that decile's out-of-sample record, because the exact percentages have about zero Brier skill. |

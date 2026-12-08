@@ -25,7 +25,7 @@ python -m quantmodel picks --universe india               # BUY and AVOID lists,
 | Intraday (rest of today) | Boosted trees | AVOID only |
 | Next session | Boosted trees | AVOID only |
 | Next day, 1 week | Boosted trees | None: the edge is smaller than trading costs |
-| 1 month | Boosted trees | None: on probation; net stock-picking edge is about 0 after costs |
+| 1 month | 50/50 trees + Ridge blend | None: on probation; net stock-picking edge is about 0 after costs |
 | **3 months** | **Ridge / logistic** | **BUY**: the one horizon with a durable edge after costs and survivorship checks |
 | 1 year | Boosted trees | None: gated; the edge is mostly survivorship |
 

@@ -552,9 +552,9 @@ def add_commands(sub) -> None:
 
 def _skill_asof(oos: pd.DataFrame, hz: F.Horizon, uni, asof: pd.Timestamp, cluster) -> dict:
     """The horizon's verdict as it stood on `asof`: only predictions whose
-    outcome was known before that date."""
+    outcome was known before that date, under today's audit rules."""
     past = oos[pd.DatetimeIndex(oos["label_end"]) < asof]
-    return F.evaluate(past, hz, _cost(hz, uni), cluster=cluster)
+    return _gate(hz.key, F.evaluate(past, hz, _cost(hz, uni), cluster=cluster))
 
 
 def _calls(o: pd.DataFrame, s: dict) -> pd.DataFrame:
@@ -564,73 +564,135 @@ def _calls(o: pd.DataFrame, s: dict) -> pd.DataFrame:
           for p, b in zip(o["p_beat"], o["base_beat"])]
     o["call"] = [c for c, _ in cc]
     o["confidence"] = [k for _, k in cc]
+    o["tier"] = np.ceil(o.groupby(level=0)["p_beat_raw"].rank(pct=True) * 10).clip(1, 10).astype(int)
     return o
 
 
-def _score_lines(o: pd.DataFrame, bn: str) -> list[str]:
-    L = ["| Group | Predictions | Beat the index | Average vs index | Average return |",
-         "|---|---|---|---|---|"]
-    groups = [("BUY calls", o["call"] == "BUY"), ("AVOID calls", o["call"] == "AVOID"),
-              ("No call / neutral", ~o["call"].isin(["BUY", "AVOID"])), ("All stocks", o["call"].notna())]
+def _score_lines(o: pd.DataFrame, bn: str, by_tier: bool = False) -> list[str]:
+    L = ["| Group | Stocks | Beat the index | Average vs index | Average vs the average stock | Average return |",
+         "|---|---|---|---|---|---|"]
+    o = o.assign(vs_avg=o["excess"] - o.groupby(level=0)["excess"].transform("mean"))
+    if by_tier:
+        groups = [("Top tiers (9-10)", o["tier"] >= 9), ("Middle (3-8)", o["tier"].between(3, 8)),
+                  ("Bottom tiers (1-2)", o["tier"] <= 2)]
+    else:
+        groups = [("BUY calls", o["call"] == "BUY"), ("AVOID calls", o["call"] == "AVOID"),
+                  ("No call / neutral", ~o["call"].isin(["BUY", "AVOID"]))]
+    groups.append(("All stocks", o["call"].notna()))
     for name, m in groups:
         g = o[m]
         if g.empty:
-            L.append(f"| {name} | 0 | | | |")
+            L.append(f"| {name} | 0 | | | | |")
             continue
         L.append(f"| {name} | {len(g):,} | {(g['excess'] > 0).mean():.0%} | {g['excess'].mean():+.2%} | "
-                 f"{g['fwd'].mean():+.2%} |")
+                 f"{g['vs_avg'].mean():+.2%} | {g['fwd'].mean():+.2%} |")
     return L
+
+
+def _drivers(data, bc, bo, hz: F.Horizon, d0: pd.Timestamp, fit_date: pd.Timestamp,
+             tickers: list[str]) -> dict[str, str]:
+    """For a linear engine: each feature group's push on the stock's score,
+    from the exact model that made the prediction (refitted on the same
+    training rows, which is deterministic)."""
+    from .audit import GROUPS
+    feats = F.daily_features(data, bc)
+    steps = data.close.index
+    base = F.long_panel(feats, F.RAW_DAILY, steps)
+    fwd, ex = F.daily_labels(data, bc, bo, hz)
+    panel = _with_labels(base, fwd, ex)
+    pos = pd.Series(np.arange(len(steps)), index=steps)
+    row_pos = pos.reindex(panel.index.get_level_values(0)).to_numpy()
+    lab = panel["excess"].notna().to_numpy() & panel["fwd"].notna().to_numpy()
+    m = F._train_mask(row_pos, lab, int(pos[fit_date]), hz, 252)
+    model = F.LinearHorizonModel().fit(panel[m][F.DAILY_FEATURES], panel[m]["fwd"], panel[m]["excess"])
+    rows = panel.xs(d0, level=0)[F.DAILY_FEATURES]
+    contrib = pd.DataFrame(model._prep(rows) * model.beat.coef_[0], index=rows.index, columns=F.DAILY_FEATURES)
+    grp = pd.DataFrame({g: contrib[[c for c in cols if c in contrib]].sum(axis=1) for g, cols in GROUPS.items()})
+    grp = grp - grp.mean()          # relative to the average stock that day
+    out = {}
+    for t in tickers:
+        if t in grp.index:
+            r = grp.loc[t].sort_values(key=abs, ascending=False).head(3)
+            out[t] = ", ".join(f"{k} {'+' if v > 0 else '−'}" for k, v in r.items())
+    return out
 
 
 def review(universe: str, days: int = 21) -> str:
     uni = get_universe(universe)
     bn = _bench_name(uni)
-    data, bc, _, _ = load_daily(universe)
+    sectors = dict(uni.sectors)
+    data, bc, bo, _ = load_daily(universe)
     steps = data.close.index
     last = steps[-1]
     t0 = steps[-1 - days]
-    L = [f"# Looking back {days} trading days: what the model said, and what happened", "",
-         f"Prediction date: **{t0.date()}**. Outcome date: **{last.date()}**. "
-         f"{bn} over the period: **{bc.loc[last] / bc.loc[t0] - 1:+.2%}**.", "",
-         "Every prediction below is the one the model really produced on that date: models trained "
-         "only on earlier data, probabilities calibrated only on earlier results, and each horizon's "
-         "right to make calls judged only on outcomes known by then.", ""]
+    L = ["# Looking back: what the model said, and what happened", "",
+         f"Data to **{last.date()}**. Every prediction below is the one the model produced on its date: "
+         "models trained only on earlier data, probabilities calibrated only on earlier results, and each "
+         "horizon's right to make calls judged only on outcomes known by then, under today's audit rules "
+         "(docs/AUDIT.md). Tier = rank on the horizon's model that day (10 = top tenth).", ""]
 
-    # The 1-month call made a month ago, stock by stock.
-    op = OUT / f"oos_{universe}_1m.pkl"
-    if op.exists():
-        hz = F.HORIZONS["1m"]
+    def horizon_block(key: str, title: str, back: int) -> None:
+        nonlocal L
+        op = OUT / f"oos_{universe}_{key}.pkl"
+        if not op.exists():
+            return
+        hz = F.HORIZONS[key]
         oos = pd.read_pickle(op)
         d = oos.index.get_level_values(0)
-        d0 = d[d <= t0].max()
+        target = steps[-1 - back]
+        d0 = d[d <= target].max()
         s = _skill_asof(oos, hz, uni, d0, None)
         o = _calls(oos.xs(d0, level=0, drop_level=False), s).dropna(subset=["excess"])
         o = o.reset_index(level=0, drop=True)
         end = steps[min(steps.get_loc(d0) + hz.h, len(steps) - 1)]
         px0, px1 = data.close.loc[d0], data.close.loc[end]
-        ic = o["p_beat"].rank().corr(o["excess"].rank())
-        L += [f"## 1 month: predictions of {d0.date()}, outcome on {end.date()}", "",
-              f"The horizon's status on {d0.date()}: **{s['verdict']}**"
-              + (" (AVOID calls allowed)" if s["verdict"] != "PROVEN" and s.get("avoid_proven") else "")
-              + f". Normally {s['base_rate']:.0%} of stocks beat {bn} over a month.", "",
-              *_score_lines(o, bn), "",
-              f"Rank correlation between the predicted P(beat {bn}) and what happened: **{ic:+.2f}** "
-              "(0 = no better than chance; the model's long-run average is about +0.04).", "",
-              f"| Stock | P(beat {bn}) | Call | Price {d0.date()} | Price {end.date()} | Return | vs {bn} | "
-              "Right? |", "|---|---|---|---|---|---|---|---|"]
-        for tk, r in o.sort_values("p_beat", ascending=False).iterrows():
-            right = ("yes" if r["excess"] > 0 else "no") if r["call"] == "BUY" else \
-                    ("yes" if r["excess"] < 0 else "no") if r["call"] == "AVOID" else ""
-            conf = f" ({r['confidence']})" if r["call"] in ("BUY", "AVOID") else ""
-            L.append(f"| {tk} | {r['p_beat']:.0%} | {r['call']}{conf} | {px0[tk]:,.2f} | {px1[tk]:,.2f} | "
-                     f"{r['fwd']:+.1%} | {r['excess']:+.1%} | {right} |")
+        o["vs_avg"] = o["excess"] - o["excess"].mean()
+        ic = o["p_beat_raw"].rank().corr(o["excess"].rank())
+        has_calls = (o["call"] == "BUY").any() or (o["call"] == "AVOID").any()
+        eng = ENGINES.get(key, "gbdt")
+        L.extend([f"## {title}: predictions of {d0.date()}, outcome on {end.date()}", "",
+                  f"Engine: {eng}. Status on {d0.date()}: **{s['verdict']}**"
+                  + (f" (tested: {s['verdict_tested']}; {s['reason']})" if s["verdict"] == "GATED" else "")
+                  + f". {bn} over the period: **{bc.loc[end] / bc.loc[d0] - 1:+.2%}**. "
+                  f"Normally {s['base_rate']:.0%} of stocks beat {bn} over this horizon.", "",
+                  *_score_lines(o.assign(**{}).set_index(pd.MultiIndex.from_product([[d0], o.index])),
+                                bn, by_tier=not has_calls), "",
+                  f"Rank correlation, predicted vs actual: **{ic:+.2f}** "
+                  f"(long-run average {s.get('ic_mean', float('nan')):+.3f}).", ""])
+        buys = o[o["call"] == "BUY"].sort_values("p_beat_raw", ascending=False)
+        left = []
+        if len(buys):
+            kept, left = sector_cap(buys.reset_index().rename(columns={"index": "ticker"}), sectors)
+            buys = buys.loc[kept["ticker"]]
+        drivers = {}
+        if eng == "ridge" and len(buys):
+            fit_date = pd.Timestamp(oos.xs(d0, level=0)["fit_date"].iloc[0])
+            drivers = _drivers(data, bc, bo, hz, d0, fit_date, list(buys.index))
+        if len(buys):
+            L += [f"**BUY calls** ({len(buys)} after the 35% sector cap"
+                  + (f"; left out: {', '.join(left)}" if left else "") + ")", "",
+                  f"| Stock | Sector | Confidence | Tier | Price {d0.date()} | Price {end.date()} | Return | "
+                  f"vs {bn} | vs average stock | Right? | What drove the call |",
+                  "|---|---|---|---|---|---|---|---|---|---|---|"]
+            for tk, r in buys.iterrows():
+                L.append(f"| {tk} | {sectors.get(tk, 'Other')} | {r['confidence']} | {r['tier']} | "
+                         f"{px0[tk]:,.2f} | {px1[tk]:,.2f} | {r['fwd']:+.1%} | {r['excess']:+.1%} | "
+                         f"{r['vs_avg']:+.1%} | {'yes' if r['excess'] > 0 else 'no'} | {drivers.get(tk, '')} |")
+            L.append("")
+        L += ["All stocks, by tier:", "",
+              f"| Stock | Tier | Call | Price {d0.date()} | Price {end.date()} | Return | vs {bn} |",
+              "|---|---|---|---|---|---|---|"]
+        for tk, r in o.sort_values("p_beat_raw", ascending=False).iterrows():
+            L.append(f"| {tk} | {r['tier']} | {r['call']} | {px0[tk]:,.2f} | {px1[tk]:,.2f} | "
+                     f"{r['fwd']:+.1%} | {r['excess']:+.1%} |")
         L.append("")
 
-    # Every shorter-horizon prediction made during the month.
+    horizon_block("3m", "3 months (the horizon that makes BUY calls)", 63)
+    horizon_block("1m", "1 month (on probation: leanings only)", days)
+
     for key in ["intraday", "next_session", "1d", "1w"]:
         op = OUT / f"oos_{universe}_{key}.pkl"
         if not op.exists():
-            L += [f"## {key}: not tested yet", ""]
             continue
         hz = H.INTRADAY if key == "intraday" else F.HORIZONS[key]
         cluster = "session" if key == "intraday" else None
@@ -641,15 +703,13 @@ def review(universe: str, days: int = 21) -> str:
         if o.empty:
             continue
         ic = o.groupby(level=0).apply(lambda g: g["p_beat"].rank().corr(g["excess"].rank())).mean()
-        n_pred = o.index.get_level_values(0).nunique()
-        L += [f"## {hz.label}: every prediction made during the month", "",
-              f"{n_pred} prediction times, {len(o):,} stock predictions. Status on {t0.date()}: "
-              f"**{s['verdict']}**" + (" (AVOID calls allowed)" if s["verdict"] != "PROVEN"
-                                       and s.get("avoid_proven") else "") + ".", "",
+        L += [f"## {hz.label}: every prediction made in the last {days} sessions", "",
+              f"{o.index.get_level_values(0).nunique()} prediction times, {len(o):,} stock predictions. "
+              f"Status on {t0.date()}: **{_verdict_text(s)}**.", "",
               *_score_lines(o, bn), "",
               f"Average rank correlation, predicted vs actual: **{ic:+.3f}**.", ""]
-    L += ["One month is a small sample: even a model with a real edge has bad months. Judge it "
-          "on the long-run track record (`forecast-test`), and use this to see it working."]
+    L += ["One period is a small sample: a model with a real edge still has bad months. Judge it on the "
+          "long-run record (`forecast-test`, docs/AUDIT.md)."]
     return "\n".join(L)
 
 

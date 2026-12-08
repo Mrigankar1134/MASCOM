@@ -199,9 +199,12 @@ def daily_features(data, bench: pd.Series) -> dict[str, pd.DataFrame]:
     return {k: f[k] for k in DAILY_FEATURES}
 
 
-def daily_labels(data, bench_close: pd.Series, bench_open: pd.Series | None,
+def daily_labels(data, bench_close: pd.Series, bench_open,
                  hz: Horizon) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """(stock return, return in excess of the benchmark) over the horizon."""
+    """(stock return, return in excess of the benchmark) over the horizon.
+
+    For open-to-close labels `bench_open` is the benchmark's open, or a
+    (close, open) pair of a separate index with cleaner opens."""
     c = data.close.astype(float)
     b = bench_close.reindex(c.index).ffill().astype(float)
     if hz.kind == "cc":
@@ -209,9 +212,20 @@ def daily_labels(data, bench_close: pd.Series, bench_open: pd.Series | None,
         bfwd = b.shift(-hz.h) / b - 1
     elif hz.kind == "oc":
         o = data.open if data.open is not None else c.shift(1)
-        fwd = c.shift(-1) / o.shift(-1) - 1
-        bo = bench_open.reindex(c.index) if bench_open is not None else b.shift(1)
-        bfwd = b.shift(-1) / bo.shift(-1) - 1
+        oc = c / o - 1
+        # Free daily opens have errors: an open outside the day's range, or an
+        # open-to-close move beyond the 20% circuit limit, is not a real trade.
+        if data.high is not None and data.low is not None:
+            bad = (o > data.high * 1.0001) | (o < data.low * 0.9999) | (oc.abs() > 0.20) | (o <= 0)
+            oc = oc.mask(bad)
+        fwd = oc.shift(-1)
+        if isinstance(bench_open, tuple):        # (close, open) of a separate index
+            bcl, bop = (x.reindex(c.index) for x in bench_open)
+            boc = bcl / bop - 1
+        else:
+            bop = bench_open.reindex(c.index) if bench_open is not None else b.shift(1)
+            boc = b / bop - 1
+        bfwd = boc.where(boc.abs() <= 0.20).shift(-1)
     else:
         raise ValueError(hz.kind)
     # A holiday-filled bar has no real trade: no label for it.

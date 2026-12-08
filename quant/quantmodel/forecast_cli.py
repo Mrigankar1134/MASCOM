@@ -30,6 +30,8 @@ OUT = Path(__file__).resolve().parent.parent / "output" / "forecast"
 VERSION = "f1"
 MARKET_TZ = {"india": "Asia/Kolkata", "us": "America/New_York", "asx": "Australia/Sydney"}
 ALL_KEYS = F.DAILY_ORDER + ["intraday"]
+OC_BENCH = {"india": "^NSEI"}
+LABEL_VERSION = {"next_session": "oc2"}     # bump when a horizon's labels change
 
 
 def _log(msg: str) -> None:
@@ -52,11 +54,15 @@ def load_daily(universe: str, start: str = "2006-01-01", fresh: bool = False,
         data, _ = clean_ohlcv(data)
     data, _ = sanitize_ohlc(data)
     bd = download_prices([uni.benchmark], start=start, end=end, ohlc=True, min_obs=100)
-    bc, bo = bd.close[uni.benchmark], bd.open[uni.benchmark]
+    bc = bd.close[uni.benchmark]
     if uni.clean_prices:
         bc, _ = clean_prices(bc)
     bc = bc.reindex(data.close.index).ffill()
-    bo = bo.reindex(data.close.index)
+    # Open-to-close benchmark: the index itself where the ETF's free daily
+    # opens are unreliable (NIFTYBEES has zero and unadjusted opens).
+    ot = OC_BENCH.get(uni.market, uni.benchmark)
+    od = download_prices([ot], start=start, end=end, ohlc=True, min_obs=100)
+    bo = (od.close[ot].reindex(data.close.index), od.open[ot].reindex(data.close.index))
     return data, bc, bo, uni
 
 
@@ -92,7 +98,7 @@ def run_test(universe: str, keys: list[str], start: str = "2006-01-01") -> dict[
     daily_keys = [k for k in keys if k in F.HORIZONS]
     if daily_keys:
         data, bc, bo, uni = load_daily(universe, start)
-        snap = _hash(data.close, data.open, bc)
+        snap = _hash(data.close, data.open, bc)   # the oc benchmark is in LABEL_VERSION
         _log(f"daily data {data.close.index[0].date()} to {data.close.index[-1].date()}, "
              f"{data.close.shape[1]} stocks, snapshot {snap}")
         feats = F.daily_features(data, bc)
@@ -104,7 +110,8 @@ def run_test(universe: str, keys: list[str], start: str = "2006-01-01") -> dict[
             panel = _with_labels(base, fwd, ex)
             _log(f"{key}: walk-forward ({len(panel):,} rows)")
             oos = F.run_walk_forward(panel, steps, hz, F.DAILY_FEATURES,
-                                     checkpoint=OUT / f"ckpt_{universe}_{key}_{VERSION}_{snap}.pkl")
+                                     checkpoint=OUT / f"ckpt_{universe}_{key}_{VERSION}"
+                                                       f"{LABEL_VERSION.get(key, '')}_{snap}.pkl")
             results[key] = _finish(oos, hz, uni, universe, "Y", None)
     if "intraday" in keys:
         uni = get_universe(universe)

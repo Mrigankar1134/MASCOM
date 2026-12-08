@@ -169,3 +169,15 @@ def test_hourly_labels_run_to_the_session_close():
     part = {k: v.iloc[:-3] for k, v in bars.items()}  # last session incomplete
     fwd2, _ = H.hourly_labels(part, "IDX")
     assert fwd2.iloc[-4:].isna().all().all()
+
+
+def test_open_to_close_labels_drop_impossible_bars(market):
+    data, bench, _ = market
+    bad = data.open.copy()
+    t, tk = data.close.index[400], data.close.columns[0]
+    bad.at[t, tk] = data.close.at[t, tk] * 3          # an open far outside the day's range
+    d2 = PriceData(data.close, data.volume, bad, data.high, data.low, data.repaired)
+    prev = data.close.index[399]
+    fwd, ex = F.daily_labels(d2, bench, (bench, bench.shift(1)), F.HORIZONS["next_session"])
+    assert np.isnan(fwd.at[prev, tk]) and np.isnan(ex.at[prev, tk])
+    assert np.isfinite(fwd.at[prev, data.close.columns[1]])

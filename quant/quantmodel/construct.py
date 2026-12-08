@@ -218,7 +218,7 @@ def target_ew(scores, d, ctx, held) -> pd.Series:
 
 def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0, ic: float = IC,
                tax_aware: bool = False, crash: str | None = None, max_names: int | None = None,
-               _names: list | None = None) -> pd.Series:
+               _names: list | None = None, caps: dict | None = None, alpha_mult: dict | None = None) -> pd.Series:
     import cvxpy as cp
     from scipy.stats import norm
     from sklearn.covariance import LedoitWolf
@@ -239,6 +239,8 @@ def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0,
     z = norm.ppf(s[names].rank(pct=True).clip(0.5 / n, 1 - 0.5 / n)).astype(float)
     vol = np.sqrt(np.diag(S))
     alpha = ic * vol * z
+    if alpha_mult:                                   # e.g. halved after a severe negative filing
+        alpha = alpha * np.array([alpha_mult.get(t, 1.0) for t in names])
     w_prev = np.array([held.get(t, 0.0) for t in names])
     b = np.full(n, 1.0 / n)
     sec = pd.Series([ctx["sectors"].get(t, "Other") for t in names])
@@ -260,7 +262,8 @@ def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0,
                 sell_cost[i] += pen
     obj = alpha @ w - gamma * cp.quad_form(a, cp.psd_wrap(S)) - lam_mult * (COST * cp.sum(buy) + sell_cost @ sell)
     cap = OPT_MAX_NAME if _names is None else max(OPT_MAX_NAME, 1.5 / max(n, 1))
-    cons = [cp.sum(w) == 1, w >= 0, w <= cap, w - w_prev == buy - sell]
+    capv = np.array([min(cap, (caps or {}).get(t, cap)) for t in names])
+    cons = [cp.sum(w) == 1, w >= 0, w <= capv, w - w_prev == buy - sell]
     for g in sec.unique():
         idx = np.flatnonzero((sec == g).to_numpy())
         cons.append(cp.sum(w[idx]) <= MAX_SECTOR)
@@ -273,7 +276,7 @@ def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0,
     if max_names and _names is None and len(x) > max_names:
         keep = list(x.sort_values(ascending=False).index[:max_names])
         x = target_opt(scores, d, ctx, held, gamma=gamma, lam_mult=lam_mult, ic=ic, tax_aware=tax_aware,
-                       crash=None, _names=keep)
+                       crash=None, _names=keep, caps=caps, alpha_mult=alpha_mult)
     if in_crash and crash == "half":
         x = x * 0.5                                       # the other half waits in NIFTYBEES
     return x

@@ -43,7 +43,9 @@ case "$JOB" in
   paper)         run intraday-paper ;;
   intraday-test) run intraday-test ;;
   picks)         run picks --universe india ;;
-  plan)          run plan ;;
+  plan)          run plan ;;                     # the rebalance sheet (uses output/upgrades/holdings.json)
+  news)          run news-collect ;;
+  news-report)   run news-report ;;
   review)        run review --universe india ;;
   forecast-test) run forecast-test --universe india ;;
   audit)         run audit --universe india ;;

@@ -355,6 +355,10 @@ def main(argv: list[str] | None = None) -> None:
     add_construct(sub)
     from .robustness import add_commands as add_robust
     add_robust(sub)
+    from .sheet import add_commands as add_sheet
+    add_sheet(sub)
+    from .news import add_commands as add_news
+    add_news(sub)
 
     args = p.parse_args(argv)
     args.func(args)

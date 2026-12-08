@@ -566,7 +566,33 @@ def cmd_snapshot(args) -> None:
     print(f"Least likely: {fmt(top.tail(5).iloc[::-1])}")
     top60 = pred.sort_values("p60", ascending=False)
     print(f"Next 60 minutes, most likely: {', '.join(r.ticker.replace('.NS', '') for r in top60.head(5).itertuples())}")
+    _plan_timing(pred, rows)
     print(f"\nRecorded to {_ledger(today)}. Tracking only; not trade calls.")
+
+
+def _plan_timing(pred: pd.DataFrame, rows: pd.DataFrame) -> None:
+    """Execution timing for the 3-month plan's pending buys: is the stock stretched today?"""
+    import json
+    path = OUT.parent / "upgrades" / "plan_latest.json"
+    if not path.exists():
+        return
+    orders = [o for o in json.loads(path.read_text()).get("orders", []) if o.get("action") in ("BUY", "ADD")]
+    if not orders:
+        return
+    p = pred.set_index("ticker")
+    v = rows.set_index("ticker")
+    lines = []
+    for o in orders:
+        t = o["ticker"]
+        if t not in p.index:
+            continue
+        stretch = float(v.loc[t, "vwap_dist"]) if "vwap_dist" in v and t in v.index else np.nan
+        tier = int(np.ceil(p["pclose_c"].rank(pct=True)[t] * 10)) if "pclose_c" in p else None
+        advice = ("wait: stretched above VWAP" if np.isfinite(stretch) and stretch > 0.01
+                  else "fine to buy near VWAP" if np.isfinite(stretch) and abs(stretch) <= 0.01 else "below VWAP")
+        lines.append(f"{t.replace('.NS', '')} (to-close tier {tier}, {stretch:+.1%} vs VWAP: {advice})")
+    if lines:
+        print("\nPlan buys, timing check: " + "; ".join(lines))
 
 
 def _report_day(day: pd.Timestamp, bars: dict, note: str = "") -> str:

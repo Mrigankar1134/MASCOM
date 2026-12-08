@@ -20,8 +20,13 @@ PATH=/usr/local/bin:/usr/bin:/bin:/snap/bin
 
 # Daily horizons: picks after the close; look-back every Saturday.
 30 18 * * 1-5  quant  quantmodel-run picks
-# 3-month basket (v3 model, turnover-aware optimiser; docs/ROBUSTNESS.md), written to output/upgrades/plan_latest.md.
-50 18 * * 1-5  quant  quantmodel-run plan
+# Company news (NSE official filings): every 15 minutes in market hours, then hourly in the evening.
+*/15 9-15 * * 1-5  quant  quantmodel-run news
+5 16-21 * * 1-5    quant  quantmodel-run news
+5  20 * * 1-5      quant  quantmodel-run news-report
+# The rebalance sheet (v3, tax-aware optimiser, news and data gates; docs/ROBUSTNESS.md), after NSE
+# publishes the day's bhavcopy: output/upgrades/plan_latest.md and plan_latest.json.
+15 20 * * 1-5  quant  quantmodel-run plan
 0  10 * * 6    quant  quantmodel-run review
 
 # Re-test everything once a month (first Saturday), and pull code updates weekly.

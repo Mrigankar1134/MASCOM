@@ -257,7 +257,7 @@ def add_commands(sub) -> None:
     b.add_argument("--variant", default="v3")
     b.add_argument("--horizon", default="3m")
     b.set_defaults(func=cmd_backtest)
-    p = sub.add_parser("plan", help="today's 3-month basket with weights and exposure")
+    p = sub.add_parser("plan-basic", help="today's 3-month basket as weights only (the full sheet is `plan`)")
     p.add_argument("--variant", default="v3")
     p.add_argument("--horizon", default="3m")
     p.add_argument("--layer", default="OPT", choices=["S0", "S1", "S2", "S3", "S4", "S1L", "H", "OPT"])

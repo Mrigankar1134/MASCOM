@@ -1,0 +1,819 @@
+"""Builds docs/MODEL_GUIDE.pdf: how the whole quantmodel system works, with flow diagrams.
+
+    python docs/guide/build_guide.py
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from reportlab.graphics.shapes import Drawing, Line, Polygon, Rect, String
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_LEFT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.lib.utils import simpleSplit
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (CondPageBreak, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer,
+                                Table, TableStyle)
+
+OUT = Path(__file__).resolve().parents[1] / "MODEL_GUIDE.pdf"
+FONT_DIR = "/usr/share/fonts/truetype/dejavu/"
+pdfmetrics.registerFont(TTFont("Sans", FONT_DIR + "DejaVuSans.ttf"))
+pdfmetrics.registerFont(TTFont("Sans-Bold", FONT_DIR + "DejaVuSans-Bold.ttf"))
+pdfmetrics.registerFont(TTFont("Mono", FONT_DIR + "DejaVuSansMono.ttf"))
+from reportlab.pdfbase.pdfmetrics import registerFontFamily  # noqa: E402
+
+registerFontFamily("Sans", normal="Sans", bold="Sans-Bold", italic="Sans", boldItalic="Sans-Bold")
+
+# Palette
+INK = colors.HexColor("#1F2933")
+MUTED = colors.HexColor("#5F6B7A")
+NAVY = colors.HexColor("#1D3557")
+LINE = colors.HexColor("#C9D2DC")
+SOFT = colors.HexColor("#EEF2F6")
+C_DATA = (colors.HexColor("#E3EEF9"), colors.HexColor("#2F6DB5"))
+C_FEAT = (colors.HexColor("#E6F4EF"), colors.HexColor("#2E8B6E"))
+C_MODEL = (colors.HexColor("#F1EAF8"), colors.HexColor("#6E4BA6"))
+C_CHECK = (colors.HexColor("#FFF4E0"), colors.HexColor("#C27C0E"))
+C_OUT = (colors.HexColor("#FDECEC"), colors.HexColor("#B8434A"))
+C_INFRA = (colors.HexColor("#ECEFF3"), colors.HexColor("#56657A"))
+
+W, H = A4
+CONTENT_W = W - 36 * mm
+
+S = {
+    "body": ParagraphStyle("body", fontName="Sans", fontSize=9.4, leading=13.6, textColor=INK, spaceAfter=6),
+    "small": ParagraphStyle("small", fontName="Sans", fontSize=8, leading=11, textColor=MUTED, spaceAfter=4),
+    "cell": ParagraphStyle("cell", fontName="Sans", fontSize=8, leading=10.4, textColor=INK),
+    "cellb": ParagraphStyle("cellb", fontName="Sans-Bold", fontSize=8, leading=10.4, textColor=colors.white),
+    "h1": ParagraphStyle("h1", fontName="Sans-Bold", fontSize=17, leading=22, textColor=NAVY, spaceBefore=4,
+                         spaceAfter=8),
+    "h2": ParagraphStyle("h2", fontName="Sans-Bold", fontSize=12, leading=16, textColor=NAVY, spaceBefore=10,
+                         spaceAfter=5),
+    "cap": ParagraphStyle("cap", fontName="Sans", fontSize=8, leading=10.5, textColor=MUTED, spaceBefore=2,
+                          spaceAfter=10, alignment=TA_LEFT),
+    "bullet": ParagraphStyle("bullet", fontName="Sans", fontSize=9.4, leading=13.4, textColor=INK, leftIndent=12,
+                             bulletIndent=2, spaceAfter=2.5),
+    "code": ParagraphStyle("code", fontName="Mono", fontSize=7.8, leading=10.5, textColor=INK, backColor=SOFT,
+                           borderPadding=(5, 6, 5, 6), spaceBefore=4, spaceAfter=10),
+    "title": ParagraphStyle("title", fontName="Sans-Bold", fontSize=26, leading=32, textColor=NAVY),
+    "subtitle": ParagraphStyle("subtitle", fontName="Sans", fontSize=12.5, leading=18, textColor=MUTED),
+}
+
+
+def P(text, style="body"):
+    return Paragraph(text, S[style])
+
+
+def bullets(items):
+    return [Paragraph(t, S["bullet"], bulletText="•") for t in items]
+
+
+def table(rows, widths, header=True, zebra=True):
+    data = []
+    for i, r in enumerate(rows):
+        st = S["cellb"] if (header and i == 0) else S["cell"]
+        data.append([c if not isinstance(c, str) else Paragraph(c, st) for c in r])
+    t = Table(data, colWidths=widths, repeatRows=1 if header else 0)
+    style = [("VALIGN", (0, 0), (-1, -1), "TOP"),
+             ("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE),
+             ("TOPPADDING", (0, 0), (-1, -1), 3.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+             ("LEFTPADDING", (0, 0), (-1, -1), 5), ("RIGHTPADDING", (0, 0), (-1, -1), 5)]
+    if header:
+        style.append(("BACKGROUND", (0, 0), (-1, 0), NAVY))
+    if zebra:
+        for i in range(1 if header else 0, len(rows)):
+            if i % 2 == 0:
+                style.append(("BACKGROUND", (0, i), (-1, i), SOFT))
+    t.setStyle(TableStyle(style))
+    return t
+
+
+# --------------------------------------------------------------------------- #
+# Diagram helpers
+# --------------------------------------------------------------------------- #
+
+def box(d, x, y, w, h, title, sub=None, pal=C_DATA, title_size=8.2, sub_size=6.9):
+    fill, stroke = pal
+    d.add(Rect(x, y, w, h, rx=5, ry=5, fillColor=fill, strokeColor=stroke, strokeWidth=0.9))
+    tl = simpleSplit(title, "Sans-Bold", title_size, w - 10)
+    sl = simpleSplit(sub, "Sans", sub_size, w - 10) if sub else []
+    total = len(tl) * (title_size + 1.6) + len(sl) * (sub_size + 1.5) + (2 if sl else 0)
+    cy = y + h / 2 + total / 2 - title_size
+    for ln in tl:
+        d.add(String(x + w / 2, cy, ln, fontName="Sans-Bold", fontSize=title_size, fillColor=stroke,
+                     textAnchor="middle"))
+        cy -= title_size + 1.6
+    cy -= 2
+    for ln in sl:
+        d.add(String(x + w / 2, cy, ln, fontName="Sans", fontSize=sub_size, fillColor=INK, textAnchor="middle"))
+        cy -= sub_size + 1.5
+
+
+def arrow(d, pts, color=MUTED, width=0.9, head=4.5, label=None, label_dx=4, label_dy=0):
+    for (x1, y1), (x2, y2) in zip(pts[:-1], pts[1:]):
+        d.add(Line(x1, y1, x2, y2, strokeColor=color, strokeWidth=width))
+    (x1, y1), (x2, y2) = pts[-2], pts[-1]
+    import math
+    a = math.atan2(y2 - y1, x2 - x1)
+    l, r = a + math.radians(150), a - math.radians(150)
+    d.add(Polygon([x2, y2, x2 + head * math.cos(l), y2 + head * math.sin(l),
+                   x2 + head * math.cos(r), y2 + head * math.sin(r)], fillColor=color, strokeColor=color,
+                  strokeWidth=0.5))
+    if label:
+        mx, my = (pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2
+        d.add(String(mx + label_dx, my + label_dy, label, fontName="Sans", fontSize=6.6, fillColor=MUTED))
+
+
+def note(d, x, y, text, size=6.8, color=MUTED, anchor="start", bold=False):
+    d.add(String(x, y, text, fontName="Sans-Bold" if bold else "Sans", fontSize=size, fillColor=color,
+                 textAnchor=anchor))
+
+
+def figure(drawing, caption):
+    return KeepTogether([drawing, P(caption, "cap")])
+
+
+# --------------------------------------------------------------------------- #
+# Diagrams
+# --------------------------------------------------------------------------- #
+
+def fig_overview():
+    w, h = CONTENT_W, 400
+    d = Drawing(w, h)
+    side_w = 104
+    main_w = w - side_w - 14
+    # sources
+    srcs = [("Yahoo", "daily prices and NIFTY"), ("Upstox", "5-min bars since 2022, live"),
+            ("Fyers", "5-min bars, cross-check"), ("NSE archives", "delivery %, futures"),
+            ("IIM Ahmedabad", "India factors")]
+    bw = (main_w - 4 * 6) / 5
+    for i, (t, s) in enumerate(srcs):
+        x = i * (bw + 6)
+        box(d, x, h - 52, bw, 44, t, s, C_DATA)
+        arrow(d, [(x + bw / 2, h - 52), (x + bw / 2, h - 72)])
+    note(d, 0, h - 4, "1  DATA SOURCES (all free)", bold=True, color=C_DATA[1])
+    box(d, 0, h - 116, main_w, 44, "Data layer",
+        "cleaned bar store (monthly files), universes of 74 and 183 stocks, sectors, holiday / split / bad-tick "
+        "checks, every input lagged to what was known at the time", C_DATA)
+    arrow(d, [(main_w / 2, h - 116), (main_w / 2, h - 136)])
+    box(d, 0, h - 180, main_w, 44, "Feature engine",
+        "34 daily features in 6 groups (momentum, reversal, volatility, liquidity, today's bar, market backdrop), "
+        "ranked across stocks each day; size and beta removed for the 3-month engine; 15 intraday features",
+        C_FEAT)
+    note(d, 0, h - 194, "2  MODELS", bold=True, color=C_MODEL[1])
+    mw = (main_w - 2 * 8) / 3
+    models = [("Daily horizon models", "next session, 1 day, 1 week, 1 month, 3 months, 1 year: trees, Ridge, blend"),
+              ("3-month engine (v3)", "Ridge on a sector-neutral, volatility-scaled target; size-neutral features"),
+              ("Intraday tracker", "every 30 minutes: chance each stock beats NIFTY in the next hour and by the close")]
+    for i, (t, s) in enumerate(models):
+        x = i * (mw + 8)
+        arrow(d, [(x + mw / 2, h - 180), (x + mw / 2, h - 202)])
+        box(d, x, h - 254, mw, 52, t, s, C_MODEL)
+        arrow(d, [(x + mw / 2, h - 254), (x + mw / 2, h - 276)])
+    note(d, 0, h - 266, "3  DECISIONS", bold=True, color=C_OUT[1])
+    outs = [("Picks and calls", "BUY / NEUTRAL / AVOID with confidence, only where a horizon is proven"),
+            ("3-month plan", "optimised weights: turnover penalty, risk model, 10% stock / 35% sector caps"),
+            ("Live record", "predicted vs actual, every snapshot, multi-day tally")]
+    for i, (t, s) in enumerate(outs):
+        x = i * (mw + 8)
+        box(d, x, h - 328, mw, 52, t, s, C_OUT)
+    # side: validation
+    sx = main_w + 14
+    box(d, sx, h - 328, side_w, 256, "Validation and audit",
+        "walk-forward, purge gap between training and test, isotonic calibration, t-statistics, gates, "
+        "size-neutral checks, factor attribution, overfitting tests (PBO, deflated Sharpe)", C_CHECK)
+    for yy in (h - 158, h - 228, h - 302):
+        arrow(d, [(main_w + 13, yy), (main_w + 2, yy)], color=C_CHECK[1])
+    # infrastructure strip
+    box(d, 0, 0, w, 50, "Runs on AWS (Mumbai): one small EC2 server",
+        "cron schedule in IST  ·  code delivered from GitHub via S3  ·  broker credentials in SSM Parameter Store "
+        "(encrypted)  ·  nightly backup to S3  ·  no inbound ports  ·  never places orders", C_INFRA)
+    arrow(d, [(w / 2, 50), (w / 2, 70)], color=C_INFRA[1])
+    return d
+
+
+def fig_daily_pipeline():
+    w, h = CONTENT_W, 330
+    d = Drawing(w, h)
+    steps = [
+        ("Prices", "daily OHLCV for each stock and the benchmark", C_DATA),
+        ("Features at the close of day t", "only data up to t; ranked 0-1 across stocks that day", C_FEAT),
+        ("Label", "return over the horizon after t, minus NIFTY's (or the sector-neutral target)", C_FEAT),
+        ("Walk-forward training", "fit only on rows whose labels ended before t, minus a purge gap; refit on a schedule",
+         C_MODEL),
+        ("Out-of-sample score", "the model's raw score for each stock on day t", C_MODEL),
+        ("Calibration", "isotonic map from score to probability of beating NIFTY, fitted on earlier years", C_CHECK),
+        ("Evaluation", "IC, decile returns, BUY net of costs, BUY vs the average stock, both halves of history",
+         C_CHECK),
+        ("Verdict and gates", "PROVEN / NOT PROVEN; audit gates for horizons whose edge is size or survivorship",
+         C_CHECK),
+        ("Call", "BUY / NEUTRAL / AVOID with High / Medium / Low confidence, sector cap, breadth limit", C_OUT),
+    ]
+    bw, bh, gap = w * 0.62, 29, 6.5
+    x = (w - bw) / 2
+    y = h - bh
+    for i, (t, s, pal) in enumerate(steps):
+        box(d, x, y, bw, bh, t, s, pal, title_size=7.8, sub_size=6.6)
+        if i < len(steps) - 1:
+            arrow(d, [(x + bw / 2, y), (x + bw / 2, y - gap)])
+        y -= bh + gap
+    # side notes
+    note(d, x + bw + 8, h - 3.5 * (bh + gap), "no look-ahead:", bold=True)
+    note(d, x + bw + 8, h - 3.5 * (bh + gap) - 9, "the test day never")
+    note(d, x + bw + 8, h - 3.5 * (bh + gap) - 18, "informs its own model")
+    note(d, x - 8, h - 6.5 * (bh + gap), "a horizon must", anchor="end", bold=True)
+    note(d, x - 8, h - 6.5 * (bh + gap) - 9, "prove itself before", anchor="end")
+    note(d, x - 8, h - 6.5 * (bh + gap) - 18, "it may make calls", anchor="end")
+    return d
+
+
+def fig_walkforward():
+    w, h = CONTENT_W, 150
+    d = Drawing(w, h)
+    x0, x1 = 60, w - 10
+    note(d, x0, h - 10, "time →", bold=True)
+    rows = 4
+    for i in range(rows):
+        y = h - 34 - i * 26
+        note(d, 0, y + 5, f"Refit {i + 1}", bold=True)
+        tr_end = x0 + 140 + i * 55
+        d.add(Rect(x0, y, tr_end - x0, 15, fillColor=C_MODEL[0], strokeColor=C_MODEL[1], strokeWidth=0.6))
+        d.add(Rect(tr_end, y, 22, 15, fillColor=colors.white, strokeColor=MUTED, strokeWidth=0.6,
+                   strokeDashArray=[2, 2]))
+        d.add(Rect(tr_end + 22, y, 70, 15, fillColor=C_OUT[0], strokeColor=C_OUT[1], strokeWidth=0.6))
+        if i == 0:
+            note(d, x0 + 5, y + 4.5, "training: labels finished", size=6.4, color=C_MODEL[1])
+            note(d, tr_end + 1.5, y + 4.5, "purge", size=6.0)
+            note(d, tr_end + 26, y + 4.5, "predict (unseen)", size=6.4, color=C_OUT[1])
+    note(d, x0, 14, "Training always ends a horizon's length before the first test day, so no training label "
+         "overlaps the test period.", size=6.8)
+    note(d, x0, 4, "The window grows, and the model is refitted on the horizon's schedule.", size=6.8)
+    return d
+
+
+def fig_plan():
+    w, h = CONTENT_W, 250
+    d = Drawing(w, h)
+    bw = 118
+    box(d, 0, h - 50, bw, 44, "3-month scores", "v3 model, refitted on all history", C_MODEL)
+    box(d, 0, h - 110, bw, 44, "Eligible stocks", "the 100 most traded today (63-day traded value)", C_DATA)
+    arrow(d, [(bw / 2, h - 50), (bw / 2, h - 66)])
+    ins = [("Expected return", "alpha = IC 0.05 × volatility × score z-value"),
+           ("Risk model", "Ledoit-Wolf shrunk covariance, last 252 days"),
+           ("Last plan's weights", "so trading costs only what changes")]
+    cx = bw + 26
+    iw = 142
+    for i, (t, s) in enumerate(ins):
+        y = h - 50 - i * 56
+        box(d, cx, y, iw, 44, t, s, C_FEAT)
+    arrow(d, [(bw, h - 88), (cx - 2, h - 28)])
+    arrow(d, [(bw, h - 88), (cx - 2, h - 84)])
+    ox = cx + iw + 24
+    ow = w - ox
+    box(d, ox, h - 162, ow, 156, "Convex optimiser (cvxpy)",
+        "maximise  alpha·w − γ·risk(w − b) − λ·|w − w_prev|   subject to: fully invested, long only, "
+        "≤ 10% per stock, ≤ 35% per sector. b = equal weight across eligible stocks, γ = 10, "
+        "λ = trading cost 0.20%", C_CHECK)
+    for i in range(3):
+        y = h - 28 - i * 56
+        arrow(d, [(cx + iw, y), (ox - 2, y)])
+    box(d, ox, h - 230, ow * 0.48, 50, "Weights", "positions under 0.5% dropped; about 30-40 stocks", C_OUT)
+    box(d, ox + ow * 0.52, h - 230, ow * 0.48, 50, "Saved", "plan_latest.md and the weights file for next time",
+        C_OUT)
+    arrow(d, [(ox + ow * 0.24, h - 162), (ox + ow * 0.24, h - 178)])
+    arrow(d, [(ox + ow * 0.48, h - 205), (ox + ow * 0.52 - 2, h - 205)])
+    arrow(d, [(ox + ow * 0.76, h - 230), (ox + ow * 0.76, h - 244), (cx + iw / 2, h - 244),
+              (cx + iw / 2, h - 162)], color=C_FEAT[1])
+    note(d, cx + iw / 2 + 4, h - 240, "next run", size=6.4, color=C_FEAT[1])
+    return d
+
+
+def fig_tracker():
+    w, h = CONTENT_W, 262
+    d = Drawing(w, h)
+    lw = 150
+    box(d, 0, h - 48, lw, 42, "09:05  Train", "last 120 sessions of 5-minute bars, snapshots at 09:45 ... 14:45",
+        C_MODEL)
+    note(d, 0, h - 62, "EVERY 30 MINUTES, 09:46 - 14:46", bold=True, color=C_DATA[1])
+    box(d, 0, h - 112, lw * 0.48, 42, "Upstox", "all 183 stocks + NIFTY, seconds", C_DATA)
+    box(d, lw * 0.52, h - 112, lw * 0.48, 42, "Fyers", "same stocks, about 4 minutes", C_DATA)
+    box(d, 0, h - 172, lw, 42, "Merge and cross-check", "Upstox first, Fyers fills gaps; closes compared (0.2%)",
+        C_CHECK)
+    arrow(d, [(lw * 0.24, h - 112), (lw * 0.24, h - 128)])
+    arrow(d, [(lw * 0.76, h - 112), (lw * 0.76, h - 128)])
+    box(d, 0, h - 232, lw, 42, "Snapshot features", "return so far, last 30 min, gap, VWAP distance, relative "
+        "volume, NIFTY's moves, time", C_FEAT)
+    arrow(d, [(lw / 2, h - 172), (lw / 2, h - 188)])
+    rx = lw + 30
+    rw = w - rx
+    box(d, rx, h - 232, rw, 42, "Predict", "P(beat NIFTY in the next 60 minutes), P(beat NIFTY by the close); "
+        "re-centred within each snapshot so the average stock is 50%", C_MODEL)
+    arrow(d, [(lw, h - 211), (rx - 2, h - 211)])
+    box(d, rx, h - 172, rw, 42, "Record", "appended to the day's ledger with the time and data source; "
+        "marked live (made in real time) or replay", C_OUT)
+    arrow(d, [(rx + rw / 2, h - 190), (rx + rw / 2, h - 174)])
+    box(d, rx, h - 112, rw, 42, "15:50  Compare", "actual moves after each snapshot: hit rate, rank correlation, "
+        "top vs bottom fifth, right vs the average stock, tradable only up to 15:00", C_CHECK)
+    arrow(d, [(rx + rw / 2, h - 130), (rx + rw / 2, h - 114)])
+    box(d, rx, h - 48, rw, 42, "Reports", "today's predicted-vs-actual report; all-days tally with daily t-statistics, "
+        "market-regime and volume slices", C_OUT)
+    arrow(d, [(rx + rw / 2, h - 70), (rx + rw / 2, h - 50)])
+    arrow(d, [(lw, h - 27), (lw + 15, h - 27), (lw + 15, h - 198), (rx - 2, h - 198)], color=C_MODEL[1])
+    note(d, 0, 14, "The model never sees bars after the snapshot it predicts from. A snapshot that could not run live "
+         "(for example a server restart) can be replayed later,", size=6.8)
+    note(d, 0, 4, "and is labelled 'replay' so the live record stays honest.", size=6.8)
+    return d
+
+
+def fig_fyers_login():
+    w, h = CONTENT_W, 92
+    d = Drawing(w, h)
+    steps = [("You log in", "Fyers login link, each morning", C_OUT),
+             ("Redirect address", "contains auth_code=...; the page won't load", C_DATA),
+             ("CloudShell", "hidden input, saved encrypted in SSM", C_INFRA),
+             ("fyers-auto", "server checks every minute, 08:00-15:00", C_CHECK),
+             ("Token for today", "used by every snapshot until the close", C_MODEL)]
+    bw = (w - 4 * 14) / 5
+    for i, (t, s, pal) in enumerate(steps):
+        x = i * (bw + 14)
+        box(d, x, 26, bw, 52, t, s, pal)
+        if i < 4:
+            arrow(d, [(x + bw, 52), (x + bw + 12, 52)])
+    note(d, 0, 8, "The secret never passes through chat or the code repository. If you skip the login, snapshots run on "
+         "Upstox alone and say so.", size=6.8)
+    return d
+
+
+def fig_setups():
+    w, h = CONTENT_W, 92
+    d = Drawing(w, h)
+    steps = [("Stocks in play", "relative volume ≥ 1.5, gap or range ≥ 0.5 ATR, liquid", C_DATA),
+             ("Setups", "opening-range breakouts (5 and 15 min), VWAP fade", C_FEAT),
+             ("Triple barrier", "+0.5 ATR target, −0.25 ATR stop, exit 15:10", C_FEAT),
+             ("Meta-label model", "learns which setups to take", C_MODEL),
+             ("Costs and verdict", "0.13% round trip at ₹1 lakh; walk-forward", C_CHECK)]
+    bw = (w - 4 * 14) / 5
+    for i, (t, s, pal) in enumerate(steps):
+        x = i * (bw + 14)
+        box(d, x, 26, bw, 52, t, s, pal)
+        if i < 4:
+            arrow(d, [(x + bw, 52), (x + bw + 12, 52)])
+    note(d, 0, 8, "Five years of Upstox bars, 60,477 setups: about −0.11% per trade after costs. Verdict: NO EDGE, so "
+         "the setups are logged for paper trading only.", size=6.8)
+    return d
+
+
+def fig_infra():
+    w, h = CONTENT_W, 210
+    d = Drawing(w, h)
+    box(d, 0, h - 50, 120, 44, "GitHub repository", "Mrigankar1134/MASCOM, branch with every change", C_INFRA)
+    box(d, 0, h - 120, 120, 44, "S3 code bundle", "latest.tar.gz, published after each change", C_INFRA)
+    arrow(d, [(60, h - 50), (60, h - 74)])
+    sx, sw = 150, w - 150 - 130
+    d.add(Rect(sx, h - 190, sw, 184, rx=5, ry=5, fillColor=C_INFRA[0], strokeColor=C_INFRA[1], strokeWidth=0.9))
+    note(d, sx + sw / 2, h - 20, "EC2 server (Mumbai, ap-south-1)", size=8.2, color=C_INFRA[1], anchor="middle",
+         bold=True)
+    inner = [("cron (IST)", "the daily schedule"), ("quantmodel-run <job>", "lock, logs, secrets for that job only"),
+             ("Python package", "quantmodel, in a virtual environment"),
+             ("Data disk", "bar store, caches, outputs, ledgers")]
+    for i, (t, s) in enumerate(inner):
+        y = h - 58 - i * 33
+        box(d, sx + 14, y, sw - 28, 27, t, s, (colors.white, C_INFRA[1]), title_size=7.4, sub_size=6.4)
+        if i < 3:
+            arrow(d, [(sx + sw / 2, y), (sx + sw / 2, y - 5)])
+    arrow(d, [(120, h - 98), (sx - 2, h - 98)])
+    note(d, 124, h - 93, "update", size=6.4)
+    rx = w - 116
+    box(d, rx, h - 50, 116, 44, "SSM Parameter Store", "Upstox and Fyers credentials, encrypted", C_CHECK)
+    box(d, rx, h - 120, 116, 44, "Market data APIs", "Yahoo, Upstox, Fyers, NSE archives", C_DATA)
+    box(d, rx, h - 190, 116, 44, "S3 backup", "bar store and outputs, nightly", C_INFRA)
+    arrow(d, [(rx, h - 28), (sx + sw + 2, h - 28)], color=C_CHECK[1])
+    arrow(d, [(rx, h - 98), (sx + sw + 2, h - 98)], color=C_DATA[1])
+    arrow(d, [(sx + sw, h - 168), (rx - 2, h - 168)])
+    note(d, 0, 6, "Managed through AWS Systems Manager (no SSH, no open inbound ports). Nothing on the server can place "
+         "an order.", size=6.8)
+    return d
+
+
+# --------------------------------------------------------------------------- #
+# Page furniture
+# --------------------------------------------------------------------------- #
+
+def on_page(c, doc):
+    c.saveState()
+    c.setStrokeColor(LINE)
+    c.setLineWidth(0.5)
+    c.line(18 * mm, H - 14 * mm, W - 18 * mm, H - 14 * mm)
+    c.setFont("Sans", 7.5)
+    c.setFillColor(MUTED)
+    c.drawString(18 * mm, H - 12 * mm, "quantmodel: how the system works")
+    c.drawRightString(W - 18 * mm, H - 12 * mm, "8 December 2026")
+    c.drawString(18 * mm, 10 * mm, "Research output, not investment advice. The system never places orders.")
+    c.drawRightString(W - 18 * mm, 10 * mm, f"{doc.page}")
+    c.restoreState()
+
+
+def on_first(c, doc):
+    c.saveState()
+    c.setFillColor(NAVY)
+    c.rect(0, H - 8 * mm, W, 8 * mm, fill=1, stroke=0)
+    c.restoreState()
+
+
+# --------------------------------------------------------------------------- #
+# Content
+# --------------------------------------------------------------------------- #
+
+def build():
+    st = []
+    cw = CONTENT_W
+
+    # Cover
+    st += [Spacer(1, 40 * mm), P("quantmodel", "title"), Spacer(1, 4),
+           P("How the whole system works: data, features, models, validation, decisions, live tracking and the "
+             "server that runs it, with flow diagrams", "subtitle"), Spacer(1, 14 * mm)]
+    st.append(table([
+        ["What it is", "A research system that ranks Indian stocks and records predictions at several horizons, "
+                       "from the next 30 minutes to a year, and tests every claim on history it has not seen."],
+        ["What it is not", "A trading bot. It never places orders, and it shows a call only where a horizon has "
+                           "passed its tests."],
+        ["Market", "NSE India. 74 large caps for the daily horizons; 183 liquid stocks for the 3-month engine and "
+                   "the intraday tracker."],
+        ["Data", "Free: Yahoo Finance, Upstox and Fyers (5-minute bars), NSE archives, IIM Ahmedabad factors."],
+        ["Where it runs", "One small AWS EC2 server in Mumbai, on a cron schedule in Indian time."],
+        ["Code", "GitHub Mrigankar1134/MASCOM, folder quant/ (Python package quantmodel)."],
+    ], [32 * mm, cw - 32 * mm], header=False))
+    st += [Spacer(1, 12 * mm), P("Contents", "h2")]
+    toc = ["1. The system at a glance", "2. Data", "3. Features", "4. What is predicted",
+           "5. How models are trained and tested", "6. Status of each horizon",
+           "7. The 3-month engine and the portfolio plan", "8. Intraday: setups and the live tracker",
+           "9. Is the edge real?", "10. Infrastructure and daily schedule", "11. Commands",
+           "12. Limits, and how to read the results"]
+    st += bullets(toc)
+    st.append(PageBreak())
+
+    # 1
+    st += [P("1. The system at a glance", "h1"),
+           P("Everything flows one way:"),
+           *bullets([
+               "<b>Free data</b> is cleaned and lined up so that each day only sees what was known that day.",
+               "<b>Features</b> turn prices and volumes into comparable numbers for every stock.",
+               "<b>Models</b> are trained on the past and scored on the future, one step at a time.",
+               "<b>Decisions</b> (calls, a portfolio plan, a live record) are only produced where the tests "
+               "support them.",
+           ]),
+           P("A validation layer sits beside every model, and an audit can switch a horizon off."),
+           figure(fig_overview(), "Figure 1. The whole system. Arrows show data moving from sources to decisions; "
+                  "the validation layer checks each model before it may make calls.")]
+    st += [P("Three ideas run through every part:", "body"),
+           *bullets([
+               "<b>Point in time.</b> A prediction for day t uses only data that existed at the close of day t (or at "
+               "the snapshot minute, intraday). Files published in the evening, such as NSE delivery data, are lagged "
+               "a day.",
+               "<b>Out of sample.</b> Every number quoted comes from predictions made by a model that had never seen "
+               "the period being predicted.",
+               "<b>Prove it or stay quiet.</b> A horizon gets BUY / AVOID calls only if its out-of-sample record "
+               "passes the significance and cost tests. Otherwise it shows NEUTRAL, with the reason.",
+           ])]
+    st.append(PageBreak())
+
+    # 2 Data
+    st += [P("2. Data", "h1"),
+           table([
+               ["Source", "What", "Used for", "Point-in-time handling"],
+               ["Yahoo Finance", "Daily open, high, low, close, volume for each stock; NIFTY 50 index; NIFTYBEES ETF",
+                "All daily horizons, the 3-month engine, benchmarks", "Holiday-filled bars get no label; impossible "
+                "opens (outside the day's range or beyond the 20% circuit) are masked"],
+               ["Upstox (v3 API)", "5-minute bars since January 2022; today's bars live", "Intraday tests and the "
+                "live tracker", "Bars after 15:25 dropped; sessions gapping more than 20% skipped (bars are not "
+                "split-adjusted)"],
+               ["Fyers (v3 API)", "5-minute bars for recent months; today's bars live", "Live cross-check and gap "
+                "filling", "Needs a daily login; slow pacing (1.2 s per request) to avoid rate limits"],
+               ["NSE archives", "Delivery % (MTO files) and stock futures (F&O bhavcopy), 2016 onward",
+                "Tested as features (v5)", "Published after the close, so lagged one trading day"],
+               ["IIM Ahmedabad", "India market, size, value and momentum factor returns, survivorship-adjusted",
+                "Checking whether returns are skill or factor exposure", "Daily, 1993-2025"],
+           ], [26 * mm, 46 * mm, 40 * mm, cw - 112 * mm]),
+           Spacer(1, 8),
+           P("Universes", "h2"),
+           *bullets([
+               "<b>india</b> (74 stocks): large caps, used by the daily horizon models and the forecast commands.",
+               "<b>india_wide</b> (183 stocks): liquid NSE stocks with sectors (hand-assigned for the 109 added "
+               "names), used by the 3-month engine and the intraday tracker.",
+               "<b>Liquid at the time</b>: for portfolio decisions, only the 100 most traded stocks on each date "
+               "(63-day average traded value) are eligible. This removes most of the bias from using today's list "
+               "of stocks (see section 9).",
+           ]),
+           P("The intraday bar store", "h2"),
+           P("5-minute bars are kept in monthly compressed files, one per field (open, high, low, close, volume), "
+             "aligned so every field has the same timestamps. New bars are merged in after each session and "
+             "backed up to S3 every night. Only the regular session, 09:15 to 15:25 bar starts, is kept.")]
+    st.append(PageBreak())
+
+    # 3 Features
+    st += [P("3. Features", "h1"),
+           P("Each feature is computed at the close of day t from data up to t. On every date, stock features are "
+             "converted to ranks between 0 and 1 across stocks, so a feature means 'where this stock stands today'. "
+             "This removes outliers and changes in market-wide scale (the Gu, Kelly and Xiu practice). Market "
+             "backdrop features are the same for every stock and are left as they are."),
+           table([
+               ["Group", "Features", "Plain meaning"],
+               ["Momentum and trend", "12-1, 6-1 and 3-1 month momentum; distance from 52-week high; price vs "
+                "200-day average; 50 vs 200-day average", "Has the stock been rising, and is it in an uptrend?"],
+               ["Recent moves (reversal)", "1-month, 5-day and 1-day return; RSI(14); distance from the 20-day "
+                "high and low", "Short-term overreaction that tends to reverse"],
+               ["Volatility and risk", "63 and 252-day volatility; downside volatility; max drawdown; beta; "
+                "idiosyncratic volatility; skew; 21-day volatility", "How risky and how jumpy the stock is"],
+               ["Liquidity and size", "63-day traded value; Amihud illiquidity", "How big and how easy to trade"],
+               ["Today's bar", "Gap; open-to-close; range; close location; relative volume",
+                "What happened in the latest session"],
+               ["Market backdrop", "NIFTY's 1-day, 5-day, 1-month and 1-year returns; NIFTY volatility; NIFTY vs "
+                "its 200-day average; day of week", "The environment every stock shares"],
+           ], [30 * mm, 78 * mm, cw - 108 * mm]),
+           Spacer(1, 8),
+           P("Size and beta neutralisation (3-month engine)", "h2"),
+           P("On each date every ranked feature is regressed on the stock's size (traded value) and beta, and only "
+             "the residual is kept. Size and beta themselves are then dropped. This stops the model from simply "
+             "buying smaller, riskier stocks. That tilt looked like skill in backtests but was mostly survivorship."),
+           P("Features tested and not adopted", "h2"),
+           *bullets([
+               "<b>NSE delivery % and futures positioning</b> (delivery %, its z-score and trend; open-interest "
+               "change; price-OI build-up; futures basis): slightly worse than without them.",
+               "<b>12 formulaic price-volume alphas</b> (Kakushadze, '101 Formulaic Alphas'): a small, consistent "
+               "gain at 1 month, within noise at 3 months. On watch, not adopted.",
+           ]),
+           P("Intraday tracker features", "h2"),
+           P("At each snapshot the tracker uses 15 features:"),
+           *bullets([
+               "for each stock: the return since the open; the last 30 and 5 minutes; the overnight gap; the "
+               "previous day's return; the 5-session return; the day's range and the position within it; the "
+               "distance from VWAP; relative volume;",
+               "for the market: NIFTY's return since the open, its last 30 minutes and its gap;",
+               "the time of day and the weekday.",
+           ])]
+    st.append(PageBreak())
+
+    # 4 Predicted
+    st += [P("4. What is predicted", "h1"),
+           P("The basic question at every horizon is: <i>will this stock beat NIFTY over the next period?</i> "
+             "The label is the stock's return minus NIFTY's over the same window. A probability of 60% means that, "
+             "historically, stocks given that score beat NIFTY about 60% of the time."),
+           table([
+               ["Horizon", "Label", "Training refit", "Notes"],
+               ["Intraday (tracker)", "Beat NIFTY in the next 60 minutes, and by the close", "Each morning, last "
+                "120 sessions", "Snapshots every 30 minutes, 09:45-14:45"],
+               ["Next session", "Open-to-close of the next day vs NIFTY", "Monthly", "Uses the NIFTY index "
+                "for opens (NIFTYBEES opens had errors)"],
+               ["1 day", "Close-to-close, next day", "Monthly", ""],
+               ["1 week", "5 trading days", "Monthly", ""],
+               ["1 month", "21 trading days", "Quarterly", "Trees + Ridge blend"],
+               ["3 months", "63 trading days", "Quarterly", "v3 engine: sector-neutral, volatility-scaled target"],
+               ["1 year", "252 trading days", "Half-yearly", ""],
+           ], [27 * mm, 48 * mm, 30 * mm, cw - 105 * mm]),
+           Spacer(1, 8),
+           P("The 3-month target", "h2"),
+           P("The v3 engine predicts a cleaner target: the stock's return minus its <b>sector's</b> median return, "
+             "divided by its own recent volatility over the horizon. This takes out sector swings (the whole "
+             "banking sector rallying) and stops a few very volatile stocks from dominating the fit.")]
+
+    # 5 Training
+    st += [CondPageBreak(120 * mm), P("5. How models are trained and tested", "h1"),
+           figure(fig_walkforward(), "Figure 2. Walk-forward with a purge gap. Each model is trained only on the past, "
+                  "then predicts a period it has never seen."),
+           figure(fig_daily_pipeline(), "Figure 3. The daily forecast pipeline, from prices to a call.")]
+    st += [P("Models", "h2"),
+           table([
+               ["Model", "What it is", "Where used"],
+               ["Boosted trees", "Gradient-boosted decision trees (scikit-learn), shallow, regularised",
+                "Next session, 1 day, 1 week, 1 year"],
+               ["Ridge / logistic", "Regularised linear models on standardised ranked features",
+                "Baseline; 3-month engine"],
+               ["Blend", "Trees and Ridge combined as within-date ranks, 50/50", "1 month"],
+               ["Residual Ridge (v3)", "Ridge on the sector-neutral, volatility-scaled target, size-neutral features",
+                "3-month engine and the plan"],
+               ["LightGBM (tested)", "Huber loss and LambdaRank ranking objective", "Not adopted: re-learns the "
+                "small-cap tilt"],
+           ], [32 * mm, 85 * mm, cw - 117 * mm]),
+           P("From score to probability and confidence", "h2"),
+           P("Raw scores are mapped to probabilities with isotonic calibration, fitted on earlier years only. "
+             "Confidence is measured against the horizon's base rate, the share of stocks that beat NIFTY "
+             "historically:"),
+           *bullets([
+               "<b>BUY High</b> ≥ 10 points above the base rate; <b>Medium</b> ≥ 5; <b>Low</b> ≥ 2.",
+               "AVOID mirrors these below the base rate; anything between is <b>NEUTRAL</b>.",
+           ]),
+           P("When a horizon is allowed to make calls (PROVEN)", "h2"),
+           *bullets([
+               "Rank correlation between score and outcome (IC) has a t-statistic of at least 2, and is positive in "
+               "both halves of the history.",
+               "Stocks called BUY beat NIFTY net of trading costs with t ≥ 2, <b>and</b> beat the average stock "
+               "with t ≥ 2 (so a rising market alone cannot pass).",
+               "AVOID calls are proven separately.",
+               "Audit gates can still switch a horizon off when its edge comes from size or survivorship.",
+           ]),
+           P("Guard rails on calls", "h2"),
+           *bullets(["Low-confidence BUYs are shown as HOLD (conviction floor).",
+                     "With fewer than 4 BUYs, none takes more than 25% of the BUY money; the rest stays in the "
+                     "index fund (breadth limit).",
+                     "No sector takes more than 35%."])]
+    st.append(CondPageBreak(90 * mm))
+
+    # 6 Status
+    st += [P("6. Status of each horizon (December 2026)", "h1"),
+           table([
+               ["Horizon", "Status", "Why"],
+               ["Intraday setups (ORB / VWAP)", "No edge", "5 years, 60,477 setups: about −0.11% per trade after "
+                "costs"],
+               ["Intraday tracker", "Tracking only", "Real but small signal (IC +0.035, t 6.7 over 250 sessions); "
+                "top-vs-bottom +0.06%, below the ~0.15% cost of a round trip"],
+               ["Next session", "AVOID calls only", "The AVOID side passed its tests; BUY did not"],
+               ["1 day, 1 week", "No calls", "Not significant"],
+               ["1 month", "Gated (probation)", "Edge did not clear a 0.40% round trip after survivorship"],
+               ["3 months (forecast command)", "Gated", "Old engine's edge was a small-cap tilt"],
+               ["3 months (v3 plan)", "Used for the plan", "Size-neutral edge +2.2% a quarter vs the average stock "
+                "(t 5.4), but not significant after factor and overfitting checks (section 9)"],
+               ["1 year", "Gated", "Edge came from size, mostly survivorship"],
+           ], [38 * mm, 32 * mm, cw - 70 * mm]),
+           Spacer(1, 6),
+           P("'Gated' means the horizon is still computed and recorded, so its live record keeps growing, but it "
+             "shows NEUTRAL instead of BUY / AVOID.", "small"), PageBreak()]
+
+    # 7 plan
+    st += [P("7. The 3-month engine and the portfolio plan", "h1"),
+           P("The engine was rebuilt in steps, each tested on its own. The column that matters is the size-neutral "
+             "one: returns after removing the model's lean toward small stocks."),
+           table([
+               ["Step", "Change", "Top fifth vs average stock, per quarter", "Size-neutral (t)"],
+               ["v0", "74 large caps, Ridge (old engine)", "+1.90%", "+0.44% (1.0)"],
+               ["v1", "183 liquid stocks", "+3.23%", "+0.92% (1.9)"],
+               ["v2", "+ sector-neutral, volatility-scaled target", "+3.91%", "+1.33% (2.6)"],
+               ["v3", "+ size and beta removed from features", "+2.20%", "+2.20% (5.4)"],
+               ["v4-v9", "pruning, NSE data, alphas, LightGBM, blends", "+1.8% to +2.4%", "none better than v3"],
+           ], [14 * mm, 70 * mm, 50 * mm, cw - 134 * mm]),
+           Spacer(1, 6),
+           figure(fig_plan(), "Figure 4. How the 3-month plan turns scores into weights. The optimiser trades off "
+                  "expected return, risk relative to an equal-weight basket, and the cost of changing last time's "
+                  "holdings."),
+           P("Backtest of portfolio construction, 2013-2026, after 0.20% costs and simulated Indian capital-gains tax "
+             "(short-term 15%, then 20% from July 2024; long-term 10% from April 2018, then 12.5%):"),
+           table([
+               ["Construction", "CAGR before tax", "After tax", "vs equal-weight top 100", "Sharpe", "Turnover a year"],
+               ["Top 15, capped (previous)", "20.2%", "17.0%", "+1.5%", "0.94", "5.8x"],
+               ["Top 15 + hold while in top 30", "21.5%", "18.7%", "+2.8%", "0.99", "3.3x"],
+               ["Optimiser (current plan)", "22.3%", "19.8%", "+3.6%", "1.08", "2.4x"],
+               ["Equal-weight top 100 (no costs or tax)", "18.7%", "", "", "1.02", ""],
+               ["NIFTYBEES", "12.6%", "", "", "0.88", ""],
+           ], [55 * mm, 22 * mm, 18 * mm, 32 * mm, 15 * mm, cw - 142 * mm]),
+           P("All of these are flattered by survivorship (about 7% a year, section 9). Compare the rows with each "
+             "other and with the equal-weight row, not with NIFTY.", "small")]
+    st.append(CondPageBreak(110 * mm))
+
+    # 8 intraday
+    st += [P("8. Intraday: setups and the live tracker", "h1"),
+           P("8.1 Setup model (research, paper only)", "h2"),
+           figure(fig_setups(), "Figure 5. The intraday setup pipeline, following a classic 'stocks in play' "
+                  "blueprint with triple-barrier exits and meta-labelling."),
+           P("8.2 The live tracker", "h2"),
+           P("The tracker asks a narrower question than a trading system: at each half hour, which stocks are more "
+             "likely than the average stock to beat NIFTY, in the next hour and by the close? It records every "
+             "prediction and scores it against what happened."),
+           figure(fig_tracker(), "Figure 6. One trading day of the intraday tracker.")]
+    st += [P("How it is scored", "h2"),
+           *bullets([
+               "<b>Right vs the average stock</b>: a stock predicted in the top tier should beat the average stock "
+               "(not NIFTY), so a broad rally cannot make every call look right.",
+               "<b>Rank correlation (IC)</b> between predicted probability and the actual move, per snapshot.",
+               "<b>Top fifth minus bottom fifth</b>: the spread a long-short trader would capture before costs.",
+               "Only snapshots up to 15:00 count as tradable; later ones have no time to act.",
+               "The multi-day report gives daily t-statistics and slices by market regime (trend or reversal days) "
+               "and by relative volume.",
+           ]),
+           CondPageBreak(70 * mm),
+           P("8.3 Upstox and Fyers combined", "h2"),
+           P("Both brokers are asked for the same bars at the same time:"),
+           *bullets([
+               "Upstox, which needs no daily login, is the main source.",
+               "Fyers fills any missing bar and cross-checks the rest: every close both report is compared, and "
+               "differences over 0.2% are logged by stock.",
+               "On 8 December 2026 the two agreed on 14,061 bars, with 10 differences and a median difference of "
+               "zero.",
+           ]),
+           figure(fig_fyers_login(), "Figure 7. The daily Fyers login, kept out of chat and code.")]
+    st.append(CondPageBreak(110 * mm))
+
+    # 9 robustness
+    st += [P("9. Is the edge real?", "h1"),
+           P("Several independent checks were run on the 3-month engine and the plan."),
+           table([
+               ["Check", "Result", "Meaning"],
+               ["Alpha after India market, size, value and momentum factors (IIM Ahmedabad)",
+                "+1.6% a year, t 0.7", "Not significant. Most of the active return is momentum exposure "
+                "(beta 0.23, t 11.8)."],
+               ["Against plain 12-1 momentum on the same stocks", "Active Sharpe 0.63 vs 0.33",
+                "The model is a better momentum strategy; what it adds beyond momentum (+3.3% a year, t 1.4) is "
+                "unproven."],
+               ["Survivorship in today's stock list", "+6.8% a year (t 4.5)", "Holding today's 100 most liquid "
+                "stocks shows this much 'alpha' against survivorship-free factors. Every backtest on today's list "
+                "is flattered by about this much."],
+               ["Probability of backtest overfitting, model variants", "62%", "Choosing between variants by "
+                "backtest is no better than chance, although almost all of them make money."],
+               ["Same, portfolio constructions", "26%", "Choosing by backtest carries some information."],
+               ["Deflated Sharpe ratio (46 to 200 trials)", "60-74% (model), 55-70% (plan)",
+                "Positive, but short of the 95% bar once the number of things tried is counted."],
+           ], [52 * mm, 34 * mm, cw - 86 * mm]),
+           Spacer(1, 8),
+           P("What this adds up to: the 3-month engine is a disciplined momentum-plus tilt within liquid Indian "
+             "stocks. Built into the turnover-aware plan, it has beaten an equal-weight liquid basket by about 2-4 "
+             "points a year before tax in a backtest that is still flattered by survivorship. A realistic "
+             "expectation is a small edge with long stretches of underperformance.")]
+    st.append(PageBreak())
+
+    # 10 infra
+    st += [P("10. Infrastructure and daily schedule", "h1"),
+           figure(fig_infra(), "Figure 8. Where the system runs and how code, secrets and data move."),
+           table([
+               ["Time (IST)", "Job", "What happens"],
+               ["08:00-14:59, every minute", "fyers-auto", "Picks up today's Fyers login from SSM if you saved one"],
+               ["09:05", "track-train", "Trains the intraday tracker on the last 120 sessions"],
+               ["09:25-14:30, every 5 min", "scan", "Intraday setups logged to the paper ledger (no orders)"],
+               ["09:46, 10:16 ... 14:46", "track-snapshot", "Upstox + Fyers bars, predictions recorded"],
+               ["15:45", "collect", "Adds the day's 5-minute bars to the store"],
+               ["15:50", "track-report", "Predicted vs actual for today and all days"],
+               ["16:05", "paper", "Scores the paper trades"],
+               ["18:30", "picks", "Daily-horizon calls for the 74 large caps"],
+               ["18:50", "plan", "3-month optimised basket"],
+               ["Saturday 10:00", "review", "Look-back: what each horizon said a month ago vs what happened"],
+               ["First Saturday", "forecast-test, intraday-test, audit", "Full re-tests of every horizon"],
+               ["Sunday 09:00", "update", "Pulls the latest code bundle from S3"],
+               ["23:30 daily", "backup", "Bar store and outputs to S3"],
+           ], [38 * mm, 42 * mm, cw - 80 * mm]),
+           Spacer(1, 6),
+           P("Secrets", "h2"),
+           *bullets(["Broker credentials are typed into AWS CloudShell with hidden input and stored encrypted in SSM "
+                     "Parameter Store.",
+                     "Each job reads only the secret it needs, at run time, and never writes it to disk or logs.",
+                     "The Upstox token is a read-only analytics token, valid to December 2027. Upstox refuses "
+                     "account-level requests from the server, so it cannot trade from there.",
+                     "Fyers needs a fresh login each day (Figure 7)."])]
+    st.append(PageBreak())
+
+    # 11 commands
+    st += [P("11. Commands", "h1"),
+           P("Run from the quant/ folder as <font face='Mono'>python -m quantmodel &lt;command&gt;</font>. "
+             "On the server, scheduled jobs run through <font face='Mono'>quantmodel-run &lt;job&gt;</font>."),
+           table([
+               ["Command", "What it does"],
+               ["forecast-test --universe india", "Builds the out-of-sample record for every daily horizon (slow)"],
+               ["predict RELIANCE.NS --universe india", "One stock, every horizon, with confidence and the reason"],
+               ["picks --universe india", "Today's calls for all stocks, horizons that are proven only"],
+               ["review --universe india", "What it said a month ago vs what happened"],
+               ["audit --universe india", "The 74-stock audit checklist (docs/AUDIT.md)"],
+               ["upgrade-run / upgrade-report", "The model-upgrade variants v0-v9 and their comparison"],
+               ["plan", "Today's 3-month optimised basket"],
+               ["construct-backtest", "Portfolio construction with costs and capital-gains tax"],
+               ["robustness", "Factor alpha, probability of backtest overfitting, deflated Sharpe"],
+               ["intraday-collect --source upstox", "Grows the 5-minute bar store"],
+               ["intraday-test", "Walk-forward test of the intraday setups"],
+               ["track-snapshot --source combined", "Live tracker snapshot from Upstox + Fyers"],
+               ["track-report [--all]", "Predicted vs actual for today, or all days"],
+               ["track-replay --date YYYY-MM-DD", "Replays a past session snapshot by snapshot"],
+               ["nse-collect", "Downloads NSE delivery and futures files (run on the server)"],
+               ["fyers-login --print-url / --code", "Fyers login, in two halves for use over SSM"],
+           ], [62 * mm, cw - 62 * mm]),
+           Spacer(1, 6),
+           P("Write-ups with every number: docs/FORECAST.md, docs/AUDIT.md, docs/INTRADAY.md, docs/UPGRADES.md, "
+             "docs/ROBUSTNESS.md.", "small")]
+
+    # 12 limits
+    st += [P("12. Limits, and how to read the results", "h1"),
+           *bullets([
+               "<b>Survivorship.</b> Free data gives today's stocks, not the stocks that existed then. Delisted and "
+               "dropped companies are missing, which flatters any backtest by about 7% a year. Liquidity filters "
+               "at each date reduce this but cannot remove it.",
+               "<b>No point-in-time fundamentals.</b> Quality factors (ROE, cash flow, accruals, promoter pledges) "
+               "and FII/DII shareholding are the most promising missing inputs. They need a paid point-in-time "
+               "feed.",
+               "<b>Costs and size.</b> The plan holds 30-40 stocks. With ₹10,000, most cannot be bought in whole "
+               "shares, and per-stock depository charges would take 5-6%. It needs a few lakh rupees to follow.",
+               "<b>Probabilities are modest by design.</b> 55% means a small, real tilt, not a near-certainty. "
+               "Losing days and months are normal even when the edge is real.",
+               "<b>Live record first.</b> Backtests set expectations; the live tracker and the weekly review show "
+               "whether they hold. Judge the system on that record.",
+           ]),
+           Spacer(1, 10),
+           P("This document describes research software. It is not investment advice, and the system never places "
+             "orders.", "small")]
+
+    doc = SimpleDocTemplate(str(OUT), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=20 * mm,
+                            bottomMargin=17 * mm, title="quantmodel: how the system works",
+                            author="quantmodel", subject="Model guide with flow diagrams")
+    doc.build(st, onFirstPage=on_first, onLaterPages=on_page)
+    return OUT
+
+
+if __name__ == "__main__":
+    print(build())

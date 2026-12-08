@@ -345,6 +345,8 @@ def main(argv: list[str] | None = None) -> None:
     add_fyers(sub)
     from .tracker import add_commands as add_tracker
     add_tracker(sub)
+    from .nsedata import add_commands as add_nse
+    add_nse(sub)
 
     args = p.parse_args(argv)
     args.func(args)

@@ -54,8 +54,8 @@ export function SummaryStrip({ plan }: { plan: Plan }) {
       sub: plan.nav > 0 ? <>{fmtPct(t.cashLeft / plan.nav)} of the account</> : undefined,
     },
     { label: 'Est. costs', value: costs.main, sub: costs.note ?? undefined },
-    { label: 'Est. tax on sales', value: tax.main, sub: tax.note ?? (t.sellValue === 0 ? 'Nothing is sold' : undefined) },
-    { label: 'One-way turnover', value: turnover.main, sub: turnover.note ?? 'This run' },
+    { label: 'Est. tax on sales', value: tax.main, sub: tax.note ?? (tax.main !== '—' && t.sellValue === 0 ? 'Nothing is sold' : undefined) },
+    { label: 'One-way turnover', value: turnover.main, sub: turnover.note ?? (turnover.main !== '—' ? 'This run' : undefined) },
   ]
 
   return (

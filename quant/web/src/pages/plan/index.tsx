@@ -29,6 +29,7 @@ function PlanSkeleton() {
 }
 
 function Sheet({ plan, rows }: { plan: Plan; rows: BlotterRow[] }) {
+  const holdsAnything = rows.some((r) => r.order.target_qty > 0) || Object.keys(plan.sector_weights).length > 0
   return (
     <>
       <div className="flex flex-col gap-3 lg:gap-4">
@@ -51,16 +52,18 @@ function Sheet({ plan, rows }: { plan: Plan; rows: BlotterRow[] }) {
         </Section>
       </Reveal>
 
-      <Section id="shape" title="Shape of the portfolio" description="What the account looks like once the orders are filled.">
-        <div className="grid gap-3 lg:grid-cols-2 lg:gap-4">
-          <Reveal>
-            <SectorWeights plan={plan} />
-          </Reveal>
-          <Reveal delay={0.03}>
-            <RiskVsWeight rows={rows} />
-          </Reveal>
-        </div>
-      </Section>
+      {holdsAnything ? (
+        <Section id="shape" title="Shape of the portfolio" description="What the account looks like once the orders are filled.">
+          <div className="grid gap-3 lg:grid-cols-2 lg:gap-4">
+            <Reveal>
+              <SectorWeights plan={plan} />
+            </Reveal>
+            <Reveal delay={0.03}>
+              <RiskVsWeight rows={rows} />
+            </Reveal>
+          </div>
+        </Section>
+      ) : null}
 
       <div className="grid gap-3 lg:grid-cols-12 lg:gap-4">
         <Reveal className="lg:col-span-7">

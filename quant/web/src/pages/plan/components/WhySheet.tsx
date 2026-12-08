@@ -3,18 +3,18 @@ import { cn } from '@/lib/cn'
 import { DASH, fmtBand, fmtINR, fmtInt, fmtPct, fmtSignedInt, fmtSignedNum } from '@/lib/format'
 import { sectorLabel } from '@/data/constants'
 import { DriverChips, EventClassBadge, TierBadge } from '@/components/domain'
-import { Badge, Sheet } from '@/components/ui'
-import { Flag, ICON_SM, Info, Scale } from '@/components/ui/icons'
+import { Badge, IconButton, Sheet } from '@/components/ui'
+import { ChevronRight, Flag, ICON, ICON_SM, Info, Scale } from '@/components/ui/icons'
 import { renderBold, type BlotterRow } from '../lib'
 import { ActionCell, belowOneShareText } from './Cells'
 
 function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return (
     <div className="min-w-0 rounded-md border border-line-subtle bg-surface-2 px-3 py-2.5">
-      <dt className="text-[12px] leading-4 text-fg-3">{label}</dt>
+      <dt className="text-[12px] leading-4 text-fg-2">{label}</dt>
       <dd className="mt-1 flex items-baseline gap-2">
         <span className="tnum text-h2 text-fg-1">{value}</span>
-        {sub ? <span className="tnum truncate text-[12.5px] leading-[18px] text-fg-3">{sub}</span> : null}
+        {sub ? <span className="tnum truncate text-[12.5px] leading-[18px] text-fg-2">{sub}</span> : null}
       </dd>
     </div>
   )
@@ -23,7 +23,7 @@ function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: Re
 function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="border-t border-line-subtle pt-4">
-      <h3 className="mb-2 text-overline text-fg-3">{title}</h3>
+      <h3 className="mb-2 text-overline text-fg-2">{title}</h3>
       {children}
     </section>
   )
@@ -54,7 +54,7 @@ function RiskVsMoney({ risk, money }: { risk: number; money: number }) {
           </li>
         ))}
       </ul>
-      <p className="mt-2 text-[12.5px] leading-[18px] text-fg-3">
+      <p className="mt-2 text-[12.5px] leading-[18px] text-fg-2">
         {Math.abs(diff) < 0.0005
           ? 'It carries about as much risk as its weight.'
           : diff > 0
@@ -69,10 +69,14 @@ export interface WhySheetProps {
   row: BlotterRow | null
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Position of the row among the lines being stepped through (0-based), and how many there are. */
+  index: number
+  count: number
+  onStep: (delta: -1 | 1) => void
 }
 
 /** "Why {TICKER}": the reasons, the risk and the order ticket for one blotter line. */
-export function WhySheet({ row, open, onOpenChange }: WhySheetProps) {
+export function WhySheet({ row, open, onOpenChange, index, count, onStep }: WhySheetProps) {
   if (!row) return null
   const o = row.order
   const balancing = o.tier !== null && o.tier <= 6
@@ -89,14 +93,38 @@ export function WhySheet({ row, open, onOpenChange }: WhySheetProps) {
       open={open}
       onOpenChange={onOpenChange}
       title={`Why ${row.ticker}`}
-      description={`${sectorLabel(o.sector)} · the model's reasons and the order ticket`}
     >
       <div className="flex flex-col gap-4">
+        <div className="-mt-2 flex items-center justify-between gap-3">
+          <p className="min-w-0 text-small text-fg-2">{sectorLabel(o.sector)} · the model's reasons and the order ticket</p>
+          {count > 1 && index >= 0 ? (
+            <div className="flex shrink-0 items-center gap-0.5">
+              <IconButton
+                ariaLabel="Previous line"
+                size="sm"
+                disabled={index <= 0}
+                onClick={() => onStep(-1)}
+                icon={<ChevronRight {...ICON} className="rotate-180" />}
+              />
+              <span className="tnum min-w-[4.5ch] text-center text-[12.5px] text-fg-2" aria-live="polite">
+                <span className="sr-only">Line </span>
+                {index + 1} of {count}
+              </span>
+              <IconButton
+                ariaLabel="Next line"
+                size="sm"
+                disabled={index >= count - 1}
+                onClick={() => onStep(1)}
+                icon={<ChevronRight {...ICON} />}
+              />
+            </div>
+          ) : null}
+        </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <ActionCell row={row} tooltip={false} />
           {o.qty !== 0 ? (
             <span className="text-mono text-fg-1">
-              {fmtSignedInt(o.qty)} <span className="text-fg-3">at</span> {fmtBand(o.limit_low, o.limit_high)}
+              {fmtSignedInt(o.qty)} <span className="text-fg-2">at</span> {fmtBand(o.limit_low, o.limit_high)}
             </span>
           ) : null}
         </div>
@@ -123,12 +151,12 @@ export function WhySheet({ row, open, onOpenChange }: WhySheetProps) {
           {row.drivers.length > 0 ? (
             <>
               <DriverChips drivers={row.drivers} />
-              <p className="mt-2 text-[12.5px] leading-[18px] text-fg-3">
+              <p className="mt-2 text-[12.5px] leading-[18px] text-fg-2">
                 The two feature groups that moved this stock's score most. Plus raises the score, minus lowers it.
               </p>
             </>
           ) : (
-            <p className="text-small text-fg-3">No driver breakdown for this stock.</p>
+            <p className="text-small text-fg-2">No driver breakdown for this stock.</p>
           )}
           {balancing ? (
             <p className="mt-3 flex items-start gap-2 text-small text-fg-2">
@@ -153,17 +181,17 @@ export function WhySheet({ row, open, onOpenChange }: WhySheetProps) {
                 <Badge tone="warn" icon={<Flag {...ICON_SM} size={12} />}>Flag</Badge>
               )}
               <p className="text-small text-fg-1">{row.flag.text}</p>
-              <p className="text-[12.5px] leading-[18px] text-fg-3">
+              <p className="text-[12.5px] leading-[18px] text-fg-2">
                 Flags never trade by themselves. Read the filing before you place the order.
               </p>
             </div>
           ) : (
-            <p className="text-small text-fg-3">No filing or surveillance flag on this stock.</p>
+            <p className="text-small text-fg-2">No filing or surveillance flag on this stock.</p>
           )}
         </Block>
 
         <Block title="Tax and lot notes">
-          {o.note ? <p className="text-small text-fg-2">{renderBold(o.note)}</p> : <p className="text-small text-fg-3">None for this order.</p>}
+          {o.note ? <p className="text-small text-fg-2">{renderBold(o.note)}</p> : <p className="text-small text-fg-2">None for this order.</p>}
         </Block>
 
         <Block title="Order ticket">

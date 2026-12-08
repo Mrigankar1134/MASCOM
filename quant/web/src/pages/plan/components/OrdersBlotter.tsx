@@ -4,9 +4,9 @@ import { max as maxOf } from '@/lib/stats'
 import { useElementSize } from '@/lib/useElementSize'
 import type { Plan } from '@/data/types'
 import { TierBadge } from '@/components/domain'
-import { Card, DataTable, EmptyState, Segmented, type Column } from '@/components/ui'
-import { Check, ChevronRight, CircleDot, Flag, ICON, ICON_SM } from '@/components/ui/icons'
-import { actionRank, plainNote, renderBold, totalsOf, type BlotterRow } from '../lib'
+import { Callout, Card, DataTable, EmptyState, Segmented, type Column } from '@/components/ui'
+import { Check, ChevronRight, CircleDot, CirclePause, Flag, ICON, ICON_SM } from '@/components/ui/icons'
+import { actionRank, noteAlert, plainNote, renderBold, totalsOf, type BlotterRow } from '../lib'
 import { ActionCell, DriverPair, StockCell, WeightCell } from './Cells'
 import { WhySheet } from './WhySheet'
 
@@ -61,7 +61,7 @@ function MobileCard({ row, max }: { row: BlotterRow; max: number }) {
 
 export function OrdersBlotter({ plan, rows }: { plan: Plan; rows: BlotterRow[] }) {
   const [filter, setFilter] = useState<Filter>('all')
-  const [selected, setSelected] = useState<BlotterRow | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [ref, { width }] = useElementSize<HTMLDivElement>()
 
@@ -79,6 +79,8 @@ export function OrdersBlotter({ plan, rows }: { plan: Plan; rows: BlotterRow[] }
   )
   const maxWeight = maxOf(rows.map((r) => r.order.target_weight)) ?? 0
   const hasNotes = rows.some((r) => r.order.note !== '')
+  // A warning badge beside a ticker widens the stock column: the risk column waits for more room.
+  const hasAlerts = rows.some((r) => noteAlert(r.order.note) !== null)
   const totals = totalsOf(plan)
 
   const columns = useMemo(() => {
@@ -159,7 +161,7 @@ export function OrdersBlotter({ plan, rows }: { plan: Plan; rows: BlotterRow[] }
         cell: (r) => <DriverPair drivers={r.drivers} />,
         sortable: false,
       },
-      w >= SHOW_RISK && {
+      w >= SHOW_RISK + (hasAlerts ? 64 : 0) && {
         id: 'risk',
         header: 'Risk',
         headerTitle: 'Share of portfolio risk',
@@ -194,11 +196,18 @@ export function OrdersBlotter({ plan, rows }: { plan: Plan; rows: BlotterRow[] }
       },
     ]
     return cols.filter((c): c is Column<BlotterRow> => c !== false)
-  }, [width, maxWeight, hasNotes])
+  }, [width, maxWeight, hasNotes, hasAlerts])
 
   const openRow = (r: BlotterRow) => {
-    setSelected(r)
+    setSelected(r.order.ticker)
     setOpen(true)
+  }
+  // The sheet steps through the lines currently listed (the filter applies; the sheet's own order is the default one).
+  const selectedIndex = selected === null ? -1 : visible.findIndex((r) => r.order.ticker === selected)
+  const selectedRow = selected === null ? null : rows.find((r) => r.order.ticker === selected) ?? null
+  const step = (delta: -1 | 1) => {
+    const next = visible[selectedIndex + delta]
+    if (next) setSelected(next.order.ticker)
   }
 
   const footer = (
@@ -225,8 +234,32 @@ export function OrdersBlotter({ plan, rows }: { plan: Plan; rows: BlotterRow[] }
     </div>
   )
 
+  if (rows.length === 0) {
+    const paused = plan.status === 'PAUSED'
+    return (
+      <div ref={ref}>
+        <EmptyState
+          variant="card"
+          icon={paused ? <CirclePause {...ICON} size={18} /> : <Check {...ICON} size={18} />}
+          title={paused ? 'No orders while the plan is paused' : 'No orders today'}
+          body={
+            paused
+              ? 'The sheet writes no orders until the data problems above are fixed. It is rebuilt at 20:15 IST.'
+              : 'The sheet has no lines: nothing to hold and nothing to place.'
+          }
+        />
+      </div>
+    )
+  }
+
   return (
     <div ref={ref} className="min-w-0">
+      {counts.orders === 0 ? (
+        <Callout tone="info" className="mb-3">
+          <span className="text-fg-1">No orders today.</span> Keep the current positions
+          {plan.rebalance_due ? '.' : '; the rebalance is not due.'}
+        </Callout>
+      ) : null}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <Segmented<Filter>
           ariaLabel="Filter the blotter"
@@ -265,7 +298,7 @@ export function OrdersBlotter({ plan, rows }: { plan: Plan; rows: BlotterRow[] }
           footer={footer}
         />
       </Card>
-      <WhySheet row={selected} open={open} onOpenChange={setOpen} />
+      <WhySheet row={selectedRow} open={open} onOpenChange={setOpen} index={selectedIndex} count={visible.length} onStep={step} />
     </div>
   )
 }

@@ -54,14 +54,14 @@ export function SectorFilter({ sectors, values, onChange }: SectorFilterProps) {
                   {on ? <Check size={12} strokeWidth={2.75} /> : null}
                 </span>
                 <span className="min-w-0 flex-1 truncate">{sectorLabel(s.sector)}</span>
-                <span className="tnum text-[12px] text-fg-3">{s.count}</span>
+                <span className="tnum text-[12px] text-fg-2">{s.count}</span>
               </label>
             </li>
           )
         })}
       </ul>
       <div className="mt-1.5 flex items-center justify-between border-t border-line-subtle px-1.5 pt-2">
-        <span className="text-[12px] text-fg-3">{values.length === 0 ? 'All sectors shown' : `${values.length} selected`}</span>
+        <span className="text-[12px] text-fg-2">{values.length === 0 ? 'All sectors shown' : `${values.length} selected`}</span>
         <button
           type="button"
           disabled={values.length === 0}

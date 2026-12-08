@@ -144,6 +144,17 @@ export function plainNote(text: string): string {
   return text.replace(/\*\*/g, '')
 }
 
+/**
+ * The headline of a note's bold warning, e.g. "**tax cliff: a lot with …**" → "Tax cliff".
+ * Null when the note carries no bold warning.
+ */
+export function noteAlert(text: string): string | null {
+  const m = /\*\*([^*:]{2,24})[:*]/.exec(text)
+  if (!m) return null
+  const label = m[1].trim()
+  return label ? label.charAt(0).toUpperCase() + label.slice(1) : null
+}
+
 // ---- Drivers: "momentum and trend (+)" → { text, up }
 const DRIVER_RE = /^(.*?)\s*\(([+\-−])\)\s*$/
 

@@ -3,8 +3,8 @@ import { DASH, fmtINR, fmtPct } from '@/lib/format'
 import { sectorLabel } from '@/data/constants'
 import { ActionBadge, EventClassBadge } from '@/components/domain'
 import { Tooltip } from '@/components/ui'
-import { FileText, Flag, ICON_SM } from '@/components/ui/icons'
-import { plainNote, readDriver, type BlotterRow } from '../lib'
+import { FileText, Flag, ICON_SM, TriangleAlert } from '@/components/ui/icons'
+import { noteAlert, plainNote, readDriver, type BlotterRow } from '../lib'
 
 /** The action badge; "Below one share" rows explain themselves on hover and focus (G8). */
 export function ActionCell({ row, tooltip = true }: { row: BlotterRow; tooltip?: boolean }) {
@@ -92,7 +92,17 @@ export function StockCell({ row, interactive = true }: { row: BlotterRow; intera
       <span className="sr-only">Flag: {row.flag?.text}</span>
     </span>
   )
-  const noteMark = (
+  const alert = noteAlert(o.note)
+  const noteMark = alert ? (
+    <span
+      tabIndex={interactive ? 0 : undefined}
+      className="inline-flex h-[18px] items-center gap-1 rounded-sm bg-warn-soft px-1 font-sans text-[11.5px] font-medium leading-4 text-fg-1"
+    >
+      <TriangleAlert {...ICON_SM} size={11} className="text-warn" />
+      {alert}
+      <span className="sr-only">: {plainNote(o.note)}</span>
+    </span>
+  ) : (
     <span tabIndex={interactive ? 0 : undefined} className="inline-flex rounded-xs text-fg-3">
       <FileText {...ICON_SM} size={13} />
       <span className="sr-only">Note: {plainNote(o.note)}</span>

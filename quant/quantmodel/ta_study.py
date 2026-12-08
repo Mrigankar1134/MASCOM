@@ -672,7 +672,10 @@ def main(argv=None):
     if frozen.exists() and frozen.read_text().strip() != snap:
         raise SystemExit(f"Data snapshot {snap} differs from the frozen {frozen.read_text().strip()}; "
                          "every stage must use the same data.")
-    frozen.write_text(snap)
+    if not frozen.exists():
+        tmp = frozen.with_suffix(f".tmp{os.getpid()}")
+        tmp.write_text(snap)
+        os.replace(tmp, frozen)
     cfg = Config(cost_bps=uni.cost_bps or 10.0)
     fwd_h = cfg.horizon
     # DISCOVERY stages see no price after 2022-12-30: the seal is physical.

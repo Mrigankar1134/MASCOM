@@ -30,7 +30,10 @@ EXPERIMENTS = {  # name: (horizons, model factory, purge)
     "ridge": (["1w", "1m", "3m", "1y"], lambda: F.LinearHorizonModel(), True),
     "depth3": (["3m", "1y"], lambda: F.HorizonModel(max_depth=3), True),
     "nopurge": (["1m", "1y"], lambda: F.HorizonModel(), False),
+    "nosize": (["1m", "3m", "1y"], lambda: F.HorizonModel(), True),
 }
+# Feature sets for experiments that drop a group (default: all daily features).
+EXPERIMENT_FEATURES = {"nosize": [f for f in F.DAILY_FEATURES if f not in ("dollar_vol_63", "amihud_63")]}
 
 GROUPS = {
     "Momentum and trend": ["mom_12_1", "mom_6_1", "mom_3_1", "dist_52w_high", "trend_200", "sma_50_200"],
@@ -67,7 +70,8 @@ def run_experiment(universe: str, name: str, keys: list[str] | None = None) -> N
         fwd, ex = F.daily_labels(data, bc, bo, hz)
         panel = _with_labels(base, fwd, ex)
         _log(f"{name} {key}: walk-forward")
-        oos = F.run_walk_forward(panel, steps, hz, F.DAILY_FEATURES, model_factory=factory, purge=purge,
+        feats_used = EXPERIMENT_FEATURES.get(name, F.DAILY_FEATURES)
+        oos = F.run_walk_forward(panel, steps, hz, feats_used, model_factory=factory, purge=purge,
                                  checkpoint=OUT / f"ckpt_{universe}_{key}_{name}_{VERSION}_{snap}.pkl")
         oos.to_pickle(OUT / f"oos_{universe}_{key}_{name}.pkl")
         _log(f"{name} {key}: done ({len(oos):,} predictions)")
@@ -310,7 +314,7 @@ def grouped_importance(universe: str, data, bc, bo, keys=("1d", "1w", "1m", "3m"
                     first = X.groupby(level=0)[cols].first()
                     X[cols] = first.loc[[mp[x] for x in dates]].to_numpy()
                 else:
-                    vals = X[cols].to_numpy()
+                    vals = X[cols].to_numpy(copy=True)
                     for idx in X.groupby(level=0).indices.values():
                         vals[idx] = vals[rng.permutation(idx)]
                     X[cols] = vals
@@ -456,6 +460,24 @@ def purge_check(universe: str, uni) -> list[str]:
     return L, out
 
 
+def size_check(universe: str, uni) -> list[str]:
+    """Skill with and without the liquidity/size features. In a universe of
+    today's large caps, 'smaller then' often means 'grew into the index later',
+    which is survivorship the model can learn."""
+    L = ["| Horizon | Rank IC, all features (t) | Rank IC, without size and liquidity (t) | "
+         "Top fifth vs average stock, all | Without size and liquidity |", "|---|---|---|---|---|"]
+    for key in ["1m", "3m", "1y"]:
+        hz = F.HORIZONS[key]
+        g, n = _load(universe, key), _load(universe, key, "nosize")
+        if g is None or n is None:
+            continue
+        common = g.index.intersection(n.index)
+        a, b = selection(g.loc[common], hz, 0), selection(n.loc[common], hz, 0)
+        L.append(f"| {hz.label} | {a['ic']:+.3f} ({a['ic_t']:.1f}) | {b['ic']:+.3f} ({b['ic_t']:.1f}) | "
+                 f"{a['top_vs_avg']:+.2%} | {b['top_vs_avg']:+.2%} |")
+    return L
+
+
 def corporate_actions(universe: str, data, uni) -> list[str]:
     """Large one-day jumps that reverse, or unexplained gaps, left after the repairs."""
     c = data.close
@@ -491,6 +513,7 @@ def report(universe: str) -> str:
     _log("baselines, purge, regimes, costs")
     base_rows, base_verdicts = baselines(universe, uni)
     purge_rows, purge_res = purge_check(universe, uni)
+    size_rows = size_check(universe, uni)
     reg_rows = regime_table(universe, nifty_close, uni)
     cost_rows = cost_stress(universe, uni)
     _log("next-open entry")
@@ -511,6 +534,7 @@ def report(universe: str) -> str:
     for lab, g, r, b, best in base_verdicts:
         L.append(f"* {lab}: GBDT IC {g:+.3f}, Ridge {r:+.3f}, blend {b:+.3f}; best: {best}.")
     L += ["", "## Purged vs unpurged", "", *purge_rows, "",
+          "## Survivorship: skill without size and liquidity", "", *size_rows, "",
           "## Regimes", "", *reg_rows, "",
           "## Cost stress", "", *cost_rows, "",
           "## Next-open entry", "", *open_rows, "",

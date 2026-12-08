@@ -1,7 +1,7 @@
 # quantmodel schedule (the server clock is set to IST by bootstrap.sh).
 # m   h      dom mon dow  user   command
 SHELL=/bin/bash
-PATH=/usr/local/bin:/usr/bin:/bin
+PATH=/usr/local/bin:/usr/bin:/bin:/snap/bin
 
 # Intraday: scan completed 5-minute bars every 5 minutes, 09:25-14:30, Mon-Fri.
 # The scan exits quietly on NSE holidays. Signals are logged to the paper ledger;

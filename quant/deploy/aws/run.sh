@@ -3,6 +3,7 @@
 # a lock so the same job never overlaps itself, and a timestamped log.
 set -uo pipefail
 set -a; . /etc/quantmodel.env; set +a
+export PATH="/usr/local/bin:/usr/bin:/bin:/snap/bin:$PATH"
 
 JOB="${1:?usage: quantmodel-run <job>}"
 cd "$QUANTMODEL_APP/repo/quant"

@@ -300,9 +300,14 @@ def _bench_name(uni) -> str:
 
 
 def _verdict_text(s: dict) -> str:
-    if s["verdict"] != "PROVEN" and s.get("avoid_proven"):
+    buy, avoid = s["verdict"] == "PROVEN", bool(s.get("avoid_proven"))
+    if buy and avoid:
+        return "proven edge (BUY and AVOID calls)"
+    if buy:
+        return "proven edge for BUY calls (its past AVOID calls did not lag, so it makes none)"
+    if avoid:
         return "AVOID calls only (losers are identifiable; winners do not pay for costs)"
-    return {"PROVEN": "proven edge", "WEAK": "edge smaller than costs", "NONE": "no proven edge"}[s["verdict"]]
+    return {"WEAK": "edge smaller than costs", "NONE": "no proven edge"}.get(s["verdict"], s["verdict"])
 
 
 def predict_report(ticker: str, df: pd.DataFrame, meta: dict) -> str:
@@ -366,11 +371,16 @@ def picks_report(df: pd.DataFrame, meta: dict, top: int = 10) -> str:
                       f"{t} {p:.0%}" for t, p in zip(g['ticker'].tail(5)[::-1], g['p_beat'].tail(5)[::-1])),
                   ""]
             continue
-        lists = [("AVOID", g[g["call"] == "AVOID"].sort_values("p_beat").head(top))]
+        lists = []
         if s["verdict"] == "PROVEN":
-            lists.insert(0, ("BUY", g[g["call"] == "BUY"].head(top)))
+            lists.append(("BUY", g[g["call"] == "BUY"].head(top)))
         else:
             L += [f"No BUY calls ({s['reason']}).", ""]
+        if s.get("avoid_proven"):
+            lists.append(("AVOID", g[g["call"] == "AVOID"].sort_values("p_beat").head(top)))
+        else:
+            L += ["No AVOID calls: past AVOID calls on this horizon did not lag the index and the "
+                  "average stock.", ""]
         for action, sub in lists:
             L += [f"**{action}** ({len(g[g['call'] == action])} stocks qualify)", ""]
             if sub.empty:

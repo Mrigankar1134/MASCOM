@@ -118,7 +118,8 @@ def test_calls_only_from_proven_horizons():
     assert F.make_call(0.70, "PROVEN") == ("BUY", "High")
     assert F.make_call(0.56, "PROVEN") == ("BUY", "Medium")
     assert F.make_call(0.50, "PROVEN")[0] == "HOLD / NEUTRAL"
-    assert F.make_call(0.42, "PROVEN") == ("AVOID", "Medium")
+    assert F.make_call(0.42, "PROVEN") == ("NO CALL", "—")          # AVOID needs its own proof
+    assert F.make_call(0.42, "PROVEN", avoid_proven=True) == ("AVOID", "Medium")
     assert F.band(0.30) == "AVOID-High"
 
 
@@ -128,7 +129,7 @@ def test_bands_are_relative_to_the_normal_odds():
     assert F.band(0.50, base=0.48) == "BUY-Low"
     # ... and 49% is no better than normal.
     assert F.band(0.49, base=0.48) == "NEUTRAL"
-    assert F.make_call(0.40, "PROVEN", base=0.48) == ("AVOID", "Medium")
+    assert F.make_call(0.40, "PROVEN", base=0.48, avoid_proven=True) == ("AVOID", "Medium")
     # A horizon whose BUYs do not pay can still warn off losers.
     assert F.make_call(0.40, "WEAK", base=0.48, avoid_proven=True) == ("AVOID", "Medium")
     assert F.make_call(0.60, "WEAK", base=0.48, avoid_proven=True) == ("NO CALL", "—")

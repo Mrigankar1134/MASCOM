@@ -544,18 +544,17 @@ def evaluate(oos: pd.DataFrame, hz: Horizon, cost: float, cluster: str | None = 
 
 def make_call(p_beat: float, verdict: str, base: float = 0.5,
               avoid_proven: bool = False) -> tuple[str, str]:
-    """(call, confidence) from a calibrated probability, the horizon's base
-    rate and its verdict. A horizon whose BUY calls do not pay for their costs
-    can still make AVOID calls if those are proven."""
+    """(call, confidence) from a calibrated probability and the horizon's base
+    rate. BUY calls need a PROVEN horizon; AVOID calls need the horizon's past
+    AVOID calls to have lagged the index and the average stock (`avoid_proven`).
+    The two sides are judged separately: a model can be good at finding
+    winners and poor at spotting losers, or the reverse."""
     b = band(p_beat, base)
-    if verdict != "PROVEN":
-        if avoid_proven and b.startswith("AVOID"):
-            return "AVOID", b.split("-")[1]
-        return "NO CALL", "—"
-    if b == "NEUTRAL":
-        return "HOLD / NEUTRAL", "—"
-    action, conf = b.split("-")
-    return action, conf
+    if b.startswith("BUY"):
+        return ("BUY", b.split("-")[1]) if verdict == "PROVEN" else ("NO CALL", "—")
+    if b.startswith("AVOID"):
+        return ("AVOID", b.split("-")[1]) if avoid_proven else ("NO CALL", "—")
+    return ("HOLD / NEUTRAL", "—") if (verdict == "PROVEN" or avoid_proven) else ("NO CALL", "—")
 
 
 def track_record(skill: dict, p_beat: float) -> str:

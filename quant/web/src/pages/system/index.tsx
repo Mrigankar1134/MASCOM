@@ -92,8 +92,8 @@ export default function SystemPage() {
                 </Reveal>
               )}
             </DataBoundary>
-            <Reveal className="flex flex-1 flex-col" delay={0.04}>
-              <ReadingScores universe={readyOr(universe)} className="flex-1" />
+            <Reveal delay={0.04}>
+              <ReadingScores universe={readyOr(universe)} />
             </Reveal>
           </div>
         </Section>

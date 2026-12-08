@@ -182,9 +182,9 @@ function DayHeader({ group, now, sticky }: { group: DayGroup; now: Date; sticky:
       )}
     >
       <span className="font-semibold text-fg-1">{relative ? label : `${fmtWeekday(group.dayKey)} ${fmtDateShort(group.dayKey)}`}</span>
-      {relative ? <span className="font-normal text-fg-3">{fmtWeekday(group.dayKey)} {fmtDateShort(group.dayKey)}</span> : null}
-      <span className="ml-auto font-normal text-fg-3">
-        <span className="tnum text-fg-2">{fmtInt(n)}</span> {n === 1 ? 'filing' : 'filings'}
+      {relative ? <span className="font-normal text-fg-2">{fmtWeekday(group.dayKey)} {fmtDateShort(group.dayKey)}</span> : null}
+      <span className="ml-auto font-normal text-fg-2">
+        <span className="tnum">{fmtInt(n)}</span> {n === 1 ? 'filing' : 'filings'}
       </span>
     </h3>
   )

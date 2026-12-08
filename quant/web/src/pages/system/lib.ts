@@ -95,6 +95,12 @@ export interface DataSummary {
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 const names = (rows: FileRow[]) => rows.map((r) => `${r.name}.json`).join(', ')
 
+/** "All 5 daily files are" / "2 of 5 daily files (plan.json, news.json) are". */
+const share = (part: FileRow[], all: FileRow[]) =>
+  part.length === all.length
+    ? `All ${all.length} daily files are`
+    : `${part.length} of ${all.length} daily files (${names(part)}) ${plural(part.length, 'is', 'are')}`
+
 /** One answer for the banner: the worst state wins. */
 export function summarise(rows: FileRow[]): DataSummary {
   const daily = rows.filter((r) => r.cadence === 'daily')
@@ -121,7 +127,7 @@ export function summarise(rows: FileRow[]): DataSummary {
     return {
       tone: 'warn',
       word: 'Stale',
-      sentence: `${stale.length} of ${daily.length} daily files are more than three days old (${names(stale)}). The evening rebuild has not run; check the web job on the server.`,
+      sentence: `${share(stale, daily)} more than three days old. The evening rebuild has not run; check the web job on the server.`,
       loading: false,
       lastBuild,
     }
@@ -130,7 +136,7 @@ export function summarise(rows: FileRow[]): DataSummary {
     return {
       tone: 'warn',
       word: 'Over a day old',
-      sentence: `${old.length} of ${daily.length} daily files missed the last evening rebuild (${names(old)}). Figures on the site may be a session behind.`,
+      sentence: `${share(old, daily)} over a day old: the last evening rebuild was missed. Figures on the site may be a session behind.`,
       loading: false,
       lastBuild,
     }
@@ -190,6 +196,9 @@ export function axisFor(jobs: Job[]): Axis {
 
 export const MARKET = { open: toMin(MARKET_OPEN), close: toMin(MARKET_CLOSE) }
 
+/** Weekday-only jobs rest at the weekend. */
+export const runsOn = (job: Job, weekend: boolean): boolean => !weekend || EVERY_DAY_JOBS.has(job.job)
+
 export interface ScheduleNow {
   /** Minutes after midnight IST. */
   minute: number
@@ -207,7 +216,7 @@ export function scheduleNow(jobs: Job[], now: Date): ScheduleNow {
   const weekend = day === 'Sat' || day === 'Sun'
   // Tomorrow is a weekend day when today is Friday or Saturday.
   const weekendTomorrow = day === 'Fri' || day === 'Sat'
-  const runs = (j: Job, isWeekend: boolean) => j.start !== null && (!isWeekend || EVERY_DAY_JOBS.has(j.job))
+  const runs = (j: Job, isWeekend: boolean) => j.start !== null && runsOn(j, isWeekend)
 
   const today = jobs.filter((j) => runs(j, weekend))
   const active = today.filter((j) => j.end !== null && (j.start as number) <= minute && minute <= j.end)

@@ -3,7 +3,7 @@ import { cn } from '@/lib/cn'
 import { fmtTimeIST } from '@/lib/dates'
 import { Card } from '@/components/ui'
 import { Clock, ICON } from '@/components/ui/icons'
-import { MARKET, fmtIn, hhmm, listAnd, type Axis, type Job, type ScheduleNow } from '../lib'
+import { MARKET, fmtIn, hhmm, listAnd, runsOn, type Axis, type Job, type ScheduleNow } from '../lib'
 
 /**
  * The daily job schedule as a timeline: one row per job, a dot for a single run and a bar for a window,
@@ -31,7 +31,7 @@ function hourClass(axis: Axis, h: number): string {
   return 'hidden @5xl:block'
 }
 
-function Track({ axis, job, now, variant }: { axis: Axis; job?: Job; now: number | null; variant: 'row' | 'head' | 'foot' }) {
+function Track({ axis, job, now, variant, resting = false }: { axis: Axis; job?: Job; now: number | null; variant: 'row' | 'head' | 'foot'; resting?: boolean }) {
   const left = (m: number): CSSProperties => ({ left: `${pos(axis, m)}%` })
   const nowIn = now !== null && now >= axis.start && now <= axis.end
   return (
@@ -74,7 +74,7 @@ function Track({ axis, job, now, variant }: { axis: Axis; job?: Job; now: number
             <span
               key={h}
               className={cn(
-                'absolute bottom-1.5 font-mono text-[11px] leading-4 text-fg-3',
+                'absolute bottom-1.5 font-mono text-[11px] leading-4 text-fg-2',
                 i === 0 ? 'translate-x-0' : i === axis.hours.length - 1 ? '-translate-x-full' : '-translate-x-1/2',
                 hourClass(axis, h),
               )}
@@ -94,7 +94,7 @@ function Track({ axis, job, now, variant }: { axis: Axis; job?: Job; now: number
       {job && job.start !== null ? (
         job.end !== null ? (
           <span
-            className={cn('absolute top-1/2 h-1.5 min-w-1.5 -translate-y-1/2 rounded-full @xl:h-2', job.feedsSite ? 'bg-accent' : 'bg-chart-muted')}
+            className={cn('absolute top-1/2 h-1.5 min-w-1.5 -translate-y-1/2 rounded-full @xl:h-2', job.feedsSite ? 'bg-accent' : 'bg-chart-muted', resting && 'opacity-40')}
             style={{ left: `${pos(axis, job.start)}%`, width: `${pos(axis, job.end) - pos(axis, job.start)}%` }}
           />
         ) : (
@@ -102,6 +102,7 @@ function Track({ axis, job, now, variant }: { axis: Axis; job?: Job; now: number
             className={cn(
               'absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full shadow-[0_0_0_2px_var(--surface-1)]',
               job.feedsSite ? 'bg-accent' : 'bg-chart-muted',
+              resting && 'opacity-40',
             )}
             style={left(job.start)}
           />
@@ -214,8 +215,10 @@ export function ScheduleTimeline({ jobs, axis, clock, now }: ScheduleTimelinePro
               <span className="sr-only">: </span>
               {j.what}
               {j.feedsSite ? <span className="hidden text-accent-fg @4xl:inline"> · feeds this site</span> : null}
+              {!runsOn(j, clock.weekend) ? <span className="text-fg-3"> · rests today</span> : null}
             </span>
-            <Track axis={axis} job={j} now={minute} variant="row" />
+            {/* At the weekend the weekday jobs rest: their marks fade, the text stays. */}
+            <Track axis={axis} job={j} now={minute} variant="row" resting={!runsOn(j, clock.weekend)} />
           </li>
         ))}
       </ul>

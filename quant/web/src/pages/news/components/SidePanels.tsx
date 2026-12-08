@@ -161,7 +161,7 @@ export function ClassEffects({ vetoTotal, since }: { vetoTotal: number | null; s
       </dl>
 
       <div className="mt-1 rounded-md border border-line-subtle bg-surface-2 px-3.5 py-3">
-        <p className="flex items-center gap-2 text-overline text-fg-3">
+        <p className="flex items-center gap-2 text-overline text-fg-2">
           <Scale {...ICON_SM} className="shrink-0" />
           Event study{since ? `, since ${since}` : ''}
         </p>
@@ -170,7 +170,7 @@ export function ClassEffects({ vetoTotal, since }: { vetoTotal: number | null; s
           filing a person should read first.
         </p>
         {vetoTotal !== null ? (
-          <p className="mt-1.5 text-[12.5px] leading-[18px] text-fg-3">
+          <p className="mt-1.5 text-[12.5px] leading-[18px] text-fg-2">
             That is why a hard veto ({fmtInt(vetoTotal)} {since ? `since ${since}` : 'on record'}) blocks adding but never forces a sale.
           </p>
         ) : null}

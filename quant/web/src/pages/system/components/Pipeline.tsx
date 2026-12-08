@@ -22,10 +22,10 @@ function JobChip({ job }: { job: Job }) {
       title={job.what}
       className={cn(
         'inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-sm border px-1.5 font-mono text-[11.5px] leading-none',
-        job.feedsSite ? 'border-transparent bg-accent-soft text-fg-1' : 'border-line-subtle bg-surface-2 text-fg-2',
+        job.feedsSite ? 'border-transparent bg-accent-soft text-fg-1' : 'border-line bg-transparent text-fg-2',
       )}
     >
-      <span className="text-fg-3">{job.time}</span>
+      <span className={job.feedsSite ? 'text-fg-2' : 'text-fg-3'}>{job.time}</span>
       {job.job}
     </li>
   )

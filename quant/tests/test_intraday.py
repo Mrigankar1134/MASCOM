@@ -71,3 +71,16 @@ def test_live_setups_match_completed_session_features():
     lr = live[(live["ticker"] == r["ticker"]) & (live["setup"] == r["setup"])].iloc[0]
     for f in ["rvol5", "rvol15", "gap_atr", "since_open", "rel_nifty", "vwap_dist_atr", "direction"]:
         assert lr[f] == pytest.approx(r[f], nan_ok=True), f
+
+
+def test_batch_setups_match_single_session_scan():
+    """build_setups' precomputed previous close and opening-volume history give
+    the same setups as scanning one session on its own."""
+    bars, ctx, days = _bars()
+    batch = I.build_setups(bars, ctx)
+    day = days[-1]
+    single = pd.DataFrame(I.session_setups(day, bars, ctx, I._hist_volume(bars, day)))
+    b = batch[batch["date"] == day].reset_index(drop=True)
+    assert len(b) == len(single) > 0
+    for f in ["rvol5", "rvol15", "gap_atr", "net", "direction"]:
+        assert np.allclose(b[f].astype(float), single[f].astype(float), equal_nan=True), f

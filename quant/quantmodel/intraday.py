@@ -216,10 +216,13 @@ def load_store(interval: str = "5m") -> dict[str, pd.DataFrame]:
     return {f: v.reindex(columns=cols) for f, v in out.items()}
 
 
-def daily_context(tickers: list[str], end: pd.Timestamp) -> dict[str, pd.DataFrame]:
+def daily_context(tickers: list[str], end: pd.Timestamp,
+                  first: pd.Timestamp | None = None) -> dict[str, pd.DataFrame]:
     """Daily ATR(14), 20-day median traded value, 5/20-day returns (all known
-    before the session), and India VIX, per (session, ticker)."""
-    start = (end - pd.DateOffset(months=18)).strftime("%Y-%m-%d")
+    before the session), and India VIX, per (session, ticker). Daily data
+    starts 6 months before the first session (or 18 months before `end`)."""
+    first = first if first is not None else end - pd.DateOffset(months=12)
+    start = (first - pd.DateOffset(months=6)).strftime("%Y-%m-%d")
     e = (end + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
     d = download_prices([t for t in tickers if t != INDEX], start=start, end=e, ohlc=True, min_obs=60)
     c, h, lo, v = d.close, d.high, d.low, d.volume
@@ -265,7 +268,8 @@ def _barrier(o, h, lo, c, entry_i: int, exit_i: int, direction: int, tp: float, 
 
 
 def session_setups(day: pd.Timestamp, bars: dict[str, pd.DataFrame], ctx: dict, hist_vol: dict,
-                   p: IntradayParams = P, upto: pd.Timestamp | None = None) -> list[dict]:
+                   p: IntradayParams = P, upto: pd.Timestamp | None = None,
+                   prev_close: pd.Series | None = None) -> list[dict]:
     """Every primary setup on one session, with features at the decision bar and
     (if the session is complete) its triple-barrier outcome. `upto` limits the
     bars used (live scanning): setups are only found on completed bars."""
@@ -286,8 +290,9 @@ def session_setups(day: pd.Timestamp, bars: dict[str, pd.DataFrame], ctx: dict, 
     nifty_since_open = n_c / n_o[0] - 1 if np.isfinite(n_o[0]) else np.full(len(idx), np.nan)
     since_open_all = nb["close"].div(nb["open"].iloc[0]) - 1
     uni_mean = since_open_all.drop(columns=[INDEX], errors="ignore").mean(axis=1).to_numpy()
-    prev_day = bars["close"].index[bars["close"].index.normalize() < day]
-    prev_close = bars["close"].loc[prev_day].ffill().iloc[-1] if len(prev_day) else None
+    if prev_close is None:
+        before = bars["close"].loc[:day - pd.Timedelta(seconds=1)]
+        prev_close = before.ffill().iloc[-1] if len(before) else None
     vix = ctx["vix"].asof(day) if len(ctx["vix"]) else np.nan
     out = []
     for tk in nb["close"].columns:
@@ -397,13 +402,30 @@ def _hist_volume(bars: dict, day: pd.Timestamp, p: IntradayParams = P) -> dict:
 
 
 def build_setups(bars: dict, ctx: dict, p: IntradayParams = P) -> pd.DataFrame:
-    days = sorted(set(bars["close"].index.normalize()))
+    """Setups for every session. The previous close and the opening-volume
+    history are computed once for all sessions (same values as
+    `_hist_volume`, which serves single-session scans)."""
+    close, v = bars["close"], bars["volume"]
+    sess = close.index.normalize()
+    prev_close = close.groupby(sess).last().ffill().shift(1)
+    rank = v.groupby(sess).cumcount().to_numpy()
+    s1, s12 = rank == 1, (rank == 1) | (rank == 2)
+    v5 = v[s1].groupby(sess[s1]).sum(min_count=1)
+    v15 = v[s12].groupby(sess[s12]).sum(min_count=1)
+    hv5 = v5.rolling(p.rvol_days, min_periods=5).mean().shift(1)
+    hv15 = v15.rolling(p.rvol_days, min_periods=5).mean().shift(1)
     rows = []
-    for day in days:
-        hv = _hist_volume(bars, day, p)
-        if not hv:
+    for day in prev_close.index:
+        if day not in hv5.index or hv5.loc[day].isna().all():
             continue
-        rows += session_setups(day, bars, ctx, hv, p)
+        hv = {}
+        for tk in close.columns:
+            a, b = hv5.at[day, tk], hv15.at[day, tk] if day in hv15.index else np.nan
+            if np.isfinite(a) and a > 0:
+                hv[(tk, 5)] = a
+            if np.isfinite(b) and b > 0:
+                hv[(tk, 15)] = b
+        rows += session_setups(day, bars, ctx, hv, p, prev_close=prev_close.loc[day])
     return pd.DataFrame(rows)
 
 
@@ -547,8 +569,8 @@ def report(res: dict) -> str:
 
 
 def _context_for(bars) -> dict:
-    end = bars["close"].index.max().normalize()
-    return daily_context(list(bars["close"].columns), end)
+    idx = bars["close"].index
+    return daily_context(list(bars["close"].columns), idx.max().normalize(), idx.min().normalize())
 
 
 def cmd_collect(args) -> None:

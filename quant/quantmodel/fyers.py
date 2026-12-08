@@ -217,7 +217,16 @@ def today_bars(tickers: list[str], resolution: str = "5", get=None) -> dict[str,
 
 
 def cmd_login(args) -> None:
+    """Interactive by default. --print-url and --code split the two halves, so
+    the login can be driven without a terminal (for example over AWS SSM)."""
     cfg = config()
+    if getattr(args, "print_url", False):
+        print(login_url(cfg))
+        return
+    if getattr(args, "code", None):
+        exchange(cfg, parse_auth_code(args.code))
+        print(f"Saved today's Fyers token to {HOME / 'fyers_token.json'}.")
+        return
     print("1. Open this link and log in to Fyers:\n")
     print("   " + login_url(cfg) + "\n")
     print("2. You will land on your redirect address (the page may not load).")
@@ -229,4 +238,6 @@ def cmd_login(args) -> None:
 def add_commands(sub) -> None:
     sp = sub.add_parser("fyers-login", help="daily Fyers login (run on your own computer)",
                         description=__doc__, formatter_class=__import__("argparse").RawDescriptionHelpFormatter)
+    sp.add_argument("--print-url", action="store_true", help="only print today's login link")
+    sp.add_argument("--code", help="the redirect address (or auth code) after logging in")
     sp.set_defaults(func=cmd_login)

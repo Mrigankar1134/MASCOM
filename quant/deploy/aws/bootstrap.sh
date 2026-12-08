@@ -55,7 +55,8 @@ QUANTMODEL_CODE_S3=$CODE_S3
 EOF
 chmod 644 /etc/quantmodel.env
 
-install -m 755 "$APP/repo/quant/deploy/aws/run.sh" /usr/local/bin/quantmodel-run
+chmod 755 "$APP/repo/quant/deploy/aws/run.sh"
+ln -sf "$APP/repo/quant/deploy/aws/run.sh" /usr/local/bin/quantmodel-run   # follows code updates
 install -m 644 "$APP/repo/quant/deploy/aws/quantmodel.cron" /etc/cron.d/quantmodel
 systemctl restart cron
 

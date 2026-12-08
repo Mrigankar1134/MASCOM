@@ -48,6 +48,7 @@ case "$JOB" in
       if aws s3 cp --only-show-errors "$QUANTMODEL_CODE_S3" "$tmp/code.tar.gz" >> "$LOG" 2>&1; then
         mkdir -p "$tmp/x" && tar -xzf "$tmp/code.tar.gz" -C "$tmp/x" && \
           rsync -a --delete --exclude output --exclude .cache "$tmp/x/" "$QUANTMODEL_APP/repo/" >> "$LOG" 2>&1
+        chmod 755 "$QUANTMODEL_APP/repo/quant/deploy/aws/run.sh"
         "$QUANTMODEL_APP/venv/bin/pip" install -q -r "$QUANTMODEL_APP/repo/quant/requirements.txt" >> "$LOG" 2>&1
       fi
       rm -rf "$tmp"
@@ -60,5 +61,7 @@ case "$JOB" in
       aws s3 sync "$QUANTMODEL_DATA/output" "s3://$QUANTMODEL_S3_BUCKET/output/" --only-show-errors >> "$LOG" 2>&1
     fi ;;
   fyers-env)     fyers_env ;;
+  fyers-url)     fyers_env; "$PY" -m quantmodel fyers-login --print-url ;;
+  fyers-code)    "$PY" -m quantmodel fyers-login --code "${2:?redirect address}" >> "$LOG" 2>&1 && echo "Fyers connected for today." ;;
   *) echo "unknown job $JOB" >&2; exit 2 ;;
 esac

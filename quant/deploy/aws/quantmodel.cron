@@ -23,6 +23,8 @@ PATH=/usr/local/bin:/usr/bin:/bin:/snap/bin
 
 # Daily horizons: picks after the close; look-back every Saturday.
 30 18 * * 1-5  quant  quantmodel-run picks
+# 3-month basket (v3 model, decision layer S1L; docs/UPGRADES.md), written to output/upgrades/plan_latest.md.
+50 18 * * 1-5  quant  quantmodel-run plan
 0  10 * * 6    quant  quantmodel-run review
 
 # Re-test everything once a month (first Saturday), and pull code updates weekly.

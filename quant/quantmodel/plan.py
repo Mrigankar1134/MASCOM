@@ -214,7 +214,7 @@ def live_plan(variant: str = "v3", key: str = "3m", layer: str = "S1L") -> str:
          f"Breadth: {ctx['breadth'].loc[last]:.0%} of stocks above their 50-day average; NIFTY at "
          f"{bench.loc[last] / ctx['bench_high'].loc[last]:.1%} of its 1-year high. Money in the basket: "
          f"**{sleeve:.0%}** (the rest in NIFTYBEES).", "",
-         "| Stock | Sector | Weight of total | Score rank | Last week |", "|---|---|---|---|---|"]
+         "| Stock | Sector | Weight of total | Score rank (of all) | Last week |", "|---|---|---|---|---|"]
     rk = scores.rank(ascending=False)
     for t_, wt in (w * sleeve).sort_values(ascending=False).items():
         L.append(f"| {t_} | {uni.sectors.get(t_, 'Other')} | {wt:.1%} | {int(rk[t_])} | "
@@ -228,7 +228,10 @@ def cmd_backtest(args) -> None:
 
 
 def cmd_plan(args) -> None:
-    print(live_plan(args.variant, args.horizon, args.layer))
+    text = live_plan(args.variant, args.horizon, args.layer)
+    UP_OUT.mkdir(parents=True, exist_ok=True)
+    (UP_OUT / "plan_latest.md").write_text(text)
+    print(text)
 
 
 def add_commands(sub) -> None:

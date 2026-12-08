@@ -72,7 +72,8 @@ From 2023, v3 makes +0.69% (t 2.9).
      is **rejected**.
    * Removing volatility from the 1-month model changes nothing (tie), so it is
      **not adopted**: a change with no measured benefit is not worth making.
-4. **NSE delivery and futures data (v5)**: see the v5 section below.
+4. **NSE delivery and futures data (v5)**: slightly worse; **not adopted**
+   (section below).
 5. **Decision layer**: see the next section.
 
 ## Survivorship: how much of the edge is real
@@ -131,21 +132,43 @@ What this shows:
 The live `plan` command uses **v3 + S1L**: the top 15 among today's 100 most
 traded stocks, inverse-ATR weights, 25% name and 35% sector caps.
 
-## NSE delivery and futures data (v5)
+## NSE delivery and futures data (v5): tested, not adopted
 
 * **Source.** The data comes from NSE's own end-of-day archives: the MTO
   delivery file and the F&O bhavcopy, in the legacy format up to July 2024 and
-  UDiFF after. It covers 2016 onward and was downloaded on the server.
+  UDiFF after. It covers 2016-2026 (2,693 sessions) and was downloaded on the
+  server with `nse-collect`.
+* **Coverage.** Delivery data covers 167 of the 183 stocks. Futures data
+  covers the 130 that trade in F&O; the others get neutral values.
 * **Features.**
   * Delivery: 20-day delivery %, its 60-day z-score and its trend.
   * Futures: 5-day change in open interest, signed OI-price build-up, and
     near-month basis.
   * Every feature is lagged one day, because the files appear after the close.
-* **Coverage.** Only F&O stocks (about 180 to 220 of NSE's stocks) have
-  futures data; the others get neutral values.
 
-Results are in `output/upgrades/report.md`. Compare v5 with v3 in the
-"2017 onward" window.
+Same dates (2017 onward), size-neutral top fifth vs average:
+
+| | 3 months | 1 month |
+|---|---|---|
+| v3 | +2.87% (t 5.9) | +0.72% (t 5.4) |
+| v5 = v3 + NSE data | +2.59% (t 5.2) | +0.63% (t 4.8) |
+
+v5 is slightly worse in every window. Each feature on its own, since 2017
+(rank IC with the excess return, t corrected for overlapping horizons):
+
+| Feature | IC, 1 month | IC, 3 months |
+|---|---|---|
+| deliv_pct_20 | +0.030 (t 1.9) | +0.041 (t 1.5) |
+| deliv_z_60 | +0.008 (t 0.9) | +0.005 (t 0.4) |
+| deliv_trend | +0.010 (t 1.1) | +0.007 (t 0.5) |
+| oi_chg_5 | +0.008 (t 0.9) | +0.008 (t 0.5) |
+| oi_price_5 | +0.003 (t 0.3) | +0.001 (t 0.1) |
+| basis | +0.007 (t 0.6) | +0.011 (t 0.6) |
+
+None is significant. High delivery % leans the right way, but adds nothing
+that the price and volume features do not already carry. The collector and
+features stay in the code (`nse-collect`, `nsedata.py`) for re-testing as
+more history accumulates.
 
 ## What could not be done with free data
 

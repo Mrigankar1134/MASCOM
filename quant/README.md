@@ -74,6 +74,8 @@ python -m quantmodel predict RELIANCE.NS --universe india
 python -m quantmodel picks --universe india
 python -m quantmodel review --universe india          # what it said a month ago vs what happened
 python -m quantmodel audit --universe india           # model audit checklist (docs/AUDIT.md)
+python -m quantmodel upgrade-report                   # five model upgrades, tested one at a time (docs/UPGRADES.md)
+python -m quantmodel plan                             # 3-month basket: size-neutral model, capped inverse-ATR weights
 
 # Intraday (free Yahoo 5-minute bars; see docs/INTRADAY.md)
 python -m quantmodel intraday-collect      # grow the local bar store (run at least monthly)

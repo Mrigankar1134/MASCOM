@@ -156,12 +156,12 @@ def labels(day: pd.Timestamp | None = None) -> pd.DataFrame:
 # --------------------------------------------------------------------------- #
 
 BRIEF_SYSTEM = (
-    "You write a short brief (at most 150 words, plain English, no headings, no advice language) of a portfolio "
-    "rebalance sheet for its owner. Use only facts and numbers present in the JSON; never invent or round "
-    "differently; if something is missing, leave it out. Cover: the status and why, what changes (largest buys "
-    "and sells), anything flagged (filings, tax, guardrails that failed), and when the next rebalance is. Use the "
-    "rupee sign and Indian digit grouping as given.")
-
+    "You write a short brief (at most 120 words, plain English, one paragraph, no headings, no advice or "
+    "recommendations) of a portfolio rebalance sheet for its owner. The JSON holds pre-computed facts with labels. "
+    "Copy every number exactly as written in the JSON, together with its label's meaning (shares are shares, "
+    "order_value is the value of the order); do not compute, add, round or reformat numbers; if a fact is missing, "
+    "leave it out. Cover, in order: the status and why; what the orders do (counts, total values, the largest "
+    "few by name); flags on stocks being traded; failed guardrails; when the next rebalance is.")
 
 _NUM = r"\d[\d,]*(?:\.\d+)?"
 
@@ -182,16 +182,55 @@ def unsupported_numbers(text: str, source: str) -> list[str]:
     return bad
 
 
-def brief(plan: dict) -> str | None:
-    keep = {k: plan.get(k) for k in ("date", "status", "reasons", "rebalance_due", "crash_trim", "next_rebalance",
-                                     "nav", "cash", "regime", "flags", "tax_ideas")}
+def inr(x: float) -> str:
+    """₹ with Indian digit grouping, whole rupees: 1234567 -> ₹12,34,567."""
+    n = int(round(abs(float(x))))
+    t = str(n)
+    if len(t) > 3:
+        head, tail = t[:-3], t[-3:]
+        head = ",".join([head[max(0, i - 2):i] for i in range(len(head), 0, -2)][::-1])
+        t = f"{head},{tail}"
+    return ("-" if x < 0 else "") + "₹" + t
+
+
+def brief_facts(plan: dict) -> dict:
+    """The sheet as labelled, pre-formatted facts, so the model has nothing to compute or misread."""
     orders = [o for o in plan.get("orders", []) if o.get("qty")]
-    keep["orders"] = sorted(orders, key=lambda o: -abs(o.get("qty", 0) * o.get("price", 0)))[:12]
-    keep["guardrails_failed"] = [g for g in plan.get("guardrails", []) if not g.get("pass")]
-    text = chat(BRIEF_SYSTEM, json.dumps(keep, default=str, ensure_ascii=False), max_tokens=400)
+    val = lambda o: abs(o["qty"]) * o["price"]  # noqa: E731
+    name = lambda t: str(t).replace(".NS", "")  # noqa: E731
+    side = {a: sorted([o for o in orders if o["action"] in a], key=val, reverse=True)
+            for a in (("BUY", "ADD"), ("SELL", "TRIM"))}
+    traded = {o["ticker"] for o in orders}
+    reg = plan.get("regime") or {}
+    f = {
+        "sheet_date": plan.get("date"), "status": plan.get("status"), "status_reasons": plan.get("reasons") or [],
+        "rebalance_due_today": bool(plan.get("rebalance_due")), "crash_risk_trim": bool(plan.get("crash_trim")),
+        "account_value": inr(plan.get("nav") or 0), "cash_before_orders": inr(plan.get("cash") or 0),
+        "next_rebalance": plan.get("next_rebalance") or "not scheduled yet",
+        "market": (f"NIFTY {reg['nifty_vs_200d']:+.1%} vs its 200-day average; "
+                   f"{reg['breadth_50d']:.0%} of stocks above their 50-day average"
+                   if {"nifty_vs_200d", "breadth_50d"} <= set(reg) else None),
+        "estimated_trading_costs_total": inr(sum(o.get("est_cost") or 0 for o in orders)),
+        "failed_guardrails": [f"{g['metric']}: {g['value']} (limit {g['limit']})"
+                              for g in plan.get("guardrails", []) if not g.get("pass")],
+        "flags_on_traded_stocks": {name(t): v[:120] for t, v in (plan.get("flags") or {}).items() if t in traded},
+        "tax_ideas": (plan.get("tax_ideas") or [])[:3],
+    }
+    for label, os_ in (("buys", side[("BUY", "ADD")]), ("sells", side[("SELL", "TRIM")])):
+        f[f"number_of_{label}"] = len(os_)
+        f[f"total_{label}_value"] = inr(sum(val(o) for o in os_))
+        f[f"largest_{label}"] = [{"stock": name(o["ticker"]), "action": o["action"], "shares": int(abs(o["qty"])),
+                                  "order_value": inr(val(o))} for o in os_[:5]]
+    return f
+
+
+def brief(plan: dict) -> str | None:
+    facts = brief_facts(plan)
+    src = json.dumps(facts, default=str, ensure_ascii=False)
+    text = chat(BRIEF_SYSTEM, src, max_tokens=400)
     if not text:
         return None
-    bad = unsupported_numbers(text, json.dumps(keep, default=str))
+    bad = unsupported_numbers(text, src)
     if bad:                                    # a number that is not in the sheet: drop the brief
         _log(f"brief dropped: numbers not in the sheet {bad[:5]}")
         return None

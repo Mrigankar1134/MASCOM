@@ -365,6 +365,10 @@ def main(argv: list[str] | None = None) -> None:
     add_fund(sub)
     from .pituniverse import add_commands as add_pit
     add_pit(sub)
+    from .pitpanel import add_commands as add_pitbt
+    from .llm import add_commands as add_llm
+    add_llm(sub)
+    add_pitbt(sub)
     from .webexport import add_commands as add_web
     add_web(sub)
     from .trades import add_commands as add_trades

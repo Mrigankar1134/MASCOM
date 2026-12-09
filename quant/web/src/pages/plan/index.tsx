@@ -3,7 +3,7 @@ import { fmtDate, fmtWeekday } from '@/lib/dates'
 import { hasPlan, type Plan } from '@/data/types'
 import { readyOr, useData } from '@/data/useData'
 import { StatusBanner } from '@/components/domain'
-import { DataBoundary, EmptyState, Page, Reveal, Section, Skeleton } from '@/components/ui'
+import { Card, DataBoundary, EmptyState, Page, Reveal, Section, Skeleton } from '@/components/ui'
 import { ClipboardList, ICON } from '@/components/ui/icons'
 import { GuardrailAudit, OtherFlags, TaxIdeas } from './components/Audit'
 import { AssumedAccountNote, Caveats } from './components/Caveats'
@@ -37,6 +37,19 @@ function Sheet({ plan, rows }: { plan: Plan; rows: BlotterRow[] }) {
           <StatusBanner plan={plan} />
         </Reveal>
         <AssumedAccountNote plan={plan} />
+        {plan.brief ? (
+          <Reveal delay={0.02}>
+            <Card as="aside"
+              aria-label="Plain-English brief"
+              className="max-w-[88ch] text-small text-fg-2"
+            >
+              <p className="mb-1 text-fg-1">
+                Brief (written by a language model from this sheet's numbers; the sheet decides)
+              </p>
+              <p>{plan.brief}</p>
+            </Card>
+          </Reveal>
+        ) : null}
         <Reveal delay={0.04}>
           <SummaryStrip plan={plan} />
         </Reveal>

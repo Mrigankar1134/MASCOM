@@ -454,8 +454,64 @@ traded value but are not in today's 183-stock list:
 * **2025-26:** the gaps are mostly recent listings and risers that the hand-made list lacks
   (Swiggy, Tejas Networks, Hero Motors). The live universe should be built from this ranking too.
 
-The next step is to rebuild the panel from the bhavcopy (prices from NSE's adjusted previous
-close, delisted stocks included until their last day) and re-run v3 and the plan on it.
+## v3 and the plan on the point-in-time universe (`pit-backtest`): the edge does not survive
+
+The panel is rebuilt from the bhavcopy: on each date the 200 stocks with the highest 63-session
+traded value (EQ series, company ISINs), 1,038 companies in all, 148 of which stopped trading
+before the end. Construction details, each checked against Yahoo for the 182 current stocks:
+
+* **Split re-issues.** A split changes the ISIN in India. 429 ISINs that start within three
+  sessions of another with the same symbol are chained into one company (without this, every
+  split looked like a delisting plus a new stock with no history).
+* **Bonuses.** Where NSE's previous close was not adjusted, the day opens at a standard ratio
+  (-50%, -33.3%, -66.7% ...); 650 such days are corrected. Drops of 5-20% are never treated as
+  bonuses (they are circuit limits and real falls).
+* **Delistings.** After the last trade the price is held flat: a holding exits at its last traded
+  price, and a label that crosses the delisting is the return up to that day, never missing.
+* **Sectors.** The hand map for current stocks, else NSE's industry (from filings) mapped to the
+  same 11 sectors, else `Unclassified` (about 20% of members on a typical date).
+* **Price only.** NSE's previous close is not adjusted for dividends, so every point-in-time
+  strategy here is understated by about 1% a year (median gap to Yahoo's total return, 2018-2026:
+  0.9%). NIFTYBEES (Yahoo) includes dividends.
+
+Out-of-sample predictions start in March 2018 (five years of history needed after 2013).
+
+| 3-month selection, out of sample | IC (t) | Top fifth vs average (t) |
+|---|---|---|
+| Point-in-time universe, 2018-2026 | +0.033 (1.8) | +0.70% (1.5) |
+| Point-in-time universe, 2020 onward | +0.012 (0.7) | +0.32% (0.7) |
+| Same predictions, only stocks in today's list | +0.029 (1.5) | +1.11% (2.3) |
+| Today's list, trained from 2013 too (control) | +0.067 (3.3) | +2.97% (5.7) |
+| Today's list, trained from 2006 (the published v3) | +0.069 (3.4) | +2.97% (5.5) |
+
+| Plan, 2018-03 to 2026-12, 0.20% a side | Before tax | After tax | Sharpe | Max drawdown |
+|---|---|---|---|---|
+| The plan, point-in-time universe | +11.9% | +10.7% | 0.64 | -46.0% |
+| Equal-weight 100 most traded, point-in-time | +10.2% | +9.1% | 0.59 | -49.4% |
+| Momentum 30 replica, point-in-time universe | +21.9% | +20.4% | 0.98 | -37.5% |
+| NIFTYBEES | +12.4% | +11.3% | 0.86 | -36.3% |
+| The plan on today's list (same window) | +21.2% | +19.3% | 1.03 | -38.6% |
+
+What this says:
+
+* **Most of v3's edge was survivorship.** The control rules out the shorter history: trained
+  from 2013 on today's list, v3 still shows IC 0.067. Trained on the stocks that really were
+  liquid at the time, the IC falls to 0.033 and to 0.012 (t 0.7) since 2020. Even scored only on
+  today's survivors, the point-in-time model is much weaker: what v3 learned from today's list
+  ("stocks that fell tend to come back") is true of survivors and false of the market.
+* **The plan does not beat NIFTYBEES** on this universe (10.7% vs 11.3% after tax; about even
+  after adding back dividends), and it trails a plain momentum index built the same way by
+  ~10 points a year.
+* **Momentum itself survives.** The Momentum 30 replica earns the same on both universes (21.9%
+  vs 21.0%, after fund costs, before tax), so the factor is real; v3's extra layer is not.
+* The equal-weight 100 most traded earns -5.8% a year of factor alpha (t -2.7) here, against
+  +6.8% on today's list: liquid names that later collapse (Yes Bank, DHFL, Jet Airways, Reliance
+  Capital) are exactly what today's list leaves out.
+
+Consequences, applied: the rebalance sheet stays available as a research tool, but the guide and
+website now present a low-cost NIFTY 200 Momentum 30 fund as the default, with the plan's numbers
+shown next to the point-in-time result. Any future model must be developed and judged on this
+panel (`python -m quantmodel pit-backtest`), not on today's list.
 
 ## Institutional block-sale overhang: tested, flag only
 

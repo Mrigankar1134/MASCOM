@@ -405,7 +405,8 @@ def backtest(variant: str = "v3", key: str = "3m", sensitivity: bool = True) -> 
 # Benchmarks a real investor could hold instead, after costs and tax
 # --------------------------------------------------------------------------- #
 
-def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, cost: float = 0.001) -> pd.Series:
+def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, cost: float = 0.001,
+                       eligible: pd.DataFrame | None = None) -> pd.Series:
     """Daily returns of an approximation of the NIFTY 200 Momentum 30 index, built on the same
     universe: at the end of June and December, 6- and 12-month returns divided by 1-year
     volatility, z-scored and averaged; the top 30 held with weights tilted by score x traded
@@ -424,6 +425,9 @@ def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, c
     for k, d in enumerate(ends):
         z = lambda x: (x - x.mean()) / x.std()  # noqa: E731
         a, b = (r6.loc[d] / vol.loc[d]).dropna(), (r12.loc[d] / vol.loc[d]).dropna()
+        if eligible is not None:                  # a point-in-time universe: only its members on date d
+            ok = eligible.loc[d].reindex(a.index.union(b.index)).fillna(False).astype(bool)
+            a, b = a[ok.reindex(a.index).to_numpy()], b[ok.reindex(b.index).to_numpy()]
         sc = z(pd.concat([z(a), z(b)], axis=1).mean(axis=1).dropna())
         top = sc.sort_values(ascending=False).head(n)
         norm = top.where(top >= 0, 0).add(1).where(top >= 0, 1 / (1 - top))

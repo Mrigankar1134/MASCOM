@@ -98,7 +98,7 @@ export const HONESTY_COPY: Record<HonestyKind, string> = {
   'not-advice': 'Research output, not investment advice. The system never places orders.',
   backtest: 'Backtest, not a promise. Out of sample, after costs of 0.20% a side.',
   survivorship:
-    "The stock list is today's, so every backtest except NIFTYBEES and the real ETF is flattered by survivorship: about 7% a year.",
+    "The stock list is today's, so every backtest except NIFTYBEES and the real ETF is flattered by survivorship: about 9% a year (measured on NSE's point-in-time universe).",
   momentum:
     'After the India market, size, value and momentum factors the remaining alpha is +1.6% a year (t 0.7): not significant. Most of the edge is momentum exposure.',
   intraday: 'The intraday signal is real but smaller than trading costs. It is tracked, not traded.',

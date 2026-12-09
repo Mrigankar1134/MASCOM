@@ -362,6 +362,12 @@ def cmd_report(args) -> None:
     print(f"# Material filings for the {day.date()} session: {len(today)}\n")
     for r in today.sort_values(["event_class", "ticker"]).itertuples():
         print(f"- {r.ticker.replace('.NS', '')} [{r.event_class}, {r.severity}] {r.summary[:140]}")
+    from . import llm
+    lab = llm.classify_ambiguous(day)            # optional; fail-open; logged, not a gate
+    if len(lab):
+        print("\nLanguage-model reading of ambiguous filings (a second opinion; the rules decide):")
+        for r in lab.itertuples():
+            print(f"- {r.ticker.replace('.NS', '')}: rules {r.rule_class} -> model {r.llm_class}: {r.reason}")
     f = features(day)
     if len(f):
         OUT.mkdir(parents=True, exist_ok=True)

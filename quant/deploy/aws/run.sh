@@ -14,6 +14,16 @@ export OMP_NUM_THREADS=2
 UT=$(aws ssm get-parameter --with-decryption --name /quantmodel/upstox/ACCESS_TOKEN \
      --query Parameter.Value --output text 2>/dev/null) && [ -n "$UT" ] && export UPSTOX_ACCESS_TOKEN="$UT"
 unset UT
+# Optional language-model key (fail-open helpers): only for the jobs that use it, never written to disk.
+case "$JOB" in
+  news-report|plan|sync-trades|llm-check)
+    for k in API_KEY PROVIDER MODEL NOTE_PASSWORD; do
+      v=$(aws ssm get-parameter --with-decryption --name "/quantmodel/llm/$k" --query Parameter.Value --output text 2>/dev/null) \
+        && [ -n "$v" ] && [ "$v" != "None" ] && case $k in API_KEY) export QUANTMODEL_LLM_KEY="$v";;
+                                       PROVIDER) export QUANTMODEL_LLM_PROVIDER="$v";; MODEL) export QUANTMODEL_LLM_MODEL="$v";;
+                                       NOTE_PASSWORD) export QUANTMODEL_NOTE_PASSWORD="$v";; esac
+    done; unset v ;;
+esac
 # Outputs (reports, ledgers, model files) live on the data disk, not in the repo checkout.
 mkdir -p "$QUANTMODEL_DATA/output"
 [ -L output ] || { rm -rf output; ln -s "$QUANTMODEL_DATA/output" output; }
@@ -47,7 +57,7 @@ case "$JOB" in
   web)           QUANTMODEL_WEB_DATA=/var/www/quantmodel/data run web-export --daily ;;   # the site's daily data
   sync-trades)                                       # tradebooks you upload to s3://<bucket>/trades/
     inbox="$QUANTMODEL_DATA/trades"; mkdir -p "$inbox"; touch "$inbox/processed.txt"
-    for key in $(aws s3 ls "s3://${QUANTMODEL_S3_BUCKET}/trades/" | awk '{print $4}' | grep -i '\.csv$' | sort); do
+    for key in $(aws s3 ls "s3://${QUANTMODEL_S3_BUCKET}/trades/" | awk '{print $4}' | grep -iE '\.(csv|pdf|txt)$' | sort); do
       grep -qxF "$key" "$inbox/processed.txt" && continue
       aws s3 cp --only-show-errors "s3://${QUANTMODEL_S3_BUCKET}/trades/$key" "$inbox/$key" >> "$LOG" 2>&1 && \
         run sync-trades "$inbox/$key" && echo "$key" >> "$inbox/processed.txt"
@@ -63,6 +73,7 @@ case "$JOB" in
     rm -rf "$tmp" ;;                     # the rebalance sheet (uses output/upgrades/holdings.json)
   news)          run news-collect ;;
   news-report)   run news-report ;;
+  llm-check)     run llm-check ;;
   review)        run review --universe india ;;
   forecast-test) run forecast-test --universe india ;;
   audit)         run audit --universe india ;;

@@ -48,6 +48,7 @@ export interface Plan {
   risk_contribution: Record<string, number>;      // ticker.NS → share of portfolio risk (sums to 1)
   flags: Record<string, string>;                  // ticker.NS → "CLASS: summary…" (also non-plan tickers)
   sector_weights: Record<string, number>;         // sector → weight of NAV, sorted desc
+  brief?: string;                                 // optional language-model summary (only numbers from the sheet)
   source: string;
 }
 export type PlanFile = Plan | { generated_at: Stamp; sector_weights: Record<string, number>; source: string };

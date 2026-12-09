@@ -163,13 +163,14 @@ def fig_overview():
     arrow(d, [(main_w / 2, h - 116), (main_w / 2, h - 136)])
     box(d, 0, h - 180, main_w, 44, "Feature engine",
         "34 daily features in 6 groups (momentum, reversal, volatility, liquidity, today's bar, market backdrop), "
-        "ranked across stocks each day; size and beta removed for the 3-month engine; 15 intraday features",
+        "ranked across stocks each day; size and beta removed for the 3-month engine; 13 intraday features "
+        "(sector-relative moves, VWAP x volume conviction)",
         C_FEAT)
     note(d, 0, h - 194, "2  MODELS", bold=True, color=C_MODEL[1])
     mw = (main_w - 2 * 8) / 3
     models = [("Daily horizon models", "next session, 1 day, 1 week, 1 month, 3 months, 1 year: trees, Ridge, blend"),
               ("3-month engine (v3)", "Ridge on a sector-neutral, volatility-scaled target; size-neutral features"),
-              ("Intraday tracker", "every 30 minutes: chance each stock beats NIFTY in the next hour and by the close")]
+              ("Intraday tracker", "every 30 minutes, vs its sector and NIFTY: beat NIFTY in the next hour and by the close")]
     for i, (t, s) in enumerate(models):
         x = i * (mw + 8)
         arrow(d, [(x + mw / 2, h - 180), (x + mw / 2, h - 202)])
@@ -192,7 +193,7 @@ def fig_overview():
     # infrastructure strip
     box(d, 0, 0, w, 50, "Runs on AWS (Mumbai): one small EC2 server",
         "cron schedule in IST  ·  code delivered from GitHub via S3  ·  broker credentials in SSM Parameter Store "
-        "(encrypted)  ·  nightly backup to S3  ·  no inbound ports  ·  never places orders", C_INFRA)
+        "(encrypted)  ·  nightly backup to S3  ·  only HTTPS open (password, fail2ban)  ·  never places orders", C_INFRA)
     arrow(d, [(w / 2, 50), (w / 2, 70)], color=C_INFRA[1])
     return d
 
@@ -547,6 +548,9 @@ def build():
         ["Market", "NSE India. 74 large caps for the daily horizons; 183 liquid stocks for the 3-month engine and "
                    "the intraday tracker."],
         ["Data", "Free: Yahoo Finance, Upstox and Fyers (5-minute bars), NSE archives, IIM Ahmedabad factors."],
+        ["Headline result", "On NSE's point-in-time universe (delisted stocks included), the 3-month plan made "
+                            "10.7% a year after tax in 2018-2026, below NIFTYBEES (11.3%) and far below a Momentum "
+                            "30 replica (20.4%). Its 19-20% on today's stock list was mostly survivorship."],
         ["Where it runs", "One small AWS EC2 server in Mumbai, on a cron schedule in Indian time."],
         ["Code", "GitHub Mrigankar1134/MASCOM, folder quant/ (Python package quantmodel)."],
     ], [32 * mm, cw - 32 * mm], header=False))
@@ -649,15 +653,25 @@ def build():
                "change; price-OI build-up; futures basis): slightly worse than without them.",
                "<b>12 formulaic price-volume alphas</b> (Kakushadze, '101 Formulaic Alphas'): a small, consistent "
                "gain at 1 month, within noise at 3 months. On watch, not adopted.",
+               "<b>Stock-specific macro tailwinds (v10)</b>: each stock's sensitivity to copper, Brent, gold, "
+               "USD/INR and the US 10-year yield times the commodity's recent move. Feature IC 0.00-0.01; "
+               "size-neutral spread +2.18% vs +2.20% a quarter. Rejected.",
+               "<b>Quality-value score</b> from NSE's own filings (earnings yield, margin change, profit growth, "
+               "promoter change, ROE, cash backing as CFO / PAT; ranked within sector): IC +0.009 (t 0.6) alone; "
+               "blended 25% it lowered the 3-month spread (+2.86% vs +3.04%). Rejected.",
+               "<b>63-day + 126-day target blend</b>: +2.27% vs +2.20% a quarter in selection, but the after-tax "
+               "plan fell to 19.8% from 20.0%. Rejected.",
            ]),
            P("Intraday tracker features", "h2"),
-           P("At each snapshot the tracker uses 15 features:"),
+           P("At each snapshot the tracker uses 13 features (the sector-relative set, adopted December 2026):"),
            *bullets([
                "for each stock: the return since the open; the last 30 and 5 minutes; the overnight gap; the "
                "previous day's return; the 5-session return; the day's range and the position within it; the "
                "distance from VWAP; relative volume;",
-               "for the market: NIFTY's return since the open, its last 30 minutes and its gap;",
-               "the time of day and the weekday.",
+               "against its own sector: the return since the open and over the last 30 minutes, each minus the "
+               "sector's equal-weight move (these replaced NIFTY's own moves, the time of day and the weekday);",
+               "conviction: (close - VWAP) / 14-day ATR x log relative volume.",
+               "Each prediction is also tagged when the company filed with NSE that day (a flag, not an input).",
            ])]
     st.append(PageBreak())
 
@@ -669,7 +683,7 @@ def build():
            table([
                ["Horizon", "Label", "Training refit", "Notes"],
                ["Intraday (tracker)", "Beat NIFTY in the next 60 minutes, and by the close", "Each morning, last "
-                "120 sessions", "Snapshots every 30 minutes, 09:45-14:45"],
+                "500 sessions (half-life 120)", "Snapshots every 30 minutes, 09:45-14:45"],
                ["Next session", "Open-to-close of the next day vs NIFTY", "Monthly", "Uses the NIFTY index "
                 "for opens (NIFTYBEES opens had errors)"],
                ["1 day", "Close-to-close, next day", "Monthly", ""],
@@ -763,7 +777,8 @@ def build():
            figure(fig_plan(), "Figure 4. How the 3-month plan turns scores into weights. The optimiser trades off "
                   "expected return, risk relative to an equal-weight basket, and the cost of changing last time's "
                   "holdings."),
-           P("Backtest 2013-2026, apples to apples:"),
+           P("Backtest 2013-2026 on today's stock list, apples to apples (section 11 shows the same plan on NSE's "
+             "point-in-time universe, where most of this edge disappears):"),
            *bullets([
                "every strategy pays 0.20% a side and Indian capital-gains tax by financial year (short-term 15%, "
                "then 20% from July 2024; long-term 10% from April 2018, then 12.5%), and is sold at the end so "
@@ -783,8 +798,9 @@ def build():
            P("The plan beats an equal-weight basket by about 3.6 points a year after tax, but a simple momentum index "
              "fund built the same way did better over the full period. The real Momentum 30 ETF (since September "
              "2022) made 10.3% after tax, against 19.7% for the plan; that window is short and the plan's figure "
-             "carries survivorship. All rows except the ETF and NIFTYBEES are flattered by about 7% a year "
-             "(section 11).", "small"),
+             "carries survivorship. On NSE's point-in-time universe (delisted stocks included, 2018-2026) the plan "
+             "made 10.7% a year after tax, not 19.3%, below NIFTYBEES (11.3%); a Momentum 30 replica still made "
+             "20.4% (section 11).", "small"),
            P("Account size", "h2"),
            P("With whole shares, a ₹15.93 depository charge per stock sold, and only stocks priced under 5% of the "
              "account: ₹1 lakh loses about 1.2 points a year after tax, ₹3 lakh about 0.4, ₹10 lakh almost nothing. "
@@ -886,10 +902,12 @@ def build():
                "<b>Corporate actions.</b> Broker bars are not adjusted for splits, bonuses or demergers. Each "
                "session's last bar is compared with Yahoo's adjusted close, and wherever that ratio steps by more "
                "than 4%, the earlier bars are rescaled.",
-               "<b>Plan timing.</b> Each snapshot checks the sheet's pending buys. A stock that opened more than "
+               "<b>Plan timing.</b> Each snapshot checks the sheet's pending orders. A stock that opened more than "
                "1.5 ATR up gets a capped limit at the previous close + 0.5 ATR (it fills only if the gap fades). A "
                "stock that rallied intraday to more than 1.5 ATR above VWAP with an intraday rank of 5 or lower is "
-               "marked 'wait for the afternoon'; with a strong rank, 'buy half now, half later'.",
+               "marked 'wait for the afternoon'; with a strong rank, 'buy half now, half later'. Pending sells and trims "
+               "get the mirror rule: a weak intraday rank or a pop of more than 1 ATR above VWAP says 'sell this "
+               "morning'; a strong rank says 'sell in the afternoon (13:46-14:46)'.",
                "<b>Completed bars only.</b> A 09:46 run drops the half-formed 09:45 bar before it reaches features, "
                "labels or the bar store.",
                "<b>Filings.</b> Each snapshot row records whether the stock has a fresh material filing, so "
@@ -927,7 +945,7 @@ def build():
                ["Deflated Sharpe ratio (46 to 200 trials)", "60-74% (model), 55-70% (plan)",
                 "Positive, but short of the 95% bar once the number of things tried is counted."],
            ], [52 * mm, 34 * mm, cw - 86 * mm]),
-           Spacer(1, 8),
+           CondPageBreak(95 * mm),
            P("Round 3: closing the gaps", "h2"),
            table([
                ["Addition", "Test", "Result", "Status"],
@@ -943,7 +961,7 @@ def build():
                 "Alone IC +0.009 (t 0.6); blend +2.86% vs +3.04% (3m); no help in crashes; no sector tilt",
                 "Rejected"],
                ["Point-in-time universe (bhavcopy since 2013)", "Today's list vs each year's top 100",
-                "18-43% of each year's top 100 missing from today's list", "Rebuild the panel next"],
+                "18-43% of each year's top 100 missing from today's list", "Re-run below"],
                ["Intraday sector-relative + VWAP × volume features", "Tracker walk-forward, 250 sessions",
                 "IC +0.048 (t 9.0) vs +0.041 (t 6.9); top-bottom t 5.9 vs 4.8", "Adopted (still below the cost floor)"],
                ["63-day + 126-day target blend", "Selection and the after-tax plan",
@@ -951,12 +969,44 @@ def build():
                ["Immediate crash-risk trim", "The plan as run, 2013-2026", "19.3% vs 20.0% after tax; deeper "
                 "drawdown", "Rejected"],
            ], [52 * mm, 34 * mm, 50 * mm, cw - 136 * mm]),
+           CondPageBreak(120 * mm),
+           P("Round 4: the point-in-time re-run", "h2"),
+           P("v3 and the plan were re-run on NSE's own daily bhavcopy: on each date the 200 stocks with the highest "
+             "traded value, 1,038 companies in all, 148 of which later stopped trading. Split re-issues (a split "
+             "changes the ISIN) are chained into one company, bonus days NSE did not adjust are corrected, a "
+             "delisted stock exits at its last traded price, and sectors come from NSE's industry codes (else "
+             "'Unclassified'). Prices are checked against Yahoo for the current stocks; they are price-only, which "
+             "understates every point-in-time row by about 1% a year."),
+           table([
+               ["3-month selection, out of sample (2018-2026)", "IC (t)", "Top fifth vs average (t)"],
+               ["Point-in-time universe", "+0.033 (1.8)", "+0.70% (1.5)"],
+               ["Point-in-time universe, 2020 onward", "+0.012 (0.7)", "+0.32% (0.7)"],
+               ["Same predictions, only stocks in today's list", "+0.029 (1.5)", "+1.11% (2.3)"],
+               ["Control: today's list, also trained only from 2013", "+0.067 (3.3)", "+2.97% (5.7)"],
+               ["Published v3 (today's list, trained from 2006)", "+0.069 (3.4)", "+2.97% (5.5)"],
+           ], [92 * mm, 30 * mm, cw - 122 * mm]),
            Spacer(1, 6),
-           P("What this adds up to: the 3-month engine is a disciplined momentum-plus tilt within liquid Indian "
-             "stocks. Built into the tax-aware plan, it has beaten an equal-weight liquid basket by about 3.6 points "
-             "a year after tax, in a backtest still flattered by survivorship, but not a momentum index fund built "
-             "the same way. Until the live scorecard shows otherwise, a low-cost NIFTY 200 Momentum 30 fund is the "
-             "sensible default for a momentum sleeve.")]
+           table([
+               ["2018-03 to 2026-12, 0.20% a side", "Before tax", "After tax", "Sharpe", "Max drawdown"],
+               ["The plan, point-in-time universe", "11.9%", "10.7%", "0.64", "−46.0%"],
+               ["Equal-weight 100 most traded, point-in-time", "10.2%", "9.1%", "0.59", "−49.4%"],
+               ["Momentum 30 replica, point-in-time universe", "21.9%", "20.4%", "0.98", "−37.5%"],
+               ["NIFTYBEES", "12.4%", "11.3%", "0.86", "−36.3%"],
+               ["The plan on today's list, same window", "21.2%", "19.3%", "1.03", "−38.6%"],
+           ], [80 * mm, 22 * mm, 22 * mm, 18 * mm, cw - 142 * mm]),
+           Spacer(1, 6),
+           P("What this adds up to: most of the 3-month engine's edge was survivorship. The control rules out "
+             "the shorter history; trained on the stocks that really were liquid at the time, v3's signal is weak "
+             "and, since 2020, indistinguishable from zero. What it learned from today's list ('stocks that fell "
+             "tend to come back') is true of survivors, not of the market. The momentum factor itself survives: a "
+             "Momentum 30 replica earns the same on both universes. So a low-cost NIFTY 200 Momentum 30 fund is "
+             "the default; the plan stays a research tool, and any new model is developed and judged on the "
+             "point-in-time panel (pit-backtest)."),
+           P("Also in round 4: sell and trim timing in the tracker; a liquidity-scaled market-impact term in the "
+             "optimiser (tested: no effect below ₹5 crore, slightly worse at ₹50 crore, so off); sync-trades for "
+             "broker tradebooks; and optional, fail-open language-model helpers (a second opinion on ambiguous "
+             "filings, a plain-English brief of the sheet, a contract-note reader) that never touch the model's "
+             "numbers.", "small")]
     st.append(PageBreak())
 
     # 12 infra
@@ -975,6 +1025,8 @@ def build():
                ["20:05", "news-report", "Material filings; forward-logged news features"],
                ["20:15", "plan", "The rebalance sheet (after NSE publishes the bhavcopy)"],
                ["20:40 daily", "web", "Refreshes the website's plan, universe, filings and tracker data"],
+               ["16:00-23:30, every 30 min", "sync-trades", "Applies any new tradebook dropped in the S3 trades/ "
+                "folder to holdings.json, then refreshes the website"],
                ["Saturday 10:00", "review", "Look-back: what each horizon said a month ago vs what happened"],
                ["First Saturday", "forecast-test, intraday-test, audit", "Full re-tests of every horizon"],
                ["Sunday 09:00", "update", "Pulls the latest code bundle from S3"],
@@ -1026,6 +1078,12 @@ def build():
                "Hosted on the same EC2 server: nginx with a Let's Encrypt certificate (renews itself), a password, "
                "rate limiting, security headers and compression. Ports 80 and 443 are open for it; plain HTTP "
                "redirects to HTTPS.",
+               "fail2ban bans an address for an hour after 5 failed passwords or repeated rate-limit hits "
+               "(jails nginx-http-auth, nginx-limit-req; sshd too). The address and the login name are kept in "
+               "SSM, not in the code or this guide.",
+               "Optional next layer: put the site behind Cloudflare (needs your own domain instead of the free "
+               "wildcard-DNS name used now). Its proxy hides the server's address, and Cloudflare Access can replace the "
+               "password with a one-time e-mail code. Then allow ports 80/443 only from Cloudflare's ranges.",
            ]),
            PageBreak(),
            P("What it looks like", "h2"),
@@ -1073,6 +1131,8 @@ def build():
                ["web-export [--daily]", "Writes the website's data files (all seven, or only the daily ones)"],
                ["plan [--capital N] [--force]", "The rebalance sheet: status, orders against holdings.json, "
                 "rationale, guardrails, scorecard"],
+               ["sync-trades FILE [--cash N]", "Broker tradebook or contract-note CSV into holdings.json: FIFO lots, "
+                "realised short/long-term gains, charges, cash; skips trades already applied"],
                ["construct-backtest / construct-finetune", "Portfolio construction with costs and tax; after-tax "
                 "comparison with index funds, tax-aware and crash-guard variants, account sizes"],
                ["news-collect / news-report", "NSE filings into the ledger; today's material events"],
@@ -1080,6 +1140,8 @@ def build():
                ["deals-collect / deals-study", "Bulk and block deals; overhang event study"],
                ["fund-collect / fund-test", "Quarterly results and shareholding from NSE; quality-value test"],
                ["pit-collect / pit-universe", "Daily bhavcopy archive; point-in-time top-N and the survivorship gap"],
+               ["pit-backtest [--top 200]", "v3 and the plan on the point-in-time bhavcopy universe (delisted "
+                "stocks included)"],
                ["horizon-blend", "63-day vs 126-day targets, as selection and as the after-tax plan"],
                ["robustness", "Factor alpha, probability of backtest overfitting, deflated Sharpe"],
                ["intraday-collect --source upstox", "Grows the 5-minute bar store"],
@@ -1099,22 +1161,20 @@ def build():
     # 15 limits
     st += [P("15. Limits, and how to read the results", "h1"),
            *bullets([
-               "<b>Survivorship.</b> Free data gives today's stocks, not the stocks that existed then. Delisted and "
-               "dropped companies are missing, which flatters any backtest by about 7% a year. Liquidity filters "
-               "at each date reduce this but cannot remove it.",
+               "<b>Survivorship.</b> Backtests on today's stock list leave out the companies that faded or were "
+               "delisted. Measured on NSE's point-in-time universe, that flattered the plan by about 9 points a "
+               "year after tax (10.7% vs 19.3%, 2018-2026). Only the point-in-time results should be used.",
                "<b>Quality did not help.</b> A point-in-time quality-value score from NSE's own filings (with ROE "
                "and cash backing from 2019) showed no signal and no crash protection; it is kept for re-testing "
                "as history grows.",
                "<b>Costs and size.</b> The plan holds 30-40 stocks. With ₹10,000, most cannot be bought in whole "
                "shares, and per-stock depository charges would take 5-6%. From about ₹3 lakh it works almost as "
                "well as with unlimited money.",
-               "<b>Next: the point-in-time universe.</b> NSE's bhavcopy since 2013 is downloaded (equities only, "
-               "keyed on ISIN, delisted stocks included). 18-43% of each year's top 100 is missing from today's "
-               "list. Re-running v3 and the plan on that universe is the next step and will show how much of "
-               "the backtest edge survives.",
-               "<b>The benchmark to beat is a momentum index fund.</b> After tax, the plan has not clearly beaten "
-               "one. Price-only research is frozen at v3; the next real improvements need point-in-time index "
-               "membership and quality fundamentals, and the news features' forward record.",
+               "<b>The benchmark to beat is a momentum index fund.</b> On the point-in-time universe the plan "
+               "does not beat NIFTYBEES and trails a Momentum 30 replica by about 10 points a year. A new model "
+               "earns a place only by beating that replica on the point-in-time panel, after tax.",
+               "<b>Point-in-time data still has gaps.</b> It starts in 2013, so out-of-sample results start in "
+               "2018; it is price-only (no dividends); and about a fifth of members have no sector.",
                "<b>Probabilities are modest by design.</b> 55% means a small, real tilt, not a near-certainty. "
                "Losing days and months are normal even when the edge is real.",
                "<b>Live record first.</b> Backtests set expectations; the live tracker and the weekly review show "

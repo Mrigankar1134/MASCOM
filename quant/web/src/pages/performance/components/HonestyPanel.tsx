@@ -24,7 +24,7 @@ function Point({ label, figure, children }: { label: string; figure: ReactNode; 
 export function HonestyPanel({ perf }: { perf: Performance }) {
   const method = perf.notes[0] ?? HONESTY_COPY.backtest
   const survivorship = perf.notes[1] ?? HONESTY_COPY.survivorship
-  // "about 7% a year": quoted from the note, never typed in here.
+  // "about 9% a year": quoted from the note, never typed in here.
   const rate = /about\s+(\d+(?:\.\d+)?)\s*%\s+a\s+year/i.exec(survivorship)?.[1]
 
   const plan = summaryOf(perf, 'plan')

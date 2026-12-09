@@ -162,7 +162,9 @@ def export_performance(fast: bool = False) -> None:
         "notes": ["Out-of-sample backtest. Costs 0.20% a side; Indian capital-gains tax by financial year, and "
                   "everything sold at the end. Funds pay long-term tax at the end and an expense ratio.",
                   "The stock list is today's, so every row except NIFTYBEES and the real ETF is flattered by "
-                  "survivorship (about 7% a year measured against survivorship-free factors)."],
+                  "survivorship: about 9% a year. On NSE's point-in-time universe (delisted stocks included, "
+                  "2018-2026) the plan made 10.7% a year after tax, not 19.3%, below NIFTYBEES (11.3%), while a "
+                  "Momentum 30 replica still made 20.4%."],
         "summary": summary,
         "growth": {"dates": [str(d.date()) for d in weekly.index], **{k: weekly[k].round(4).tolist() for k in weekly}},
         "drawdown": {"dates": [str(d.date()) for d in dd.index], **{k: dd[k].round(4).tolist() for k in dd}},
@@ -215,7 +217,10 @@ def export_research() -> None:
     robustness = [
         {"check": "Alpha after India market, size, value and momentum factors (IIM Ahmedabad)", "value": "+1.6% a year, t 0.7", "verdict": "Not significant: mostly momentum exposure"},
         {"check": "Active Sharpe vs plain 12-1 momentum on the same stocks", "value": "0.63 vs 0.33", "verdict": "A better momentum strategy"},
-        {"check": "Survivorship lift in today's list", "value": "+6.8% a year (t 4.5)", "verdict": "Every backtest on today's list is flattered"},
+        {"check": "Survivorship lift in today's list", "value": "+6.8% a year (t 4.5); -5.8% on the point-in-time list", "verdict": "Every backtest on today's list is flattered"},
+        {"check": "v3 on NSE's point-in-time universe (top 200 by traded value, delisted included), 2018-2026", "value": "IC 0.033 (t 1.8); 0.012 (t 0.7) since 2020", "verdict": "The 3-month edge was mostly survivorship"},
+        {"check": "Control: v3 on today's list, also trained from 2013", "value": "IC 0.067 (t 3.3)", "verdict": "Not the shorter history"},
+        {"check": "The plan on the point-in-time universe, after tax", "value": "10.7% vs NIFTYBEES 11.3%, Momentum 30 replica 20.4%", "verdict": "Does not beat an index fund"},
         {"check": "Probability of backtest overfitting: model variants", "value": "62%", "verdict": "Picking variants by backtest is chance"},
         {"check": "Probability of backtest overfitting: constructions", "value": "26%", "verdict": "Some information"},
         {"check": "Deflated Sharpe (46-200 trials)", "value": "55-74%", "verdict": "Short of the 95% bar"},

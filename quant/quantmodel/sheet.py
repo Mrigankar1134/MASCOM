@@ -228,6 +228,17 @@ def build_sheet(capital: float | None = None, force: bool = False, variant: str 
     # News and exclusions
     w_prev = {t: TL.qty(p) * float(px.get(t, 0)) / nav for t, p in positions.items()} if nav > 0 else {}
     caps, mult, flags = news.guardrails(set(eligible) | set(positions), w_prev, day)
+    try:                                       # language-model second opinion on ambiguous filings: a flag only
+        from .llm import labels as llm_labels
+        lab = llm_labels()
+        lab = lab[(pd.to_datetime(lab["session"]) > day - pd.Timedelta(days=14))
+                  & lab["llm_class"].isin(["HARD_VETO", "CATALYST_NEG"])
+                  & lab["ticker"].isin(set(eligible) | set(positions))]
+        for r in lab.itertuples():
+            flags[r.ticker] = (flags.get(r.ticker, "") + f" filing read as {r.llm_class} by the language model "
+                               f"({r.session}; review)").strip()
+    except Exception:                          # noqa: BLE001
+        pass
     try:                                         # institutional block-sale overhang: no adding for 15 sessions
         from .deals import live_caps
         from .fundamentals_pit import raw_shares_panel, split_factor_panel
@@ -363,6 +374,11 @@ def build_sheet(capital: float | None = None, force: bool = False, variant: str 
              "guardrails": [{"metric": a, "value": b, "limit": cc, "pass": bool(d)} for a, b, cc, d in guard],
              "drivers": drivers, "risk_contribution": rc.to_dict() if len(rc) else {}, "flags": flags}
     md = _markdown(stamp, blot, drivers, rc, guard, _scorecard(nav if have_h else None, day, data, bench, have_h))
+    from .llm import brief
+    text = brief(stamp)                        # optional plain-English summary; dropped if it adds any number
+    if text:
+        stamp["brief"] = text
+        md = md.replace("\n", "\n\n> " + text.replace("\n", " ") + "\n", 1) if "\n" in md else md
     UP_OUT.mkdir(parents=True, exist_ok=True)
     (UP_OUT / "plan_latest.md").write_text(md)
     (UP_OUT / "plan_latest.json").write_text(json.dumps(stamp, indent=1, default=str))

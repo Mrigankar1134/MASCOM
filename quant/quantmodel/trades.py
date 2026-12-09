@@ -147,13 +147,34 @@ def apply(h: dict, trades: pd.DataFrame, brokerage: float = 0.0) -> tuple[dict, 
     return h, log
 
 
+def _read_any(path: str | Path) -> pd.DataFrame:
+    """A tradebook CSV, else (PDF, text, or a CSV whose columns are not recognised) a contract note read by
+    the optional language model and checked against the note's own text."""
+    p = Path(path)
+    if p.suffix.lower() == ".csv":
+        try:
+            return read_tradebook(p)
+        except SystemExit as e:
+            err = str(e)
+    else:
+        err = f"{p.name} is not a CSV tradebook"
+    from .llm import config, parse_contract_note
+    if config() is None:
+        raise SystemExit(err + " (no language-model key for contract notes)")
+    t = parse_contract_note(p)
+    if t.empty:
+        raise SystemExit(err + "; the contract-note reader found no trades that passed its checks")
+    _log(f"{p.name}: {len(t)} trades read from the contract note by the language model")
+    return t
+
+
 def sync(path: str | Path, cash: float | None = None, brokerage: float = 0.0) -> list[str]:
     h = json.loads(HOLDINGS.read_text()) if HOLDINGS.exists() else {}
     if cash is not None:
         h["cash"] = float(cash)
     elif "cash" not in h:
         h["cash"] = 0.0
-    trades = read_tradebook(path)
+    trades = _read_any(path)
     h, log = apply(h, trades, brokerage)
     HOLDINGS.parent.mkdir(parents=True, exist_ok=True)
     tmp = HOLDINGS.with_suffix(".tmp")

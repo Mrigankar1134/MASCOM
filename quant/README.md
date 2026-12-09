@@ -164,3 +164,34 @@ kept out of this public repository: read them in AWS CloudShell with
 Its data refreshes every evening at 20:40 IST (`quantmodel-run web`). To ship a new build:
 `cd web && npm run build`, upload `tar czf web.tar.gz -C dist .` to `s3://<bucket>/code/web.tar.gz`,
 then run `quantmodel-run web-deploy`.
+
+## Point-in-time check (read this first)
+
+`python -m quantmodel pit-backtest` re-runs the 3-month engine and the plan on NSE's daily
+bhavcopy (the 200 most traded stocks on each date, delisted companies included, split re-issues
+chained, unadjusted bonus days corrected). From 2018 to 2026 the plan made 10.7% a year after tax
+there, against 19.3% on today's stock list, 11.3% for NIFTYBEES and 20.4% for a Momentum 30
+replica: most of the backtest edge was survivorship. Details in `docs/ROBUSTNESS.md`.
+
+## Trades and holdings
+
+Upload a broker tradebook CSV (or a contract note, if a language-model key is set) to
+`s3://<bucket>/trades/`. Every 30 minutes from 16:00 to 23:30 IST, `quantmodel-run sync-trades`
+applies new files to `output/upgrades/holdings.json` (FIFO lots, realised short- and long-term
+gains, charges, cash; trades already applied are skipped) and refreshes the website. Locally:
+`python -m quantmodel sync-trades tradebook.csv [--cash N]`.
+
+## Optional language-model helpers
+
+Off unless a key is saved. Each is fail-open (no key, an error or a bad answer leaves the rules'
+result) and none touches the model's numbers, the optimiser or the intraday snapshots:
+a second opinion on ambiguous filings at 20:05 (logged; the rules still decide), a plain-English
+brief of the rebalance sheet (dropped if it contains a number not in the sheet), and a
+contract-note reader for `sync-trades` (every price it extracts must appear in the note).
+Save the key in AWS CloudShell, never in chat or the repository:
+
+    read -rsp "LLM API key: " K && aws ssm put-parameter --name /quantmodel/llm/API_KEY --type SecureString --value "$K" --overwrite --region ap-south-1; unset K
+
+Optional: `/quantmodel/llm/PROVIDER` (`openrouter`, the default, or `gemini`), `/quantmodel/llm/MODEL`
+(else the provider's Flash-Lite model), `/quantmodel/llm/NOTE_PASSWORD` (contract-note PDF password).
+Test with `quantmodel-run llm-check`.

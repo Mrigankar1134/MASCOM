@@ -156,12 +156,13 @@ def labels(day: pd.Timestamp | None = None) -> pd.DataFrame:
 # --------------------------------------------------------------------------- #
 
 BRIEF_SYSTEM = (
-    "You write a short brief (at most 120 words, plain English, one paragraph, no headings, no advice or "
-    "recommendations) of a portfolio rebalance sheet for its owner. The JSON holds pre-computed facts with labels. "
-    "Copy every number exactly as written in the JSON, together with its label's meaning (shares are shares, "
-    "order_value is the value of the order); do not compute, add, round or reformat numbers; if a fact is missing, "
-    "leave it out. Cover, in order: the status and why; what the orders do (counts, total values, the largest "
-    "few by name); flags on stocks being traded; failed guardrails; when the next rebalance is.")
+    "You write a brief of a portfolio rebalance sheet for its owner: one paragraph, at most 90 words, plain "
+    "English, no headings, no advice or recommendations. The JSON holds labelled facts. Copy numbers exactly as "
+    "written (they are already formatted); never compute, add or round. Never write the JSON key names or "
+    "underscores: say 'buy orders worth ₹X in total', not 'total_buys_value'. Cover, in order: the status; the "
+    "orders (how many buys and sells and their totals, then the three largest by name, shares and value); flagged "
+    "stocks being traded, by name with a two- or three-word topic each; failed guardrails only if there are any; "
+    "the next rebalance date only if there is one. Leave out anything empty or zero.")
 
 _NUM = r"\d[\d,]*(?:\.\d+)?"
 
@@ -193,6 +194,12 @@ def inr(x: float) -> str:
     return ("-" if x < 0 else "") + "₹" + t
 
 
+def _short(flag: str, n: int = 70) -> str:
+    """'MATERIAL: Amalgamation/Merger: Tech Mahindra has informed ...' -> 'Amalgamation/Merger: Tech Mahindra has ...'"""
+    t = re.sub(r"^[A-Z_]+:\s*", "", str(flag)).strip()
+    return t if len(t) <= n else t[:n].rsplit(" ", 1)[0] + " ..."
+
+
 def brief_facts(plan: dict) -> dict:
     """The sheet as labelled, pre-formatted facts, so the model has nothing to compute or misread."""
     orders = [o for o in plan.get("orders", []) if o.get("qty")]
@@ -213,14 +220,14 @@ def brief_facts(plan: dict) -> dict:
         "estimated_trading_costs_total": inr(sum(o.get("est_cost") or 0 for o in orders)),
         "failed_guardrails": [f"{g['metric']}: {g['value']} (limit {g['limit']})"
                               for g in plan.get("guardrails", []) if not g.get("pass")],
-        "flags_on_traded_stocks": {name(t): v[:120] for t, v in (plan.get("flags") or {}).items() if t in traded},
+        "flags_on_traded_stocks": {name(t): _short(v) for t, v in (plan.get("flags") or {}).items() if t in traded},
         "tax_ideas": (plan.get("tax_ideas") or [])[:3],
     }
     for label, os_ in (("buys", side[("BUY", "ADD")]), ("sells", side[("SELL", "TRIM")])):
         f[f"number_of_{label}"] = len(os_)
         f[f"total_{label}_value"] = inr(sum(val(o) for o in os_))
         f[f"largest_{label}"] = [{"stock": name(o["ticker"]), "action": o["action"], "shares": int(abs(o["qty"])),
-                                  "order_value": inr(val(o))} for o in os_[:5]]
+                                  "order_value": inr(val(o))} for o in os_[:3]]
     return f
 
 

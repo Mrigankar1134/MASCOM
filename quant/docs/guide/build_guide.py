@@ -16,6 +16,7 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import simpleSplit
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import Image as RLImage
 from reportlab.platypus import (CondPageBreak, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer,
                                 Table, TableStyle)
 
@@ -431,6 +432,41 @@ def fig_setups():
     return d
 
 
+IMG = Path(__file__).resolve().parent / "img"
+
+
+def shot(name, width, caption=None):
+    """A screenshot of the website, scaled to `width` points, with a thin frame."""
+    from PIL import Image as PILImage
+    path = IMG / name
+    w0, h0 = PILImage.open(path).size
+    img = RLImage(str(path), width=width, height=width * h0 / w0)
+    t = Table([[img]], colWidths=[width + 2])
+    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, LINE), ("LEFTPADDING", (0, 0), (-1, -1), 1),
+                           ("RIGHTPADDING", (0, 0), (-1, -1), 1), ("TOPPADDING", (0, 0), (-1, -1), 1),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
+    return [t, P(caption, "cap")] if caption else [t]
+
+
+def fig_web():
+    w, h = CONTENT_W, 120
+    d = Drawing(w, h)
+    steps = [("Model outputs", "plan sheet, tracker, filings, backtests (server, every evening)", C_MODEL),
+             ("web-export", "7 JSON files; daily ones refreshed at 20:40 IST", C_FEAT),
+             ("Static site", "React app, built once; reads the JSON at load", C_DATA),
+             ("nginx on EC2", "HTTPS (Let's Encrypt), password, rate limit, gzip", C_INFRA),
+             ("Your browser", "desktop or phone; dark or light", C_OUT)]
+    bw = (w - 4 * 14) / 5
+    for i, (t, sub, pal) in enumerate(steps):
+        x = i * (bw + 14)
+        box(d, x, 40, bw, 62, t, sub, pal)
+        if i < 4:
+            arrow(d, [(x + bw, 71), (x + bw + 12, 71)])
+    note(d, 0, 18, "Nothing on the site can place an order or change the model; it only reads files the model already "
+         "wrote. Every number on it comes from those files.", size=6.8)
+    return d
+
+
 def fig_infra():
     w, h = CONTENT_W, 210
     d = Drawing(w, h)
@@ -475,7 +511,7 @@ def on_page(c, doc):
     c.setFont("Sans", 7.5)
     c.setFillColor(MUTED)
     c.drawString(18 * mm, H - 12 * mm, "quantmodel: how the system works")
-    c.drawRightString(W - 18 * mm, H - 12 * mm, "8 December 2026")
+    c.drawRightString(W - 18 * mm, H - 12 * mm, "9 December 2026")
     c.drawString(18 * mm, 10 * mm, "Research output, not investment advice. The system never places orders.")
     c.drawRightString(W - 18 * mm, 10 * mm, f"{doc.page}")
     c.restoreState()
@@ -519,7 +555,8 @@ def build():
            "5. How models are trained and tested", "6. Status of each horizon",
            "7. The 3-month engine and the portfolio plan", "8. The rebalance sheet", "9. Company news",
            "10. Intraday: setups and the live tracker", "11. Is the edge real?",
-           "12. Infrastructure and daily schedule", "13. Commands", "14. Limits, and how to read the results"]
+           "12. Infrastructure and daily schedule", "13. The website", "14. Commands",
+           "15. Limits, and how to read the results"]
     st += bullets(toc)
     st.append(PageBreak())
 
@@ -937,6 +974,7 @@ def build():
                ["18:30", "picks", "Daily-horizon calls for the 74 large caps"],
                ["20:05", "news-report", "Material filings; forward-logged news features"],
                ["20:15", "plan", "The rebalance sheet (after NSE publishes the bhavcopy)"],
+               ["20:40 daily", "web", "Refreshes the website's plan, universe, filings and tracker data"],
                ["Saturday 10:00", "review", "Look-back: what each horizon said a month ago vs what happened"],
                ["First Saturday", "forecast-test, intraday-test, audit", "Full re-tests of every horizon"],
                ["Sunday 09:00", "update", "Pulls the latest code bundle from S3"],
@@ -952,8 +990,77 @@ def build():
                      "Fyers needs a fresh login each day (Figure 11)."])]
     st.append(PageBreak())
 
-    # 13 commands
-    st += [P("13. Commands", "h1"),
+    # 13 website
+    half = (cw - 8) / 2
+    st += [P("13. The website", "h1"),
+           P("Everything in this guide can be read in a browser at <b>https://13-126-176-41.sslip.io/</b> "
+             "(user <font face='Mono'>owner</font>; the password is in SSM, read it in AWS CloudShell with "
+             "<font face='Mono'>aws ssm get-parameter --with-decryption --name /quantmodel/web/PASSWORD --query "
+             "Parameter.Value --output text --region ap-south-1</font>)."),
+           figure(fig_web(), "Figure 13. How the website gets its data. It is a read-only window on files the model "
+                  "already wrote."),
+           table([
+               ["Page", "What it answers"],
+               ["Overview", "Is the system healthy, what is the market doing, what should I do next, how does the "
+                "backtest compare with index funds, what did NSE publish?"],
+               ["Plan", "The full rebalance sheet: every order with its limit band, tier and z, a 'why this stock' "
+                "panel, sector and risk charts, guardrails, data checks, flags and tax ideas; copy or CSV export."],
+               ["Universe", "A screener of all 182 stocks: search, sector filter, tiers, returns, in-plan marks."],
+               ["Performance", "Growth of ₹1 (log scale), drawdowns, year by year, before and after tax, and the "
+                "comparison with the real Momentum 30 ETF, with the survivorship warning first."],
+               ["Research", "The v0-v10 model ladder, every change adopted or rejected, robustness checks, the "
+                "survivorship gap and the event studies."],
+               ["Intraday", "The tracker's variants, daily rank correlation, and its edge against the cost floor."],
+               ["News", "NSE filings feed with class filters, in-plan highlights and links to the filings."],
+               ["System", "Data freshness, the daily job timeline, the pipeline and each horizon's status."],
+           ], [26 * mm, cw - 26 * mm]),
+           Spacer(1, 6),
+           P("How it was built", "h2"),
+           *bullets([
+               "Six agents planned and built it: a planner wrote the design system, data contract and chart "
+               "specifications; one engineer built the foundation and the Overview; four built the other pages in "
+               "parallel, each owning its own folder; a QA engineer reviewed every page.",
+               "React and TypeScript with Recharts, dark and light themes, desktop and phone layouts, Indian "
+               "number formats.",
+               "Checked before release: 51 unit tests, 32 page screenshots reviewed, 58 accessibility runs with no "
+               "violations, 52 resilience checks (each data file missing in turn), bundle size budgets.",
+               "Hosted on the same EC2 server: nginx with a Let's Encrypt certificate (renews itself), a password, "
+               "rate limiting, security headers and compression. Ports 80 and 443 are open for it; plain HTTP "
+               "redirects to HTTPS.",
+           ]),
+           PageBreak(),
+           P("What it looks like", "h2"),
+           *shot("overview.jpg", cw, "Overview (dark): plan status, account, orders, guardrails, regime and data "
+                 "checks, then the next steps and the backtest against index funds."),
+           *shot("plan.jpg", cw, "Plan: the rebalance sheet with every order, its limit band, tier, z-score, drivers "
+                 "and risk share."),
+           PageBreak(),
+           Table([[shot("performance-light.jpg", half), shot("research.jpg", half)],
+                  [P("Performance (light theme): the honesty panel comes before the charts.", "cap"),
+                   P("Research: what was adopted and what was rejected, and why.", "cap")],
+                  [shot("intraday.jpg", half), shot("universe.jpg", half)],
+                  [P("Intraday: the tracker's edge against the cost floor.", "cap"),
+                   P("Universe: the 182-stock screener.", "cap")],
+                  [shot("news.jpg", half), shot("system.jpg", half)],
+                  [P("News: NSE filings with class filters.", "cap"),
+                   P("System: data freshness and the daily schedule.", "cap")]],
+                 colWidths=[half + 4, half + 4],
+                 style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                   ("RIGHTPADDING", (0, 0), (-1, -1), 4)])),
+           Spacer(1, 4),
+           Table([[shot("phone.jpg", 52 * mm),
+                   [P("On a phone", "h2"),
+                    P("Every page has a phone layout with a bottom navigation bar. Tables become cards, and charts "
+                      "keep their labels. The evening check (status, orders, filings) fits on the first screen."),
+                    P("The site's data refreshes every evening at 20:40 IST; the Performance and Research pages "
+                      "change only when the research is re-run. The System page shows how fresh each file is.",
+                      "small")]]],
+                 colWidths=[56 * mm, cw - 56 * mm],
+                 style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)])),
+           PageBreak()]
+
+    # 14 commands
+    st += [P("14. Commands", "h1"),
            P("Run from the quant/ folder as <font face='Mono'>python -m quantmodel &lt;command&gt;</font>. "
              "On the server, scheduled jobs run through <font face='Mono'>quantmodel-run &lt;job&gt;</font>."),
            table([
@@ -964,6 +1071,7 @@ def build():
                ["review --universe india", "What it said a month ago vs what happened"],
                ["audit --universe india", "The 74-stock audit checklist (docs/AUDIT.md)"],
                ["upgrade-run / upgrade-report", "The model-upgrade variants v0-v10 and their comparison"],
+               ["web-export [--daily]", "Writes the website's data files (all seven, or only the daily ones)"],
                ["plan [--capital N] [--force]", "The rebalance sheet: status, orders against holdings.json, "
                 "rationale, guardrails, scorecard"],
                ["construct-backtest / construct-finetune", "Portfolio construction with costs and tax; after-tax "
@@ -989,8 +1097,8 @@ def build():
            P("Write-ups with every number: docs/FORECAST.md, docs/AUDIT.md, docs/INTRADAY.md, docs/UPGRADES.md, "
              "docs/ROBUSTNESS.md, docs/NEWS.md.", "small")]
 
-    # 14 limits
-    st += [P("14. Limits, and how to read the results", "h1"),
+    # 15 limits
+    st += [P("15. Limits, and how to read the results", "h1"),
            *bullets([
                "<b>Survivorship.</b> Free data gives today's stocks, not the stocks that existed then. Delisted and "
                "dropped companies are missing, which flatters any backtest by about 7% a year. Liquidity filters "

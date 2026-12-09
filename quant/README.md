@@ -151,3 +151,11 @@ portfolio respects its caps.
 | `quantmodel/audit.py` | Model audit: baselines, purge, regimes, costs, next-open, sectors, earnings, importance |
 | `quantmodel/forecast_cli.py` | `forecast-test`, `predict` and `picks` commands and reports |
 | `quantmodel/universes.py` | India (NSE), US, ASX and "book" universes with sectors and market defaults |
+
+## Website
+
+The frontend in `web/` (see `web/README.md`) is served by nginx on the EC2 server at
+https://13-126-176-41.sslip.io/ (HTTPS via Let's Encrypt, user `owner`, password in SSM
+`/quantmodel/web/PASSWORD`). Its data refreshes every evening at 20:40 IST
+(`quantmodel-run web`). To ship a new build: `cd web && npm run build`, upload
+`tar czf web.tar.gz -C dist .` to `s3://<bucket>/code/web.tar.gz`, then run `quantmodel-run web-deploy`.

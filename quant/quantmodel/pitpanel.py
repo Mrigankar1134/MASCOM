@@ -54,13 +54,61 @@ def _files(start: str):
     return [f for f in sorted(BHAV.glob("*.csv.gz")) if f.name[:8] >= start.replace("-", "")]
 
 
-def sector_for(symbol: str, industry: str | None, hand: dict) -> str:
+# Fallback on the company's name when NSE gives no industry (older and delisted companies). Only words that
+# name a business; generic ones ("Industries", "Enterprises") are left Unclassified rather than guessed.
+NAME_RULES = [
+    ("Financials", r"\bbank\b|finance|financial|capital\b|housing fin|insurance|securities|\bwam\b|asset manag|invest"),
+    ("Health", r"pharma|life ?science|bioscien|health|hospital|remed|drug|laborator|diagnost|medi"),
+    ("Tech", r"technolog|software|infotech|infosys|\bsystems\b|digital|\bdata\b|computer|infoway|\bit\b"),
+    ("Energy", r"\boil\b|petro|\bgas\b|refin|coal"),
+    ("Utilities", r"\bpower\b|electricity|\benergy\b"),
+    ("Materials", r"steel|metal|cement|alloy|chemical|rasayan|enzyme|fertili|paper|mining|minerals|alumin|glass|paint"),
+    ("RealEstate", r"real ?estate|realty|propert|developers|proptech|housing\b(?! fin)"),
+    ("Comms", r"media|telecom|entertainment|communication|broadcast|publication"),
+    ("Staples", r"\bfoods?\b|feeds|agri|beverage|sugar|\btea\b|dairy|edible|consumer products"),
+    ("ConsDisc", r"\bauto\b|motor|fashion|retail|jewel|textile|apparel|tyre|hotel|travel|leisure|footwear|appliance"),
+    ("Industrials", r"infra|engineer|construction|logistics|shipyard|shipping|airline|aviation|defen|electrical|"
+                    r"cable|machiner|equipment|projects|railway"),
+]
+# Well-known companies merged away before NSE's records carried an industry or a name
+MANUAL = {"HDFC": "Financials", "INGVYSYABK": "Financials", "CRISIL": "Financials", "RANBAXY": "Health",
+          "CADILAHC": "Health", "MINDTREE": "Tech", "AFFLE": "Tech", "TEJASNET": "Tech", "UPERGANGES": "Staples",
+          "SWIGGY": "ConsDisc", "VMM": "ConsDisc", "COX&KINGS": "ConsDisc", "PRSMJOHNSN": "Materials"}
+_NAMES: dict | None = None
+
+
+def company_names() -> dict:
+    """Symbol -> company name, from NSE's equity list and its delisted-companies file."""
+    global _NAMES
+    if _NAMES is None:
+        _NAMES = {}
+        try:
+            dl = pd.read_excel(BHAV / "delisted.xlsx")
+            _NAMES.update(zip(dl["Symbol"].astype(str).str.strip(), dl["Company Name"].astype(str)))
+        except Exception:                                  # noqa: BLE001
+            pass
+        p = CACHE_DIR / "nse" / "EQUITY_L.csv"
+        if p.exists():
+            eq = pd.read_csv(p)
+            eq.columns = [c.strip() for c in eq.columns]
+            _NAMES.update(zip(eq["SYMBOL"].astype(str).str.strip(), eq["NAME OF COMPANY"].astype(str)))
+    return _NAMES
+
+
+def sector_for(symbol: str, industry: str | None, hand: dict, name: str | None = None) -> str:
     import re
     if f"{symbol}.NS" in hand:
         return hand[f"{symbol}.NS"]
+    if symbol in MANUAL:
+        return MANUAL[symbol]
     if isinstance(industry, str):
         s = industry.lower()
         for sec, pat in SECTOR_RULES:
+            if re.search(pat, s):
+                return sec
+    if isinstance(name, str):
+        s = name.lower()
+        for sec, pat in NAME_RULES:
             if re.search(pat, s):
                 return sec
     return "Unclassified"
@@ -167,7 +215,8 @@ def build(start: str = "2012-01-01", top: int = 200, keep: int = 260, total_retu
                            low=ren(num["low"] * factor), volume=ren(v / adj), repaired=None)
     members = ren((rank[ever] <= top) & traded)
     industry = {k: next((ind[i] for i in reversed(list(isins_of[k])) if i in ind), None) for k in ever}
-    sectors = {names[k]: sector_for(str(sym.get(k, "")), industry[k], hand) for k in ever}
+    cn = company_names()
+    sectors = {names[k]: sector_for(str(sym.get(k, "")), industry[k], hand, cn.get(str(sym.get(k, "")))) for k in ever}
     delisted = {names[k]: str(lastday[k].date()) for k in ever
                 if pd.notna(lastday[k]) and lastday[k] < close.index[-5]}
     _log(f"{n_ca} bonus/split days where NSE's previous close was not adjusted, corrected; "

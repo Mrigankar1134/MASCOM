@@ -135,3 +135,11 @@ def test_distress_haircut_excludes_mergers():
 def test_alpha_horizon_scale():
     from quantmodel import construct as C
     assert C.H_SCALE == pytest.approx((20 / 63) ** 0.5)
+
+
+def test_fact_extraction_is_fail_open_and_checks_values(monkeypatch):
+    monkeypatch.delenv("QUANTMODEL_LLM_KEY", raising=False)
+    assert llm.extract_facts(pd.Timestamp("2026-12-09")).empty
+    assert llm._value_in_text(1250, "bagged an order worth Rs 1,250 crore")
+    assert llm._value_in_text(1250, "an order of INR 12.5 billion")
+    assert not llm._value_in_text(900, "an order worth Rs 500 crore")

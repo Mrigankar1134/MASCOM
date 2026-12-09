@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { fmtDate } from '@/lib/dates'
 import { tidy } from '@/lib/text'
+import { useIsSm } from '@/lib/useMediaQuery'
 import type { Performance } from '@/data/types'
 import { useData } from '@/data/useData'
 import { HONESTY_COPY } from '@/components/domain'
@@ -31,14 +32,16 @@ function PerformanceSkeleton() {
   )
 }
 
-const BASIS_OPTIONS: { value: Basis; label: string }[] = [
-  { value: 'pit', label: 'Point-in-time universe' },
+/** "Point-in-time universe" on a phone is one word too many for the two options to share a row. */
+const basisOptions = (roomy: boolean): { value: Basis; label: string }[] => [
+  { value: 'pit', label: roomy ? 'Point-in-time universe' : 'Point-in-time' },
   { value: 'legacy', label: "Today's list (survivor view)" },
 ]
 
 function Body({ perf }: { perf: Performance }) {
   const pit = hasPit(perf)
   const [chosen, setBasis] = useState<Basis>(() => defaultBasis(perf))
+  const isSm = useIsSm()
   const basis: Basis = pit ? chosen : 'legacy'
   const view = viewOf(perf, basis)
   const hasBacktest = view.summary.length > 0 && view.growth.dates.length > 0
@@ -50,7 +53,7 @@ function Body({ perf }: { perf: Performance }) {
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
           {pit ? (
-            <Segmented<Basis> ariaLabel="Universe the backtest is measured on" value={basis} onChange={setBasis} options={BASIS_OPTIONS} />
+            <Segmented<Basis> ariaLabel="Universe the backtest is measured on" value={basis} onChange={setBasis} options={basisOptions(isSm)} />
           ) : (
             <p className="text-small font-medium text-fg-1">Today's list (survivor view)</p>
           )}

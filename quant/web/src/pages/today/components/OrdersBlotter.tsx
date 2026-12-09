@@ -132,7 +132,7 @@ export function OrdersBlotter({ plan, rows }: { plan: Plan; rows: BlotterRow[] }
       hasTiming && {
         id: 'timing',
         header: 'Action',
-        headerTitle: 'When to place the order. The default is at the open; the intraday tracker may revise it during the day',
+        headerTitle: 'When the order would go in: at the open by default; the intraday tracker may revise it during the day',
         accessor: (r) => r.timing?.tag ?? null,
         cell: (r) => <TimingCell row={r} />,
       },

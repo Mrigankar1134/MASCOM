@@ -100,8 +100,11 @@ try {
   for (const viewport of [{ width: 1440, height: 900 }]) {
     const { context, page } = await openPage(browser, { theme: 'light', viewport })
     for (const route of ROUTES) {
+      // A fresh document each time: tabbing starts at the skip link and walks the shell and the whole view.
+      // (Within one document a route change moves focus to the new h1, and tabbing would start from there.)
+      await page.goto('about:blank')
       await gotoRoute(page, server.url, route.hash)
-      await page.evaluate(() => { document.activeElement?.blur?.(); window.scrollTo(0, 0) })
+      await page.evaluate(() => window.scrollTo(0, 0))
       const seen = new Set()
       let ringless = []
       let stops = 0
@@ -123,7 +126,7 @@ try {
         stops += 1
         if (!info.ring) ringless.push(info.what)
       }
-      const ok = ringless.length === 0 && stops > 5 && stops < 400
+      const ok = ringless.length === 0 && stops > 10 && stops < 400
       console.log(`${ok ? 'ok  ' : 'FAIL'} keyboard on ${route.name}: ${stops} tab stops, ${ringless.length} without a visible focus ring`)
       if (!ok) failures.push(`keyboard on ${route.name}: ${stops} stops; no ring on ${[...new Set(ringless)].slice(0, 6).join(', ')}`)
     }

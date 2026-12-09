@@ -155,7 +155,8 @@ export default function TodayPage() {
           ? `The sheet for ${fmtWeekday(plan.date)} ${fmtDate(plan.date)}. Research output: the system never places orders.`
           : 'Research output: the system never places orders.'
       }
-      actions={plan && sync ? <ImportButton onOpen={onImport} /> : undefined}
+      // While there are no holdings the drop zone under the status strip is the way in; after that, this button is.
+      actions={plan && sync && plan.holdings_file ? <ImportButton onOpen={onImport} /> : undefined}
     >
       <DataBoundary state={state} file="plan" skeleton={<TodaySkeleton />}>
         {(p) =>

@@ -1,5 +1,11 @@
 # quantmodel web — build plan (static SPA in `/home/user/MASCOM/quant/web`)
 
+> **Update, 9 December 2026 (redesign).** This is the plan of the first build. The site now has five
+> destinations (Today, Universe, Evidence, Live signals, System) instead of the eight in section 1, the
+> engine is shown in research mode, and light is the default theme: see `README.md` ("Pages"). The design
+> system (section 2), the shared components (section 5) and the rules (section 7) still apply; the page
+> specifications in 6.1 to 6.7 are kept as the record of where each block came from.
+
 Everything below is derived from the real files in `/home/user/MASCOM/quant/web/public/data/*.json`, the producer `/home/user/MASCOM/quant/quantmodel/webexport.py`, `/home/user/MASCOM/quant/quantmodel/sheet.py`, and `docs/ROBUSTNESS.md` / `docs/NEWS.md`. Package versions were checked against the npm registry today (2026-12-08); palettes were run through the `dataviz` skill validator.
 
 ---

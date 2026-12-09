@@ -1,7 +1,7 @@
 // Tradebook import: the drop zone in the "no holdings yet" note, the "Import tradebook" button and
 // the sheet both open. This is the only place on the site that writes anything: one PUT of the file
 // the person chose, to the upload folder the server names in meta.json, on this origin.
-import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import { fmtStampShortIST } from '@/lib/dates'
 import { fmtINR, fmtInt } from '@/lib/format'
@@ -204,11 +204,18 @@ export function ImportSheet({ open, onOpenChange, sync, file, onFile }: ImportSh
   const [send, setSend] = useState<Send>({ state: 'idle' })
   const { input, over, drop, choose, onChange } = usePicker(onFile)
 
+  // The rules as plain values: meta.json is re-read after an import, and a new object with the same
+  // rules must not start the flow again (it would wipe the "Received" message).
+  const accepts = sync.accepts.join(',')
+  const maxBytes = sync.max_bytes
+  // The name is fixed when the file is chosen, so the name shown is the name sent.
+  const name = useMemo(() => (file ? safeUploadName(file.name) : null), [file])
+
   // Read the chosen file: the type and size first, then (for a CSV) its columns.
   useEffect(() => {
     setSend({ state: 'idle' })
     if (!file) { setPicked(null); return }
-    const problem = checkFile(file, sync)
+    const problem = checkFile(file, { accepts: accepts.split(','), max_bytes: maxBytes })
     if (problem) { setPicked({ kind: 'refused', file, problem }); return }
     if (extensionOf(file.name) !== 'csv') { setPicked({ kind: 'pdf', file }); return }
     let stale = false
@@ -218,14 +225,13 @@ export function ImportSheet({ open, onOpenChange, sync, file, onFile }: ImportSh
       () => { if (!stale) setPicked({ kind: 'refused', file, problem: 'This file could not be read. Try exporting it again from your broker.' }) },
     )
     return () => { stale = true }
-  }, [file, sync])
+  }, [file, accepts, maxBytes])
 
   const sendable = picked !== null && (picked.kind === 'pdf' || (picked.kind === 'csv' && picked.preview.ok))
-  const name = file ? safeUploadName(file.name) : null
 
   const onSend = async () => {
-    if (!file || !sendable) return
-    const saveAs = safeUploadName(file.name)
+    if (!file || !sendable || !name) return
+    const saveAs = name
     const url = uploadUrl(sync.upload_path, saveAs, document.baseURI)
     if (!url) { setSend({ state: 'failed', message: 'The upload folder in meta.json is not on this site, so nothing was sent.' }); return }
     setSend({ state: 'sending' })

@@ -276,6 +276,7 @@ try {
     const { context, page, problems } = await openPage(browser, { theme: 'light', viewport: DESKTOP })
     const writes = []
     let answer = { status: 201, body: '' }
+    await page.clock.install() // time still runs; it can also be wound forward to reach the re-read a minute after an import
     page.on('request', (r) => { if (r.method() !== 'GET') writes.push({ method: r.method(), url: r.url(), body: r.postData() }) })
     await page.route('**/upload/trades/**', (route) => route.fulfill(answer))
     const CSV = 'symbol,trade_date,trade_type,quantity,price\nSONACOMS,2026-12-09,buy,39,977.70\nTECHM,2026-12-09,buy,30,958.45\n'
@@ -306,6 +307,12 @@ try {
     )
     expect((await dialog.getByText('It is applied to your holdings within 10 minutes and this page refreshes after it.').count()) === 1, 'success says the file was received and when it is applied')
     await page.screenshot({ path: path.join(outDir, 'import-received.png'), animations: 'disabled' })
+    // "This page refreshes after it": a minute later the daily files are read again, quietly.
+    const reread = Promise.all(['meta', 'plan'].map((f) => page.waitForResponse((r) => r.url().includes(`/data/${f}.json`), { timeout: 5000 }))).then(() => true, () => false)
+    await page.clock.fastForward(61_000)
+    const refreshed = await reread
+    await page.waitForTimeout(250)
+    expect(refreshed && (await dialog.getByText('Received.').count()) === 1 && writes.length === 1, 'a minute after an import the site re-reads meta.json and plan.json; the "Received" message stays and nothing is sent twice')
     await dialog.getByRole('button', { name: 'Done' }).click()
 
     // Missing columns: said in plain words, and the send button stays off.

@@ -29,7 +29,7 @@ const STATES = [
   ['today-order-sheet', '#/', DESKTOP, 'light', async (p) => { await p.locator('table tbody tr[tabindex="0"]').nth(1).click(); await p.getByRole('dialog').waitFor() }],
   ['today-order-sheet', '#/', PHONE, 'light', async (p) => { await p.locator('ul[aria-label^="Rebalance orders"] button').nth(1).click(); await p.getByRole('dialog').waitFor() }],
   ['today-order-sheet', '#/', DESKTOP, 'dark', async (p) => { await p.locator('table tbody tr[tabindex="0"]').nth(1).click(); await p.getByRole('dialog').waitFor() }],
-  ['today-action-tooltip', '#/', DESKTOP, 'light', async (p) => { await p.locator('table tbody tr', { hasText: 'SOLARINDS' }).getByText('Wait for the afternoon').hover() }],
+  ['today-action-tooltip', '#/', DESKTOP, 'light', async (p) => { await p.locator('table tbody tr', { hasText: 'SOLARINDS' }).getByText('Wait for the afternoon', { exact: true }).first().hover() }],
   ['today-flag-tooltip', '#/', DESKTOP, 'light', async (p) => { await p.locator('table tbody tr', { hasText: 'TECHM' }).locator('[tabindex="0"]').first().focus() }],
   ['today-import-empty', '#/', DESKTOP, 'light', async (p) => { await p.getByRole('button', { name: 'Import tradebook' }).first().click(); await p.getByRole('dialog').waitFor() }],
   ['today-import-preview', '#/', DESKTOP, 'light', pick(CSV)],

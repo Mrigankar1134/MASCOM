@@ -45,7 +45,7 @@ export function Tabs({ items, value, onChange, ariaLabel, className, children }:
             <RTabs.Trigger
               key={it.id}
               value={it.id}
-              className="relative -mb-px flex h-10 items-center gap-1.5 whitespace-nowrap text-[13px] font-medium text-fg-3 transition-colors duration-[120ms] ease-standard hover:text-fg-1 data-[state=active]:text-fg-1"
+              className="tap -mb-px flex h-10 items-center gap-1.5 whitespace-nowrap text-[13px] font-medium text-fg-3 transition-colors duration-[120ms] ease-standard hover:text-fg-1 data-[state=active]:text-fg-1"
             >
               {it.label}
               {it.count !== undefined ? (

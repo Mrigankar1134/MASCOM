@@ -1,10 +1,8 @@
 import { useMemo, useState } from 'react'
-import { cn } from '@/lib/cn'
 import { fmtNum, fmtPct, fmtSignedNum, fmtT } from '@/lib/format'
 import type { LadderRow } from '@/data/types'
 import { ChartCard } from '@/components/charts'
 import { EmptyState, Segmented } from '@/components/ui'
-import { ChevronRight, ICON } from '@/components/ui/icons'
 import { LadderChart, type LadderGroup } from './LadderChart'
 import { splitCurrent } from './tidy'
 
@@ -18,23 +16,7 @@ const HORIZON_ORDER: Horizon[] = ['3m', '1m']
 
 const pct2 = (v: number) => fmtPct(v, { digits: 2, signed: true })
 
-function Step({ label, value, unit, detail, current = false }: { label: string; value: string; unit: string; detail: string; current?: boolean }) {
-  return (
-    <div
-      className={cn(
-        'min-w-0 flex-1 rounded-md border px-3.5 py-3',
-        current ? 'border-line bg-accent-soft/50 shadow-[inset_2px_0_0_var(--accent)]' : 'border-line-subtle bg-surface-2/60',
-      )}
-    >
-      <p className="text-overline text-fg-3">{label}</p>
-      <p className="mt-1.5 flex items-baseline gap-1.5">
-        <span className="text-[22px] font-semibold leading-7 tracking-[-0.015em] text-fg-1">{value}</span>
-        <span className="text-small text-fg-3">{unit}</span>
-      </p>
-      <p className="mt-1 text-[12.5px] leading-[18px] text-fg-2">{detail}</p>
-    </div>
-  )
-}
+const Fig = ({ children }: { children: string }) => <span className="tnum font-medium text-fg-1">{children}</span>
 
 /**
  * The model ladder: raw edge against the size-neutral edge for every variant.
@@ -136,29 +118,13 @@ export function VariantLadder({ ladder }: { ladder: LadderRow[] }) {
       }}
     >
       {current && peak && lost !== null ? (
-        <div className="mb-5 flex flex-col items-stretch gap-2 md:flex-row">
-          <Step
-            label={`Highest raw edge · ${peak.variant}`}
-            value={pct2(peak.top_vs_avg)}
-            unit={`a ${per}`}
-            detail={`${fmtT(peak.top_t)}, with a size tilt of ${fmtSignedNum(peak.size_exposure, 2)}: it leans on smaller stocks.`}
-          />
-          <ChevronRight {...ICON} className="hidden shrink-0 self-center text-fg-disabled md:block" />
-          <Step
-            label={`${peak.variant} with the tilt removed`}
-            value={pct2(peak.size_neutral)}
-            unit={`a ${per}`}
-            detail={`${fmtT(peak.size_neutral_t)}. ${fmtPct(lost, { digits: 0 })} of the raw edge goes once size is taken out.`}
-          />
-          <ChevronRight {...ICON} className="hidden shrink-0 self-center text-fg-disabled md:block" />
-          <Step
-            current
-            label={`Current model · ${current.variant}`}
-            value={pct2(current.size_neutral)}
-            unit={`a ${per}`}
-            detail={`${fmtT(current.size_neutral_t)}, size tilt ${fmtSignedNum(current.size_exposure, 2)}: raw and size-neutral agree.`}
-          />
-        </div>
+        // The ladder's story in one line (it used to be three boxes): the raw peak, what is left of it, and the current model.
+        <p className="mb-4 max-w-[110ch] text-small text-fg-2">
+          Highest raw edge: <Fig>{peak.variant}</Fig> at <Fig>{pct2(peak.top_vs_avg)}</Fig> a {per}, but only{' '}
+          <Fig>{pct2(peak.size_neutral)}</Fig> once its lean to smaller stocks is removed ({fmtPct(lost, { digits: 0 })} of the raw edge goes).
+          The current model, <Fig>{current.variant}</Fig>, makes <Fig>{pct2(current.size_neutral)}</Fig> a {per} with no size tilt
+          ({fmtT(current.size_neutral_t)}).
+        </p>
       ) : null}
       <LadderChart
         groups={groups}

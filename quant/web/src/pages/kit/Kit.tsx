@@ -411,7 +411,7 @@ function NumbersAndStates({ plan }: { plan: Plan | null }) {
             <div className="flex flex-col gap-2.5">
               <Callout tone="neutral">No holdings.json yet: an empty account of {fmtINR(plan?.nav ?? null)} is assumed.</Callout>
               <Callout tone="info" title="Tracked, not traded">The intraday signal is real but smaller than trading costs.</Callout>
-              <Callout tone="warn" title="Survivorship" icon={<Flag {...ICON} />}>Backtests on today's stock list are flattered by about 9% a year (point-in-time check).</Callout>
+              <Callout tone="warn" title="Survivorship" icon={<Flag {...ICON} />}>Backtests on today's stock list are flattered by about 8% a year (point-in-time check).</Callout>
             </div>
           </Demo>
           <Demo name="EmptyState · ErrorState" props="icon?; title; body?; action? · error; onRetry?; file?">

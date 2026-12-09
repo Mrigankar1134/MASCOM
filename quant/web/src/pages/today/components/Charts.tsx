@@ -27,7 +27,7 @@ export function SectorWeights({ plan }: { plan: Plan }) {
     <ChartCard
       className="h-full"
       title="Sector weights"
-      subtitle="Share of the account after today's orders."
+      subtitle="Share of the account once the sheet's orders are filled."
       summary={summary}
       caption={entries.length > 0 ? <>{fmtPct(cash)} stays in cash. No sector may pass {fmtPct(SECTOR_LIMIT, { digits: 0 })}.</> : undefined}
       table={{
@@ -45,7 +45,7 @@ export function SectorWeights({ plan }: { plan: Plan }) {
     >
       {entries.length > 0 ? (
         <HBarList
-          ariaLabel="Sector weights after today's orders"
+          ariaLabel="Sector weights once the sheet's orders are filled"
           max={0.4}
           refLine={{ value: SECTOR_LIMIT, label: `Limit ${fmtPct(SECTOR_LIMIT, { digits: 0 })}` }}
           rows={entries.map(([s, w], i) => ({
@@ -58,7 +58,7 @@ export function SectorWeights({ plan }: { plan: Plan }) {
           }))}
         />
       ) : (
-        <EmptyState title="Nothing held" body="The account is all cash after today's orders." />
+        <EmptyState title="Nothing held" body="The account is all cash on this sheet." />
       )}
     </ChartCard>
   )

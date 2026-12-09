@@ -210,7 +210,8 @@ BRIEF_SYSTEM = (
     "You write a brief of a portfolio rebalance sheet for its owner: one paragraph, at most 90 words, plain "
     "English, no headings, no advice or recommendations. The JSON holds labelled facts. Copy numbers exactly as "
     "written (they are already formatted); never compute, add or round. Never write the JSON key names or "
-    "underscores: say 'buy orders worth ₹X in total', not 'total_buys_value'. Cover, in order: the status; the "
+    "underscores: say 'buy orders worth ₹X in total', not 'total_buys_value'. Cover, in order: the mode (in research "
+    "mode say these are paper orders tracked for research; never call the sheet active or say to place them); the "
     "orders (how many buys and sells and their totals, then the three largest by name, shares and value); flagged "
     "stocks being traded, by name with a two- or three-word topic each; failed guardrails only if there are any; "
     "the next rebalance date only if there is one. Leave out anything empty or zero.")
@@ -261,7 +262,10 @@ def brief_facts(plan: dict) -> dict:
     traded = {o["ticker"] for o in orders}
     reg = plan.get("regime") or {}
     f = {
-        "sheet_date": plan.get("date"), "status": plan.get("status"), "status_reasons": plan.get("reasons") or [],
+        "sheet_date": plan.get("date"),
+        "mode": ("research: paper orders, tracked but not placed; the default allocation is a Momentum 30 fund"
+                 if plan.get("mode", "research") != "live" else "live"),
+        "sheet_status": plan.get("status"), "status_reasons": plan.get("reasons") or [],
         "rebalance_due_today": bool(plan.get("rebalance_due")), "crash_risk_trim": bool(plan.get("crash_trim")),
         "account_value": inr(plan.get("nav") or 0), "cash_before_orders": inr(plan.get("cash") or 0),
         "next_rebalance": plan.get("next_rebalance") or "not scheduled yet",

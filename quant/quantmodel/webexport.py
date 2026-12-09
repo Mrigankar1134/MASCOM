@@ -66,7 +66,7 @@ def _gate() -> dict:
         x = pd.read_pickle(path)
         e, m = C._cagr(x["post"]["plan"]), C._cagr(x["post"]["momentum30"])
         idx = x["post"]["plan"].index
-        g.update(engine_after_tax=round(e, 4), gate_after_tax=round(m, 4), passed=bool(e > m),
+        g.update(engine_after_tax=round(e, 6), gate_after_tax=round(m, 6), passed=bool(e > m),
                  period=[str(idx[0].date()), str(idx[-1].date())])
     return g
 

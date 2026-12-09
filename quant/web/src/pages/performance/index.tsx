@@ -87,8 +87,8 @@ function Body({ perf }: { perf: Performance }) {
             description="Every strategy in this view: what it made before and after tax, what it risked, and how each calendar year went."
           >
             <div className="flex flex-col gap-3 lg:gap-4">
-              <SummaryTable key={basis} perf={view} basis={basis} />
-              {view.yearly.years.length > 0 ? <YearByYear key={basis} perf={view} /> : null}
+              <SummaryTable key={`summary-${basis}`} perf={view} basis={basis} />
+              {view.yearly.years.length > 0 ? <YearByYear key={`yearly-${basis}`} perf={view} /> : null}
             </div>
           </Section>
           {basis === 'legacy' ? (

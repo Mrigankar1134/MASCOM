@@ -17,7 +17,7 @@ const browser = await launchChromium()
 try {
   // ---- 1. overflow
   for (const width of WIDTHS) {
-    const { context, page } = await openPage(browser, { theme: 'dark', viewport: { width, height: 900 } })
+    const { context, page } = await openPage(browser, { theme: 'light', viewport: { width, height: 900 } })
     const bad = []
     for (const route of ROUTES) {
       await gotoRoute(page, server.url, route.hash)
@@ -49,7 +49,7 @@ try {
 
   // ---- 2. tap targets and 4. clipped text (phone)
   {
-    const { context, page } = await openPage(browser, { theme: 'dark', viewport: { width: 390, height: 844 } })
+    const { context, page } = await openPage(browser, { theme: 'light', viewport: { width: 390, height: 844 } })
     let small = 0
     for (const route of ROUTES) {
       await gotoRoute(page, server.url, route.hash)
@@ -98,7 +98,7 @@ try {
 
   // ---- 3. keyboard
   for (const viewport of [{ width: 1440, height: 900 }]) {
-    const { context, page } = await openPage(browser, { theme: 'dark', viewport })
+    const { context, page } = await openPage(browser, { theme: 'light', viewport })
     for (const route of ROUTES) {
       await gotoRoute(page, server.url, route.hash)
       await page.evaluate(() => { document.activeElement?.blur?.(); window.scrollTo(0, 0) })

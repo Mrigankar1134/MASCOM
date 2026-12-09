@@ -3,8 +3,8 @@
 // A small static server (no Vite) serves the built files twice: at the site root, and under a
 // sub-path (/nested/site/) to prove the build is location-independent (`base: './'`, hash routes,
 // ./data/*.json). Responses carry the same security headers as deploy/aws/web/headers.conf, so a
-// Content-Security-Policy violation fails the run. Checks: every route renders one h1 and no loader
-// is left, all seven JSON files are fetched from ./data/ with 200, no console errors, no failed
+// Content-Security-Policy violation fails the run. Checks: every view renders one h1 and no loader
+// is left, loading pages sends nothing but GET requests, all seven JSON files are fetched from ./data/ with 200, no console errors, no failed
 // requests, nothing is requested from another origin, and the cache headers are the documented ones.
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -64,9 +64,10 @@ const browser = await launchChromium()
 try {
   for (const prefix of ['/', '/nested/site/']) {
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-      const { context, page, problems } = await openPage(browser, { theme: 'dark', viewport })
+      const { context, page, problems } = await openPage(browser, { theme: 'light', viewport })
       const requested = []
-      page.on('request', (r) => requested.push(r.url()))
+      const writes = []
+      page.on('request', (r) => { requested.push(r.url()); if (r.method() !== 'GET') writes.push(`${r.method()} ${r.url()}`) })
       const data = new Map()
       page.on('response', (r) => {
         const m = /\/data\/([a-z]+)\.json$/.exec(new URL(r.url()).pathname)
@@ -92,6 +93,8 @@ try {
       const foreign = requested.filter((u) => new URL(u).origin !== base.origin)
       const outside = requested.filter((u) => new URL(u).origin === base.origin && !new URL(u).pathname.startsWith(prefix))
       if (foreign.length) failures.push(`${prefix}: requests to another origin: ${[...new Set(foreign)].slice(0, 3).join(', ')}`)
+      // The site is read-only until someone imports a tradebook: loading pages must never write.
+      if (writes.length) failures.push(`${prefix}: the site made a write while only loading pages: ${writes.slice(0, 3).join(', ')}`)
       if (outside.length) failures.push(`${prefix}: requests outside the site folder: ${[...new Set(outside)].slice(0, 3).join(', ')}`)
       for (const name of DATA_FILES) {
         const d = data.get(name)
@@ -99,7 +102,7 @@ try {
         else if (d.status !== 200) failures.push(`${prefix}: ${name}.json answered ${d.status}`)
         else if (!new URL(d.url).pathname.startsWith(`${prefix}data/`)) failures.push(`${prefix}: ${name}.json fetched from ${d.url}`)
       }
-      console.log(`${ok === ROUTES.length ? 'ok  ' : 'FAIL'} ${prefix.padEnd(14)} ${viewport.width}px: ${ok}/${ROUTES.length} routes, ${data.size}/${DATA_FILES.length} data files from ${prefix}data/, ${requested.length} requests, 0 off-site`)
+      console.log(`${ok === ROUTES.length ? 'ok  ' : 'FAIL'} ${prefix.padEnd(14)} ${viewport.width}px: ${ok}/${ROUTES.length} routes, ${data.size}/${DATA_FILES.length} data files from ${prefix}data/, ${requested.length} requests, ${writes.length} writes, 0 off-site`)
       await context.close()
     }
   }

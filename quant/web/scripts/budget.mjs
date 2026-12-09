@@ -1,17 +1,17 @@
 // Bundle budgets (gzip), checked against the files in dist/assets.
 //   npm run build && npm run budget
-// Entry JS <= 150 KB, the shared Recharts chunk <= 150 KB, every page chunk <= 35 KB, CSS <= 20 KB.
-// Also checks that the entry chunk does not contain Recharts (the shell and Overview must not import it).
+// Entry JS <= 150 KB, the shared Recharts chunk <= 150 KB, every page and tab chunk <= 35 KB, CSS <= 20 KB.
+// Also checks that the entry chunk does not contain Recharts (the shell must not import it).
 import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { ROOT, ROUTES } from './lib.mjs'
+import { PAGE_CHUNKS, ROOT } from './lib.mjs'
 
 const dir = path.join(ROOT, 'dist', 'assets')
 const KB = 1024
 const files = readdirSync(dir).filter((f) => f.endsWith('.js') || f.endsWith('.css'))
 const gz = (f) => gzipSync(readFileSync(path.join(dir, f))).length
-const pages = new Set(ROUTES.map((r) => r.name))
+const pages = new Set(PAGE_CHUNKS)
 
 const rows = []
 let failed = false
@@ -45,7 +45,7 @@ if (!entry) {
 }
 const entrySrc = readFileSync(path.join(dir, entry.file), 'utf8')
 if (/recharts-wrapper|CartesianGrid/.test(entrySrc)) {
-  console.error('\nThe entry chunk contains Recharts: the shell or the Overview page imports @/components/charts/recharts.')
+  console.error('\nThe entry chunk contains Recharts: the shell imports @/components/charts/recharts.')
   failed = true
 } else {
   console.log('\nThe entry chunk does not contain Recharts.')

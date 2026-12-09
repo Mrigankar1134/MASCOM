@@ -1,13 +1,14 @@
-// Full-page screenshots of every route in both themes at desktop and phone width.
+// Full-page screenshots of every view (five pages; Evidence and Live signals have two tabs each)
+// in both themes at desktop and phone width.
 //   npm run build && npm run shots
-// Writes screenshots/{theme}-{width}-{route}.png (32 files) and, for the phone width, a second image
-// of the first screen with the bottom navigation in place: screenshots/{theme}-390-{route}-fold.png
-// (16 files; the fixed bar is left out of the full-page image, where it would sit across the content).
+// Writes screenshots/{theme}-{width}-{view}.png (28 files) and, for the phone width, a second image
+// of the first screen with the bottom navigation in place: screenshots/{theme}-390-{view}-fold.png
+// (14 files; the fixed bar is left out of the full-page image, where it would sit across the content).
 // Exits non-zero on any console error, failed request, HTTP error, horizontal page overflow,
 // or a page without exactly one h1.
 //   PORT=5401 npm run shots          use another preview port
 //   QM_URL=http://localhost:5173 ... use a server that is already running
-//   npm run shots -- plan news       only these routes
+//   npm run shots -- today signals-news   only these views
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { ROOT, ROUTES, THEMES, VIEWPORTS, gotoRoute, label, launchChromium, openPage, startServer } from './lib.mjs'

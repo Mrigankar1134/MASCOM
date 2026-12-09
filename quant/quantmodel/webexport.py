@@ -425,7 +425,19 @@ def export_meta(src: Path) -> None:
                 trades.append(json.loads(line))
             except ValueError:
                 pass
+    ex = {"model_bps": 20.0, "n": 0, "recent": []}
+    hp = src / "upgrades" / "holdings.json"
+    if hp.exists():
+        e = pd.DataFrame(json.loads(hp.read_text()).get("executions", []))
+        if len(e):
+            m = e.dropna(subset=["slippage_bps"])
+            ex.update(n=int(len(e)), matched=int(len(m)),
+                      slippage_bps=round(float(m["slippage_bps"].mean()), 1) if len(m) else None,
+                      charges_bps=round(float(e["charges_bps"].mean()), 1),
+                      total_bps=round(float((m["slippage_bps"] + m["charges_bps"]).mean()), 1) if len(m) else None,
+                      recent=e.tail(10).iloc[::-1].where(e.tail(10).notna(), None).to_dict("records"))
     _write("meta", {
+        "execution": ex,
         "trades_sync": {"recent": trades[::-1], "upload_path": "upload/trades/",
                         "accepts": ["csv", "pdf"], "max_bytes": 2_000_000,
                         "applied": "within 10 minutes; the site's data refreshes after it"},

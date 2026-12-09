@@ -347,7 +347,7 @@ def junk_scores(tickers, dates) -> tuple[pd.DataFrame, pd.DataFrame]:
     return pd.DataFrame(roe, index=dates), pd.DataFrame(cash, index=dates)
 
 
-def quality_gate(top: int = 200, cuts=(0.0, 0.15, 0.20)) -> str:
+def quality_gate(top: int = 200, cuts=(0.0, 0.15, 0.20), start: str = "2019-06-01") -> str:
     """The Momentum 30 replica on the point-in-time universe with the lowest-quality members removed before
     selection: on each rebalance date, members ranked on the mean of their ROE and CFO/PAT ranks; the bottom
     `cut` of those with data are not eligible. Members without data stay eligible (reported as coverage)."""
@@ -358,7 +358,7 @@ def quality_gate(top: int = 200, cuts=(0.0, 0.15, 0.20)) -> str:
     from .upgrades import OUT
     data, members, sectors, delisted = build(top=top)
     roe, cash = junk_scores(list(members.columns), data.close.index)
-    start = pd.Timestamp("2019-06-01")
+    start = pd.Timestamp(start)
     q = pd.concat([roe.rank(axis=1, pct=True, na_option="keep").where(members),
                    cash.rank(axis=1, pct=True).where(members)]).groupby(level=0).mean()
     q = q.reindex(index=data.close.index, columns=members.columns)
@@ -391,7 +391,7 @@ def quality_gate(top: int = 200, cuts=(0.0, 0.15, 0.20)) -> str:
     L.append(f"| NIFTYBEES | {C._cagr(C.after_tax_hold(nb)):+.1%} | {perf_stats(nb)['Sharpe']:.2f} | "
              f"{perf_stats(nb)['MaxDrawdown']:.1%} | |")
     text = "\n".join(L)
-    (OUT / "pit_quality_gate.md").write_text(text)
+    (OUT / f"pit_quality_gate_{start.date()}.md").write_text(text)
     return text
 
 
@@ -472,4 +472,83 @@ def construction_tests(top: int = 200) -> str:
              f"{C._cagr(C.after_tax_hold(mom)):+.1%} | {st['Sharpe']:.2f} | {st['MaxDrawdown']:.1%} | | 30 |")
     text = "\n".join(L)
     (OUT / "pit_construction.md").write_text(text)
+    return text
+
+
+def construction_tests2(top: int = 200) -> str:
+    """Round 6: the trend + low-vol score through an entry-20 / exit-40 rank buffer (monthly and half-yearly),
+    the no-anchor optimiser concentrated to its 25 largest weights, and a 70/30 core-satellite of the
+    Momentum 30 fund and the best sleeve (bought once, not rebalanced, so the fund side pays tax only at the end)."""
+    from . import construct as C
+    from .metrics import perf_stats
+    from .pitpanel import momentum30_pit
+    from .upgrades import OUT
+    P = prepare(top)
+    v3 = pd.read_pickle(OUT / f"oos_3m_pit{top}.pkl")
+    sc = trend_score(P, sorted(set(v3.index.get_level_values(0))))
+    cons = {"Rank buffer 20 / 40, every 20 sessions": (C.target_buffer, {"keep_rank": 40, "crash": "half"}),
+            "Rank buffer 20 / 40, every 125 sessions": (C.target_buffer, {"keep_rank": 40, "crash": "half", "every": 125}),
+            "Rank buffer 20 / 40, every 125 sessions, no crash guard": (C.target_buffer, {"keep_rank": 40, "every": 125}),
+            "Optimiser, total risk, 25 largest weights": (C.target_opt, {"tax_aware": True, "crash": "half",
+                                                                         "anchor": False, "max_names": 25})}
+    L = ["# Round 6 constructions on the point-in-time panel (trend + low-vol score)", "",
+         "| Construction | Before tax | After tax | Sharpe | Max drawdown | Turnover | Names |", "|---|---|---|---|---|---|---|"]
+    best, start = None, None
+    for name, (fn, kw) in cons.items():
+        pre = C.run(sc, P.data, P.bc, P.sectors, fn, tax=False, **kw)
+        post = C.run(sc, P.data, P.bc, P.sectors, fn, tax=True, **kw)
+        st = perf_stats(pre["returns"])
+        start = pre["returns"].index[0]
+        L.append(f"| {name} | {C._cagr(pre['returns']):+.1%} | {C._cagr(post['returns']):+.1%} | {st['Sharpe']:.2f} | "
+                 f"{st['MaxDrawdown']:.1%} | {pre['turnover']:.1f}x | {pre['names']:.0f} |")
+        if best is None or C._cagr(post["returns"]) > best[1]:
+            best = (name, C._cagr(post["returns"]), pre["returns"], post["returns"])
+        _log(name)
+    mom = momentum30_pit(P.data, P.members).loc[start:]
+    mom_post = C.after_tax_hold(mom)
+    st = perf_stats(mom)
+    L.append(f"| Momentum 30 replica (fund) | {C._cagr(mom):+.1%} | {C._cagr(mom_post):+.1%} | {st['Sharpe']:.2f} | "
+             f"{st['MaxDrawdown']:.1%} | | 30 |")
+    L += ["", f"## Core-satellite: Momentum 30 fund + the best sleeve ({best[0]})", "",
+          "Bought once on the first day and left to drift (no rebalancing, so no extra tax on the fund).", "",
+          "| Mix | Before tax | After tax | Sharpe | Max drawdown |", "|---|---|---|---|---|"]
+    for wf in (1.0, 0.7, 0.5):
+        def mix(a, b):
+            idx = a.index.intersection(b.index)
+            v = wf * (1 + a.reindex(idx).fillna(0)).cumprod() + (1 - wf) * (1 + b.reindex(idx).fillna(0)).cumprod()
+            return v.pct_change().fillna(v.iloc[0] - 1)
+        pre, post = mix(mom, best[2]), mix(mom_post, best[3])
+        st = perf_stats(pre)
+        L.append(f"| {wf:.0%} fund / {1 - wf:.0%} sleeve | {C._cagr(pre):+.1%} | {C._cagr(post):+.1%} | {st['Sharpe']:.2f} | "
+                 f"{st['MaxDrawdown']:.1%} |")
+    text = "\n".join(L)
+    (OUT / "pit_construction2.md").write_text(text)
+    return text
+
+
+def replica_anatomy(top: int = 200) -> str:
+    """Which part of the Momentum 30 recipe earns its return on the point-in-time panel: change one ingredient
+    at a time (weights, skip-month, volatility scaling, rebalance frequency, number of names)."""
+    from . import construct as C
+    from .metrics import perf_stats
+    from .pitpanel import build
+    from .upgrades import OUT
+    data, members, _, _ = build(top=top)
+    start = pd.Timestamp("2018-03-06")
+    variants = {"Replica as built (score x traded value, 6m+12m / vol, June+Dec, 30 names)": {},
+                "Equal weight instead of score x traded value": {"weighting": "equal"},
+                "Weight by score only (no traded-value tilt)": {"weighting": "score"},
+                "Skip the latest month (6-1, 12-1)": {"skip": 21},
+                "No volatility scaling": {"vol_scale": False},
+                "Rebalanced quarterly": {"months": (3, 6, 9, 12)},
+                "20 names": {"n": 20}, "50 names": {"n": 50}}
+    L = ["# Anatomy of the Momentum 30 replica (point-in-time universe, fund costs, tax at the end)", "",
+         "| Variant | After tax | Sharpe | Max drawdown |", "|---|---|---|---|"]
+    for name, kw in variants.items():
+        r = C.momentum30_replica(data, eligible=members, **kw).loc[start:]
+        s = perf_stats(r)
+        L.append(f"| {name} | {C._cagr(C.after_tax_hold(r)):+.1%} | {s['Sharpe']:.2f} | {s['MaxDrawdown']:.1%} |")
+        _log(name)
+    text = "\n".join(L)
+    (OUT / "pit_replica_anatomy.md").write_text(text)
     return text

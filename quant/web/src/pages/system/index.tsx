@@ -6,6 +6,7 @@ import { DataBoundary, EmptyState, Page, Reveal, Section, Skeleton } from '@/com
 import { CalendarClock, ICON } from '@/components/ui/icons'
 import { About, ReadingScores } from './components/About'
 import { DataFilesTable, DataStatusBanner } from './components/DataFiles'
+import { ExecutionCard } from './components/Execution'
 import { HorizonsTable } from './components/Horizons'
 import { Pipeline } from './components/Pipeline'
 import { ScheduleTimeline } from './components/ScheduleTimeline'
@@ -87,9 +88,14 @@ export default function SystemPage() {
           <div className="flex flex-1 flex-col gap-3 lg:gap-4">
             <DataBoundary state={meta} file="meta" skeleton={<Skeleton variant="table" rows={6} />}>
               {(m) => (
-                <Reveal>
-                  <HorizonsTable horizons={m.horizons} />
-                </Reveal>
+                <>
+                  <Reveal>
+                    <HorizonsTable horizons={m.horizons} />
+                  </Reveal>
+                  <Reveal>
+                    <ExecutionCard ex={m.execution} />
+                  </Reveal>
+                </>
               )}
             </DataBoundary>
             <Reveal delay={0.04}>

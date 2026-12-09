@@ -46,3 +46,20 @@ def test_day_first_dates_are_read_day_first(tmp_path):
     f.write_text("Date,Scrip Code,Side,Quantity,Price\n01-11-2025,SAIL,Buy,5,100\n10/01/2025,SAIL,Buy,5,90\n")
     df = T.read_tradebook(f)
     assert list(df["date"].dt.strftime("%Y-%m-%d")) == ["2025-01-10", "2025-11-01"]
+
+
+def test_execution_vs_plan_reference(tmp_path, monkeypatch):
+    import json
+    import pandas as pd
+    from quantmodel import trades as T
+    plans = tmp_path / "plans"
+    plans.mkdir()
+    (plans / "plan_2026-12-08.json").write_text(json.dumps({"orders": [{"ticker": "TCS.NS", "price": 1000.0}]}))
+    monkeypatch.setattr(T, "UP_OUT", tmp_path)
+    tr = pd.DataFrame({"date": [pd.Timestamp("2026-12-09")], "symbol": ["TCS"], "side": ["BUY"], "qty": [10.0],
+                       "price": [1003.0], "fees": [6.0]})
+    h, _ = T.apply({"cash": 20000.0}, tr)
+    e = h["executions"][-1]
+    assert e["reference"] == 1000.0 and e["plan_date"] == "2026-12-08"
+    assert e["slippage_bps"] == 30.0                  # paid 0.30% above the plan's reference
+    assert e["charges_bps"] == 6.0

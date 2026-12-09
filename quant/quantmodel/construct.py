@@ -436,7 +436,8 @@ def backtest(variant: str = "v3", key: str = "3m", sensitivity: bool = True) -> 
 
 def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, cost: float = 0.001,
                        eligible: pd.DataFrame | None = None, tilts: list | None = None,
-                       return_weights: bool = False):
+                       return_weights: bool = False, weighting: str = "tv", skip: int = 0, vol_scale: bool = True,
+                       months: tuple = (6, 12)):
     """Daily returns of an approximation of the NIFTY 200 Momentum 30 index, built on the same
     universe: at the end of June and December, 6- and 12-month returns divided by 1-year
     volatility, z-scored and averaged; the top 30 held with weights tilted by score x traded
@@ -446,10 +447,12 @@ def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, c
     rets = c.pct_change()
     lr = np.log(c).diff()
     vol = lr.rolling(252, min_periods=200).std() * np.sqrt(252)
-    r6, r12 = c / c.shift(126) - 1, c / c.shift(252) - 1
+    r6, r12 = c.shift(skip) / c.shift(126) - 1, c.shift(skip) / c.shift(252) - 1    # skip=21: 6-1 and 12-1 months
+    if not vol_scale:
+        vol = vol * 0 + 1.0
     tv = (c * data.volume).rolling(63, min_periods=40).mean()
     days = c.index
-    ends = [d for d, nxt in zip(days[:-1], days[1:]) if d.month in (6, 12) and nxt.month != d.month]
+    ends = [d for d, nxt in zip(days[:-1], days[1:]) if d.month in months and nxt.month != d.month]
     out = pd.Series(np.nan, index=days)
     w_prev = pd.Series(dtype=float)
     all_w = {}
@@ -464,7 +467,8 @@ def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, c
             sc = z(sc + wgt * z(f.loc[d].reindex(sc.index)).fillna(0))
         top = sc.sort_values(ascending=False).head(n)
         norm = top.where(top >= 0, 0).add(1).where(top >= 0, 1 / (1 - top))
-        raw = (norm * tv.loc[d].reindex(top.index)).dropna()
+        raw = (norm * tv.loc[d].reindex(top.index)).dropna() if weighting == "tv" else \
+            (norm if weighting == "score" else pd.Series(1.0, index=top.index))
         w = capped_weights(raw, {t: t for t in raw.index}, cap, 1.0)
         all_w[d] = w
         end = ends[k + 1] if k + 1 < len(ends) else days[-1]

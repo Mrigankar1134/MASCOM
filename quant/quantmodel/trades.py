@@ -84,10 +84,31 @@ def _fy(d: pd.Timestamp) -> str:
     return f"{y}-{(y + 1) % 100:02d}"
 
 
+MODEL_COST_BPS = 20.0          # the backtests' assumption: 0.20% a side, charges and slippage together
+
+
+def plan_reference(ticker: str, day: pd.Timestamp, plans_dir: Path | None = None) -> tuple[float | None, str | None]:
+    """(reference price, plan date): the order price of `ticker` on the latest archived sheet dated before
+    the trade (a 20:15 sheet is traded from the next session), at most 10 days old."""
+    d = plans_dir or (UP_OUT / "plans")
+    if not d.exists():
+        return None, None
+    for p in sorted(d.glob("plan_*.json"), reverse=True):
+        pd_ = pd.Timestamp(p.stem[5:])
+        if pd_ >= day or (day - pd_).days > 10:
+            continue
+        for o in json.loads(p.read_text()).get("orders", []):
+            if o.get("ticker") == ticker and o.get("price"):
+                return float(o["price"]), str(pd_.date())
+        return None, str(pd_.date())
+    return None, None
+
+
 def apply(h: dict, trades: pd.DataFrame, brokerage: float = 0.0) -> tuple[dict, list[str]]:
     from .taxlots import LONG_DAYS
     h.setdefault("positions", {})
     h.setdefault("processed_trades", [])
+    h.setdefault("executions", [])
     seen = set(h["processed_trades"])
     log = []
     sold_today: set[tuple[str, str]] = set()
@@ -102,6 +123,13 @@ def apply(h: dict, trades: pd.DataFrame, brokerage: float = 0.0) -> tuple[dict, 
         t = f"{r.symbol}.NS"
         value = r.qty * r.price
         fee = float(r.fees) if "fees" in trades and pd.notna(getattr(r, "fees", None)) else charges(r.side, value, brokerage)
+        ref, plan_day = plan_reference(t, r.date)
+        sign = 1 if r.side == "BUY" else -1
+        h["executions"].append({"date": str(r.date.date()), "ticker": t, "side": r.side, "qty": float(r.qty),
+                                "fill": float(r.price), "reference": ref, "plan_date": plan_day,
+                                "slippage_bps": round(sign * (r.price / ref - 1) * 1e4, 1) if ref else None,
+                                "charges_bps": round(fee / value * 1e4, 1) if value else None})
+        h["executions"] = h["executions"][-500:]
         pos = h["positions"].setdefault(t, {"lots": []})
         if "lots" not in pos:                        # simple form -> one lot
             pos = {"lots": [{"date": pos.get("bought", str(r.date.date())), "qty": pos.get("qty", 0),

@@ -410,6 +410,14 @@ def cmd_report(args) -> None:
         print("\nLanguage-model reading of ambiguous filings (a second opinion; the rules decide):")
         for r in lab.itertuples():
             print(f"- {r.ticker.replace('.NS', '')}: rules {r.rule_class} -> model {r.llm_class}: {r.reason}")
+    facts = llm.extract_facts(day)               # order size, guidance: forward-logged, never a gate
+    if len(facts):
+        big = facts[(facts["order_to_mcap"].fillna(0) >= 0.01) | facts["guidance_direction"].isin(["RAISED", "CUT"])]
+        if len(big):
+            print("\nLarge orders (1% of market cap or more) and guidance changes:")
+            for r in big.itertuples():
+                size = f"order ₹{r.order_value_cr:,.0f} cr = {r.order_to_mcap:.1%} of market cap" if pd.notna(r.order_to_mcap) else ""
+                print(f"- {r.ticker.replace('.NS', '')}: {size} {'' if r.guidance_direction == 'NONE' else 'guidance ' + r.guidance_direction}".rstrip())
     f = features(day)
     if len(f):
         OUT.mkdir(parents=True, exist_ok=True)

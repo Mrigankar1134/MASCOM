@@ -112,7 +112,7 @@ def _ca_adjusted_returns(close, prev, open_, tol: float = 0.025):
     return out.where(out.abs() < 0.5), int(hit.sum())
 
 
-def build(start: str = "2012-01-01", top: int = 200, keep: int = 260):
+def build(start: str = "2012-01-01", top: int = 200, keep: int = 260, total_return: bool = True):
     """(data, members, sectors, delisted): data has close/open/high/low/volume (adjusted); columns are
     tickers (latest symbol + .NS), one per company: ISINs that changed with a split are chained."""
     from .universes import get_universe
@@ -134,6 +134,18 @@ def build(start: str = "2012-01-01", top: int = 200, keep: int = 260):
     v = v[ever]
     close, prev = num["close"], num["prevclose"]
     r, n_ca = _ca_adjusted_returns(close, prev, num["open"])
+    n_div = 0
+    if total_return:                                 # dividends on the ex-date: (close + dividend) / previous close
+        from .corpactions import dividends
+        dv = dividends()
+        if len(dv):
+            dv = dv.assign(key=dv["isin"].map(root)).dropna(subset=["key"])
+            dv = dv[dv["key"].isin(set(ever))]
+            div = dv.pivot_table(index="ex_date", columns="key", values="dividend", aggfunc="sum")
+            div = div.reindex(index=close.index, columns=close.columns)
+            add = (div / prev).where(close.notna() & (div / prev < 0.3))
+            r = r.add(add.fillna(0)).where(r.notna())
+            n_div = int(add.notna().sum().sum())
     traded = close.notna()
     growth = (1 + r.fillna(0)).cumprod()
     # adjusted close: the return chain, scaled so the last traded price is the real one
@@ -158,7 +170,8 @@ def build(start: str = "2012-01-01", top: int = 200, keep: int = 260):
     sectors = {names[k]: sector_for(str(sym.get(k, "")), industry[k], hand) for k in ever}
     delisted = {names[k]: str(lastday[k].date()) for k in ever
                 if pd.notna(lastday[k]) and lastday[k] < close.index[-5]}
-    _log(f"{n_ca} bonus/split days where NSE's previous close was not adjusted, corrected")
+    _log(f"{n_ca} bonus/split days where NSE's previous close was not adjusted, corrected; "
+         f"{n_div} dividends added (total return: {total_return})")
     _log(f"panel {data.close.shape}; {len(delisted)} stopped trading before the end; "
          f"sectors: {pd.Series(sectors).value_counts().to_dict()}")
     return data, members, sectors, delisted

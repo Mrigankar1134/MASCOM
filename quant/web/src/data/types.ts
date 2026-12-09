@@ -22,6 +22,16 @@ export interface Meta {
   generated_at: Stamp; name: string; market: string; disclaimer: string;
   schedule: ScheduleJob[]; horizons: Horizon[];
   trades_sync?: TradesSync;
+  execution?: Execution;
+}
+/** Real fills (from synced tradebooks) against the plan's reference price; bps, positive = cost. */
+export interface ExecutionRow {
+  date: ISODate; ticker: string; side: string; qty: number; fill: number; reference: number | null;
+  plan_date: ISODate | null; slippage_bps: number | null; charges_bps: number | null;
+}
+export interface Execution {
+  model_bps: number; n: number; matched?: number; slippage_bps?: number | null; charges_bps?: number | null;
+  total_bps?: number | null; recent: ExecutionRow[];
 }
 
 // ---- plan.json

@@ -27,6 +27,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 PROVIDERS = {
@@ -361,3 +362,91 @@ def cmd_check(args) -> None:
 def add_commands(sub) -> None:
     p = sub.add_parser("llm-check", help="test the optional language-model connection")
     p.set_defaults(func=cmd_check)
+
+
+# --------------------------------------------------------------------------- #
+# 4. Structured facts from order and results filings (forward-logged for the news-features test)
+# --------------------------------------------------------------------------- #
+
+EXTRACT_SYSTEM = (
+    "From each Indian stock-exchange filing, extract facts stated in the text only. Answer JSON: {\"items\": [{\"id\": "
+    "..., \"order_value_cr\": number in rupees crore or null (convert lakh / million / billion to crore only when the "
+    "text states the unit; null if no value is stated), \"guidance_direction\": \"RAISED\" | \"MAINTAINED\" | \"CUT\" | "
+    "\"NONE\" (explicit management guidance on revenue, margin or growth only), \"is_one_off\": true | false | null "
+    "(the result or order is described as exceptional, one-time or non-recurring), \"evidence\": the words in the text "
+    "that support the order value or guidance, at most 20 words}]}. Never guess.")
+
+
+def _mcap_cr(ticker: str, price: float | None) -> float | None:
+    """Market cap in crore from the latest filed share count (fundamentals cache) x price."""
+    try:
+        from .fundamentals_pit import DIR
+        df = pd.read_csv(DIR / f"results_{ticker.removesuffix('.NS')}.csv").dropna(subset=["shares"])
+        return float(df["shares"].iloc[-1]) * float(price) / 1e7 if len(df) and price else None
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def extract_facts(day: pd.Timestamp, limit: int = 40) -> pd.DataFrame:
+    """Order value (and its share of market cap), guidance direction and one-off flags for the session's
+    order, catalyst and results filings. Logged to output/news/llm_facts.csv; never a gate or model input."""
+    from .news import OUT, ledger
+    led = ledger()
+    if led.empty or config() is None:
+        return pd.DataFrame()
+    t = led[pd.to_datetime(led["session"]) == day]
+    t = t[t["event_class"].isin(["CATALYST_POS", "CATALYST_NEG", "EARNINGS", "MATERIAL"])]
+    path = OUT / "llm_facts.csv"
+    done = set(pd.read_csv(path, dtype={"id": str})["id"]) if path.exists() else set()
+    t = t[~t["id"].astype(str).isin(done)]
+    if t.empty:
+        return pd.DataFrame()
+    t = t.assign(_g=group_filings(t)).drop_duplicates("_g").head(limit)
+    px = _last_prices(sorted(set(t["ticker"])))
+    rows, cfg = [], config()
+    for i in range(0, len(t), 10):
+        part = t.iloc[i:i + 10]
+        items = [{"id": str(r.id), "company": str(r.ticker).replace(".NS", ""), "class": r.event_class,
+                  "text": str(r.text if isinstance(getattr(r, "text", None), str) else r.summary)[:1500]}
+                 for r in part.itertuples()]
+        ans = _json(chat(EXTRACT_SYSTEM, json.dumps({"filings": items}, ensure_ascii=False), json_out=True,
+                         max_tokens=2000))
+        got = {str(x.get("id")): x for x in (ans or {}).get("items", []) if isinstance(x, dict)}
+        for r, it in zip(part.itertuples(), items):
+            x = got.get(str(r.id))
+            if not x:
+                continue
+            ov = x.get("order_value_cr")
+            ov = float(ov) if isinstance(ov, (int, float)) and ov > 0 else None
+            if ov is not None and not _value_in_text(ov, it["text"]):
+                ov = None                                # a value the text does not contain is dropped
+            g = x.get("guidance_direction") if x.get("guidance_direction") in ("RAISED", "MAINTAINED", "CUT", "NONE") else "NONE"
+            mcap = _mcap_cr(r.ticker, px.get(r.ticker))
+            rows.append({"id": str(r.id), "ticker": r.ticker, "session": str(day.date()), "class": r.event_class,
+                         "order_value_cr": ov, "mcap_cr": round(mcap, 1) if mcap else None,
+                         "order_to_mcap": round(ov / mcap, 5) if ov and mcap else None,
+                         "guidance_direction": g, "is_one_off": x.get("is_one_off") if isinstance(x.get("is_one_off"), bool) else None,
+                         "evidence": str(x.get("evidence", ""))[:200], "model": cfg["model"]})
+    df = pd.DataFrame(rows)
+    if len(df):
+        df.to_csv(path, mode="a", header=not path.exists(), index=False)
+    _log(f"facts: {len(t)} filings sent, {len(df)} logged")
+    return df
+
+
+def _value_in_text(v: float, text: str) -> bool:
+    """The crore value, or the lakh / million / billion figure it came from, appears in the text."""
+    flat = text.replace(",", "")
+    nums = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", flat)]
+    cands = [v, v * 100, v * 10, v / 100]                 # crore, lakh, million, billion
+    return any(abs(n - c) <= max(0.01, 0.005 * c) for n in nums for c in cands)
+
+
+def _last_prices(tickers: list[str]) -> dict:
+    try:
+        from .forecast_cli import load_daily
+        data = load_daily("india_wide")[0]
+        last = data.close.ffill().iloc[-1]
+        return {t: float(last[t]) for t in tickers if t in last.index and np.isfinite(last[t])}
+    except Exception:                                    # noqa: BLE001
+        return {}

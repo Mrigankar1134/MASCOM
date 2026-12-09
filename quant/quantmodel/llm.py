@@ -104,6 +104,50 @@ CLASSIFY_SYSTEM = (
     "\"<= 20 words\"}]}.")
 
 
+_SYN = [(r"\b(disposal|divest\w*|disinvest\w*|sale of (unit|division|subsidiar\w*|business))\b", " divest "),
+        (r"\b(acquisition|acquir\w*)\b", " acquire "), (r"\b(amalgamation|merger|scheme of arrangement)\b", " merge "),
+        (r"\b(allotment|allot\w*)\b", " allot "), (r"\b(financial results?|results?)\b", " results ")]
+_STOP = set("the of and or to in on for a an by with has have informed exchange about regarding update company "
+            "limited ltd intimation under regulation sebi lodr subject is be this that from as at its xbrl".split())
+
+
+def _tokens(text: str, company: str = "") -> set[str]:
+    t = str(text).lower()
+    for pat, rep in _SYN:
+        t = re.sub(pat, rep, t)
+    drop = set(re.findall(r"[a-z]+", str(company).lower()))
+    return {w for w in re.findall(r"[a-z]{3,}", t) if w not in _STOP and w not in drop}
+
+
+def group_filings(df: pd.DataFrame, sim: float = 0.5, hours: float = 24.0) -> pd.Series:
+    """Group id per row: one company's filings within `hours` that are the same disclosure, i.e. (a) the
+    same filing from two feeds, (b) NSE's companion '-XBRL' copy, or (c) word overlap (Jaccard, with
+    synonyms such as disposal/divestment folded together) of at least `sim`."""
+    g = pd.Series(range(len(df)), index=df.index)
+    t = pd.to_datetime(df["published_at_ist"])
+    text = (df["summary"].fillna("").astype(str) + " " + df.get("text", pd.Series("", index=df.index)).fillna("").astype(str))
+    for tk, idx in df.groupby("ticker").groups.items():
+        idx = list(t.loc[idx].sort_values().index)
+        tok = {i: _tokens(text[i], tk.replace(".NS", "")) for i in idx}
+        xb = {i: "xbrl" in text[i].lower() for i in idx}
+        def join(a, b):
+            old, new = g[b], g[a]
+            g[g == old] = new
+        for a_pos, a in enumerate(idx):
+            for b in idx[a_pos + 1:]:
+                if (t[b] - t[a]).total_seconds() > hours * 3600:
+                    break
+                ta, tb = tok[a], tok[b]
+                if len(ta & tb) / max(len(ta | tb), 1) >= sim:
+                    join(a, b)
+        plain = [i for i in idx if not xb[i]]
+        for x in (i for i in idx if xb[i]):           # an XBRL copy joins the nearest plain filing within 2 hours
+            near = min(plain, key=lambda i: abs((t[i] - t[x]).total_seconds()), default=None)
+            if near is not None and abs((t[near] - t[x]).total_seconds()) <= 2 * 3600:
+                join(near, x)
+    return g
+
+
 def classify_ambiguous(day: pd.Timestamp, limit: int = 60) -> pd.DataFrame:
     """Suggested classes for the session's ambiguous filings (forward-only, logged, not used as a gate)."""
     from .news import OUT, ledger
@@ -114,13 +158,18 @@ def classify_ambiguous(day: pd.Timestamp, limit: int = 60) -> pd.DataFrame:
     amb = t[(t["event_class"] == "OTHER") | ((t["event_class"] == "MATERIAL") & (t["sentiment"].fillna(0) == 0))]
     path = OUT / "llm_labels.csv"
     done = set(pd.read_csv(path)["id"].astype(str)) if path.exists() else set()
-    amb = amb[~amb["id"].astype(str).isin(done)].head(limit)
+    amb = amb[~amb["id"].astype(str).isin(done)]
     if amb.empty:
         return pd.DataFrame()
+    # one call per disclosure: duplicates (two feeds, XBRL companions, same text) share the label
+    amb = amb.assign(_g=group_filings(amb), _xbrl=amb["summary"].astype(str).str.lower().str.contains("xbrl"),
+                     _len=amb["text"].astype(str).str.len() if "text" in amb else 0)
+    reps = amb.sort_values(["_xbrl", "_len"], ascending=[True, False]).drop_duplicates("_g").head(limit)
+    members = amb.groupby("_g")
     cfg = config()
     rows = []
-    for i in range(0, len(amb), 15):
-        part = amb.iloc[i:i + 15]
+    for i in range(0, len(reps), 15):
+        part = reps.iloc[i:i + 15]
         items = [{"id": str(r.id), "company": str(r.ticker).replace(".NS", ""),
                   "text": str(r.text if isinstance(getattr(r, "text", None), str) else r.summary)[:900]}
                  for r in part.itertuples()]
@@ -130,15 +179,17 @@ def classify_ambiguous(day: pd.Timestamp, limit: int = 60) -> pd.DataFrame:
         for r in part.itertuples():
             x = got.get(str(r.id))
             if x and x.get("class") in LABELS:
-                rows.append({"id": str(r.id), "ticker": r.ticker, "session": str(day.date()),
-                             "rule_class": r.event_class, "llm_class": x["class"],
-                             "reason": str(x.get("reason", ""))[:200], "model": cfg["model"],
-                             "at": pd.Timestamp.now("Asia/Kolkata").strftime("%Y-%m-%d %H:%M")})
+                for m in members.get_group(r._g).itertuples():
+                    rows.append({"id": str(m.id), "ticker": r.ticker, "session": str(day.date()),
+                                 "rule_class": m.event_class, "llm_class": x["class"],
+                                 "reason": str(x.get("reason", ""))[:200], "model": cfg["model"],
+                                 "at": pd.Timestamp.now("Asia/Kolkata").strftime("%Y-%m-%d %H:%M"),
+                                 "dup_of": "" if m.id == r.id else str(r.id)})
     df = pd.DataFrame(rows)
     if len(df):
         OUT.mkdir(parents=True, exist_ok=True)
         df.to_csv(path, mode="a", header=not path.exists(), index=False)
-    _log(f"{len(amb)} ambiguous filings sent, {len(df)} labelled")
+    _log(f"{len(amb)} ambiguous filings, {len(reps)} distinct disclosures sent, {len(df)} labelled")
     return df
 
 

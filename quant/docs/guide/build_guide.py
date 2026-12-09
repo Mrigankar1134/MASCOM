@@ -601,20 +601,23 @@ def build():
                 "split-adjusted)"],
                ["Fyers (v3 API)", "5-minute bars for recent months; today's bars live", "Live cross-check and gap "
                 "filling", "Needs a daily login; slow pacing (1.2 s per request) to avoid rate limits"],
-               ["NSE archives", "Delivery % (MTO files) and stock futures (F&O bhavcopy), 2016 onward",
+               ["NSE archives", "Delivery % (MTO files) and stock futures (F&amp;O bhavcopy), 2016 onward",
                 "Tested as features (v5)", "Published after the close, so lagged one trading day"],
                ["IIM Ahmedabad", "India market, size, value and momentum factor returns, survivorship-adjusted",
                 "Checking whether returns are skill or factor exposure", "Daily, 1993-2025"],
-           ], [26 * mm, 46 * mm, 40 * mm, cw - 112 * mm]),
+           ], [31 * mm, 45 * mm, 38 * mm, cw - 114 * mm]),
            Spacer(1, 8),
            P("Universes", "h2"),
            *bullets([
                "<b>india</b> (74 stocks): large caps, used by the daily horizon models and the forecast commands.",
                "<b>india_wide</b> (183 stocks): liquid NSE stocks with sectors (hand-assigned for the 109 added "
-               "names), used by the 3-month engine and the intraday tracker.",
+               "names), used by the 3-month engine and the intraday tracker. One, ICICIPRULI, has under 300 days "
+               "of Yahoo history and is dropped by the daily loader, so screens built from Yahoo show 182.",
+               "<b>Point-in-time</b> (pit-backtest): the 200 most traded stocks on each date from NSE's bhavcopy, "
+               "delisted companies included; 1,038 companies since 2013. Research is judged on this one.",
                "<b>Liquid at the time</b>: for portfolio decisions, only the 100 most traded stocks on each date "
-               "(63-day average traded value) are eligible. This removes most of the bias from using today's list "
-               "of stocks (see section 9).",
+               "(63-day average traded value) are eligible. This reduces the bias from using today's list of "
+               "stocks but does not remove it: the point-in-time re-run shows how much is left (section 11).",
            ]),
            P("The intraday bar store", "h2"),
            P("5-minute bars are kept in monthly compressed files, one per field (open, high, low, close, volume), "
@@ -670,10 +673,10 @@ def build():
                "distance from VWAP; relative volume;",
                "against its own sector: the return since the open and over the last 30 minutes, each minus the "
                "sector's equal-weight move (these replaced NIFTY's own moves, the time of day and the weekday);",
-               "conviction: (close - VWAP) / 14-day ATR x log relative volume.",
-               "Each prediction is also tagged when the company filed with NSE that day (a flag, not an input).",
+               "conviction: (close - VWAP) / 14-day ATR x log relative volume. (Each prediction is also tagged "
+               "when the company filed with NSE that day: a flag, not an input.)",
            ])]
-    st.append(PageBreak())
+    st.append(CondPageBreak(150 * mm))
 
     # 4 Predicted
     st += [P("4. What is predicted", "h1"),
@@ -746,15 +749,16 @@ def build():
                ["Horizon", "Status", "Why"],
                ["Intraday setups (ORB / VWAP)", "No edge", "5 years, 60,477 setups: about −0.11% per trade after "
                 "costs"],
-               ["Intraday tracker", "Tracking only", "Real but small signal (IC +0.035, t 6.7 over 250 sessions); "
-                "top-vs-bottom +0.06%, below the ~0.15% cost of a round trip"],
+               ["Intraday tracker", "Tracking only", "Real but small signal: the adopted sector-relative set has IC "
+                "+0.048 (t 9.0) over 250 sessions and a top-vs-bottom spread of +0.08% a day, below the ~0.15% "
+                "cost of a round trip"],
                ["Next session", "AVOID calls only", "The AVOID side passed its tests; BUY did not"],
                ["1 day, 1 week", "No calls", "Not significant"],
                ["1 month", "Gated (probation)", "Edge did not clear a 0.40% round trip after survivorship"],
                ["3 months (forecast command)", "Gated", "Old engine's edge was a small-cap tilt"],
-               ["3 months (v3 plan)", "Used for the plan", "Size-neutral edge +2.2% a quarter vs the average stock "
-                "(t 5.4); not significant after factor and overfitting checks, and not clearly better than a "
-                "Momentum 30 index fund after tax (sections 7 and 11)"],
+               ["3 months (v3 plan)", "Research only", "On today's list: +2.2% a quarter vs the average stock (t 5.4). "
+                "On the point-in-time universe: IC 0.033, and 0.012 since 2020; the plan made 10.7% after tax vs "
+                "20.4% for a Momentum 30 replica (section 11)"],
                ["1 year", "Gated", "Edge came from size, mostly survivorship"],
            ], [38 * mm, 32 * mm, cw - 70 * mm]),
            Spacer(1, 6),
@@ -874,7 +878,8 @@ def build():
            Table([[shot("news-llm.jpg", 52 * mm),
                    [P("About a third of filings match no rule (OTHER), or match one with no clear direction. At 20:05 "
                       "these go to Gemini 3.5 Flash-Lite through Google's API, with the classes and their meanings; it "
-                      "returns a class and a one-line reason for each."),
+                      "returns a class and a one-line reason for each. Duplicates are sent once: the same filing "
+                      "from two feeds, NSE's companion '-XBRL' copy, or the same text under another category."),
                     *bullets([
                         "<b>HARD_VETO from the model blocks adding</b> to that stock for 10 sessions, exactly like a "
                         "rule-based veto: the optimiser caps it at the weight already held. It never forces a sale, "
@@ -1035,7 +1040,54 @@ def build():
            P("Also in round 4: sell and trim timing in the tracker; a liquidity-scaled market-impact term in the "
              "optimiser (tested: no effect below ₹5 crore, slightly worse at ₹50 crore, so off); sync-trades for "
              "broker tradebooks; and Gemini as a fail-open reader of ambiguous filings, whose veto blocks adding "
-             "like the rules' (section 9), plus a brief of the sheet and a contract-note reader.", "small")]
+             "like the rules' (section 9), plus a brief of the sheet and a contract-note reader.", "small"),
+           CondPageBreak(150 * mm),
+           P("Round 5: why v3 failed there, and what to build instead", "h2"),
+           P("Each feature's rank correlation with the 3-month excess return, 2014-2026 (t adjusted for "
+             "overlapping windows), on the point-in-time universe and on today's list:"),
+           table([
+               ["Feature", "Point-in-time", "Today's list"],
+               ["12-1 / 6-1 momentum", "+0.047 / +0.039", "+0.056 / +0.047"],
+               ["52-week-high proximity", "+0.061 (t 2.2)", "+0.030 (t 1.2)"],
+               ["1-month and 5-day return (reversal)", "+0.013 / +0.008", "+0.008 / −0.001"],
+               ["Idiosyncratic volatility", "−0.066 (t −2.2)", "+0.030 (t 1.1)"],
+               ["Max drawdown, 1 year (higher = shallower)", "+0.071 (t 2.1)", "+0.025 (t 0.8)"],
+               ["Size (traded value)", "−0.010 (t −0.7)", "−0.097 (t −5.9)"],
+           ], [80 * mm, 40 * mm, cw - 120 * mm]),
+           P("Reversal was not the problem: it is near zero on both. What flips is risk and size. On today's list "
+             "small, volatile, beaten-down stocks look good because they are the ones that came back; on the real "
+             "universe low idiosyncratic volatility, shallow drawdowns and nearness to the 52-week high win.",
+             "small"),
+           table([
+               ["On the point-in-time panel, 2018-2026", "IC (t)", "Since 2020", "After tax"],
+               ["v3 as published", "+0.033 (1.8)", "+0.012", "10.1%"],
+               ["v3 without the reversal features", "+0.033 (1.8)", "+0.012", "10.1%"],
+               ["v3 with no sector median in the target", "+0.034 (1.9)", "+0.013", "10.8%"],
+               ["Trend + low-volatility Ridge", "+0.041 (1.5)", "+0.013", "10.7%"],
+               ["Trend + low-volatility score, no model", "+0.069 (2.7)", "+0.032", "12.8%"],
+               ["Momentum 30 replica + 52-week-high tilt (fund)", "", "", "20.6%"],
+               ["Momentum 30 replica (fund)", "", "", "20.4%"],
+               ["Momentum 30 replica, run yourself (taxed each rebalance)", "", "", "19.7%"],
+           ], [90 * mm, 26 * mm, 22 * mm, cw - 138 * mm]),
+           Spacer(1, 4),
+           P("A plain score of momentum, 52-week-high proximity and low idiosyncratic volatility doubles the IC of "
+             "every Ridge variant, but the optimiser, which stays close to an equal-weight basket of the 100 most "
+             "traded stocks (9.1%), still turns it into 12.8%. Added to the Momentum 30 construction, the same "
+             "signals raise the Sharpe ratio slightly and the return not at all. Nothing passes the gate; the "
+             "Momentum 30 fund stays the default, and holding the fund beats running its holdings yourself by "
+             "about 0.7 points a year after tax.", "small"),
+           *bullets([
+               "<b>Optimiser units fixed.</b> The IC is for 63 days but the risk is per 20-day rebalance, so alpha "
+               "was 1.78x too large (as if gamma were 5.6, not 10). Scaled by √(20/63): 10.1% after tax and 1.3x "
+               "turnover on the point-in-time panel, against 10.7% and 1.8x; the same conclusion. Section 7's "
+               "table on today's list predates the fix.",
+               "<b>Delisting haircut.</b> 23 members stopped trading in distress (DHFL, Jet Airways, Future Retail, "
+               "HDIL, Lakshmi Vilas Bank and others; share-swap bank mergers excluded). Valuing them 30% or 50% "
+               "below their last trade changes nothing: no strategy held one when it stopped trading.",
+               "<b>Quality as a junk gate</b> (drop the bottom 15-20% by ROE and cash backing before the Momentum "
+               "30 selection) is being tested once NSE results for the 500 missing point-in-time members are "
+               "collected.",
+           ])]
     st.append(PageBreak())
 
     # 12 infra
@@ -1172,6 +1224,8 @@ def build():
                ["pit-collect / pit-universe", "Daily bhavcopy archive; point-in-time top-N and the survivorship gap"],
                ["pit-backtest [--top 200]", "v3 and the plan on the point-in-time bhavcopy universe (delisted "
                 "stocks included)"],
+               ["pit-experiments / pit-momentum / pit-quality", "Feature diagnosis and model variants; Momentum 30 "
+                "with tilts, fund vs self-run; quality junk gate (all point-in-time)"],
                ["horizon-blend", "63-day vs 126-day targets, as selection and as the after-tax plan"],
                ["robustness", "Factor alpha, probability of backtest overfitting, deflated Sharpe"],
                ["intraday-collect --source upstox", "Grows the 5-minute bar store"],

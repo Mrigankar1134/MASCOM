@@ -1,0 +1,400 @@
+"""What to build on the point-in-time panel: why v3 failed there, and what beats a Momentum 30 fund.
+
+    python -m quantmodel pit-experiments            # writes output/upgrades/pit_experiments.md (about an hour)
+
+1. Diagnosis: the IC of each feature group against 3-month excess returns, on the point-in-time
+   universe and on today's stock list, and the IC of the sector-neutral vs market-relative target.
+2. Model variants, each a walk-forward on the point-in-time panel (same purge, refits, window):
+   v3 as published; v3 without the short-term reversal group; v3 with a market-relative target
+   (no sector median); and a trend + low-volatility Ridge (momentum, 52-week-high, trend, low
+   idiosyncratic volatility; market-relative target; no size/beta neutralisation). Plus a
+   model-free trend + low-volatility score.
+3. Each through the tax-aware optimiser (crash guard half), with the alpha horizon fix, against the
+   Momentum 30 replica on the same universe. The gate for any new model: beat that replica after tax.
+4. Delisting haircut sensitivity: distress delistings (NSE compulsory/liquidation, or a price
+   collapse before the last trade; mergers excluded) exit 30% or 50% below their last traded price.
+"""
+
+from __future__ import annotations
+
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+
+REVERSAL = ["ret_1m", "ret_5d", "ret_1d", "rsi_14", "dist_20d_high", "dist_20d_low"]
+TREND_LOWVOL = ["mom_12_1", "mom_6_1", "dist_52w_high", "trend_200", "sma_50_200", "idio_vol_252", "vol_252",
+                "downside_vol_126"]
+# Share-swap mergers that look like collapses (PSU bank amalgamations of 2019-2020): never a distress exit
+MERGERS = {"ALBK", "ANDHRABANK", "CORPBANK", "ORIENTBANK", "SYNDIBANK", "UNITEDBNK", "VIJAYABANK", "DENABANK",
+           "HDFC", "INGVYSYABK", "MINDTREE", "ABIRLANUVO", "TATASTLBSL", "CADILAHC", "RANBAXY"}
+
+
+def _log(m: str) -> None:
+    print(f"[pitexp] {m}", file=sys.stderr, flush=True)
+
+
+def distress(data, members, delisted: dict) -> dict[str, str]:
+    """Stocks whose trading stopped in distress: NSE compulsory/liquidation delisting, or a fall of 60%
+    in the last 6 months, or 30% with a last price under ₹50. Mergers and share swaps are excluded."""
+    from .pitpanel import BHAV
+    try:
+        x = pd.read_excel(BHAV / "delisted.xlsx")
+        kind = dict(zip(x["Symbol"].astype(str).str.strip(), x["Type of Delisting"].astype(str).str.strip()))
+    except Exception:                                    # noqa: BLE001
+        kind = {}
+    out = {}
+    for t, last in delisted.items():
+        sym = t.removesuffix(".NS").split("~")[0]
+        if sym in MERGERS or not members[t].any():
+            continue
+        s = data.close[t].loc[:pd.Timestamp(last)].dropna()
+        r = s.iloc[-1] / s.iloc[-127] - 1 if len(s) > 127 else np.nan
+        k = kind.get(sym, "")
+        if any(w in k for w in ("Compulsory", "Liquidation", "gazette")) or r <= -0.6 or (r <= -0.3 and s.iloc[-1] < 50):
+            out[t] = last
+    return out
+
+
+def haircut(data, dist: dict, h: float):
+    """A copy of `data` where each distress stock, after its last trade, is worth (1 - h) x its last price."""
+    if h <= 0 or not dist:
+        return data
+    c = data.close.copy()
+    for t, last in dist.items():
+        after = c.index > pd.Timestamp(last)
+        c.loc[after, t] = c.loc[after, t] * (1 - h)
+    return SimpleNamespace(**{**vars(data), "close": c})
+
+
+def prepare(top: int = 200, key: str = "3m"):
+    from . import forecast as F
+    from .forecast_cli import _with_labels, load_daily
+    from .pitpanel import build
+    data, members, sectors, delisted = build(top=top)
+    _, bc, bo, _ = load_daily("india_wide")
+    bc = bc.reindex(data.close.index).ffill()
+    feats = F.daily_features(data, bc)
+    names = list(F.DAILY_FEATURES)
+    steps = data.close.index
+    base = F.long_panel(feats, F.RAW_DAILY, steps)
+    hz = F.HORIZONS[key]
+    fwd, ex = F.daily_labels(data, bc, bo, hz)
+    panel = _with_labels(base, fwd, ex)
+    st = lambda df: df.stack(future_stack=True).reindex(panel.index).to_numpy()  # noqa: E731
+    mem = members.reindex_like(fwd).fillna(False).astype(bool)
+    vol = np.log(data.close).diff().rolling(63, min_periods=40).std() * np.sqrt(hz.h)
+    mk = fwd.where(mem)
+    mktrel = (fwd.sub(mk.median(axis=1), axis=0)) / vol.replace(0, np.nan)
+    panel = panel.assign(target=st(F.sector_resid_target(fwd, data.close, sectors, hz.h)), target_mkt=st(mktrel))
+    panel = panel[members.stack(future_stack=True).reindex(panel.index).fillna(False).to_numpy()]
+    _log(f"panel {len(panel):,} rows")
+    return SimpleNamespace(data=data, members=members, sectors=sectors, delisted=delisted, bc=bc, bo=bo,
+                           panel=panel, names=names, steps=steps, hz=hz, fwd=fwd)
+
+
+def walk(P, feats: list[str], target: str, neutral: bool, tag: str) -> pd.DataFrame:
+    from . import forecast as F
+    from .upgrades import MODELS, OUT
+    path = OUT / f"oos_3m_pit_{tag}.pkl"
+    if path.exists():
+        return pd.read_pickle(path)
+    p = P.panel.copy()
+    p["target"] = p[target]
+    fl = list(feats)
+    if neutral:
+        p, fl = F.neutralize(p, list(feats) + [b for b in F.NEUTRAL_BY if b not in feats])
+        fl = [f for f in fl if f in feats]
+    _log(f"{tag}: {len(fl)} features, target {target}, neutral {neutral}")
+    oos = F.run_walk_forward(p, P.steps, P.hz, fl, model_factory=MODELS["resid"], checkpoint=OUT / f"ckpt_3m_pit_{tag}.pkl")
+    dv = np.log((P.data.close * P.data.volume).rolling(63, min_periods=40).mean())
+    oos["log_tv"] = dv.stack(future_stack=True).reindex(oos.index).to_numpy()
+    oos.to_pickle(path)
+    return oos
+
+
+def trend_score(P, dates) -> pd.DataFrame:
+    """Model-free: mean of within-date z-scores of 12-1 and 6-1 momentum over 1-year volatility,
+    52-week-high proximity, and minus idiosyncratic volatility."""
+    from scipy.stats import norm
+    p = P.panel
+    p = p[p.index.get_level_values(0).isin(set(dates))]
+    def z(col):
+        return p[col].groupby(level=0).transform(lambda x: norm.ppf(x.rank(pct=True).clip(0.01, 0.99)))
+    s = (z("mom_12_1") + z("mom_6_1") + z("dist_52w_high") - z("idio_vol_252")) / 4
+    return pd.DataFrame({"p_beat_raw": s, "fwd": p["fwd"], "excess": p["excess"]})
+
+
+def plan(oos, data, bc, sectors, **kw) -> dict:
+    from . import construct as C
+    from .metrics import perf_stats
+    o = {"tax_aware": True, "crash": "half", **kw}
+    pre = C.run(oos, data, bc, sectors, C.target_opt, tax=False, **o)
+    post = C.run(oos, data, bc, sectors, C.target_opt, tax=True, **o)
+    s = perf_stats(pre["returns"])
+    return {"pre": C._cagr(pre["returns"]), "post": C._cagr(post["returns"]), "sharpe": s["Sharpe"],
+            "mdd": s["MaxDrawdown"], "turnover": pre["turnover"], "start": pre["returns"].index[0]}
+
+
+def feature_ic(panel: pd.DataFrame, feats: list[str], label: str = "excess", start: str = "2014") -> pd.Series:
+    p = panel[panel.index.get_level_values(0) >= pd.Timestamp(start)]
+    dates = sorted(set(p.index.get_level_values(0)))[::5]
+    p = p[p.index.get_level_values(0).isin(set(dates))]
+    out = {}
+    for f in feats:
+        ic = p[[f, label]].dropna().groupby(level=0).apply(lambda g: g[f].rank().corr(g[label].rank()) if len(g) > 20 else np.nan)
+        ic = ic.dropna()
+        out[f] = (ic.mean(), ic.mean() / ic.std() * np.sqrt(len(ic) / 13))      # 63-day overlap: ~13x fewer independent
+    return pd.Series(out)
+
+
+def run_all(top: int = 200) -> str:
+    from . import construct as C
+    from . import forecast as F
+    from .audit import selection
+    from .pitpanel import momentum30_pit
+    from .universes import get_universe
+    from .upgrades import OUT, _panel
+    P = prepare(top)
+    today = set(get_universe("india_wide").tickers)
+    L = ["# Point-in-time experiments: why v3 failed, and what to build instead", ""]
+
+    # 1. Diagnosis
+    groups = {"12-1 momentum": "mom_12_1", "6-1 momentum": "mom_6_1", "52-week-high proximity": "dist_52w_high",
+              "1-month return (reversal)": "ret_1m", "5-day return": "ret_5d", "RSI(14)": "rsi_14",
+              "distance from 20-day low": "dist_20d_low", "idiosyncratic volatility": "idio_vol_252",
+              "max drawdown (1y)": "max_dd_252", "size (traded value)": "dollar_vol_63"}
+    pit_ic = feature_ic(P.panel, list(groups.values()))
+    bp, *_ = _panel("india_wide", "3m", False, start="2013-01-01")
+    surv_ic = feature_ic(bp, list(groups.values()))
+    L += ["## 1. Which signals survive without survivorship", "",
+          "Rank correlation of each raw feature with the 3-month return in excess of NIFTY, 2014-2026 "
+          "(t adjusted for overlapping windows).", "",
+          "| Feature | Point-in-time universe | Today's 183-stock list |", "|---|---|---|"]
+    for name, f in groups.items():
+        a, b = pit_ic[f], surv_ic[f]
+        L.append(f"| {name} | {a[0]:+.3f} (t {a[1]:.1f}) | {b[0]:+.3f} (t {b[1]:.1f}) |")
+    _log("diagnosis done")
+
+    # 2. Variants
+    names = [f for f in P.names if f not in ("dow",)]
+    variants = {
+        "v3 as published (sector-neutral target, all features, size/beta neutral)": ("v3", None),
+        "v3 without the reversal group": ("norev", ([f for f in names if f not in REVERSAL], "target", True)),
+        "v3 with a market-relative target (no sector median)": ("mkt", (names, "target_mkt", True)),
+        "Trend + low-vol Ridge (market-relative target, not neutralised)": ("trend", (TREND_LOWVOL, "target_mkt", False)),
+    }
+    oos = {}
+    for label, (tag, spec) in variants.items():
+        oos[label] = pd.read_pickle(OUT / f"oos_3m_pit{top}.pkl") if spec is None else walk(P, *spec, tag=tag)
+    ref = oos[next(iter(oos))]
+    dates = sorted(set(ref.index.get_level_values(0)))
+    oos["Trend + low-vol score (no model)"] = trend_score(P, dates)
+    L += ["", "## 2. Stock selection on the point-in-time universe (3 months, out of sample)", "",
+          "| Variant | IC (t), all | IC (t), 2020 on | Top fifth vs average (t) |", "|---|---|---|---|"]
+    for label, o in oos.items():
+        d = o.index.get_level_values(0)
+        m, m2 = selection(o, P.hz, 0.004), selection(o[d >= pd.Timestamp("2020")], P.hz, 0.004)
+        L.append(f"| {label} | {m['ic']:+.3f} ({m['ic_t']:.1f}) | {m2['ic']:+.3f} ({m2['ic_t']:.1f}) | "
+                 f"{m['top_vs_avg']:+.2%} ({m['top_vs_avg_t']:.1f}) |")
+    _log("selection done")
+
+    # 3. Through the optimiser
+    rows = []                                          # (label, result, oos key, extra kwargs)
+    for label, o in oos.items():
+        rows.append((label + " (alpha horizon fixed)", plan(o, P.data, P.bc, P.sectors), label, {}))
+        _log(f"plan: {label}")
+    v3 = next(iter(oos))
+    rows.insert(1, ("v3 as published, old alpha scaling", plan(oos[v3], P.data, P.bc, P.sectors, h_scale=1.0), v3,
+                    {"h_scale": 1.0}))
+    start = rows[0][1]["start"]
+    mom = momentum30_pit(P.data, P.members).loc[start:]
+    nb = P.bc.pct_change().loc[start:].fillna(0)
+    from .metrics import perf_stats
+    L += ["", f"## 3. Through the tax-aware optimiser ({start.date()} to {P.data.close.index[-1].date()})", "",
+          "0.20% a side, crash guard half, taxed by financial year and sold at the end.", "",
+          "| Strategy | Before tax | After tax | Sharpe | Max drawdown | Turnover |", "|---|---|---|---|---|---|"]
+    for label, r, _, _ in rows:
+        L.append(f"| {label} | {r['pre']:+.1%} | {r['post']:+.1%} | {r['sharpe']:.2f} | {r['mdd']:.1%} | {r['turnover']:.1f}x |")
+    for label, r in (("Momentum 30 replica, same universe (fund: TER, tax at the end)", mom), ("NIFTYBEES", nb)):
+        s = perf_stats(r)
+        L.append(f"| {label} | {C._cagr(r):+.1%} | {C._cagr(C.after_tax_hold(r)):+.1%} | {s['Sharpe']:.2f} | "
+                 f"{s['MaxDrawdown']:.1%} | |")
+    gate = C._cagr(C.after_tax_hold(mom))
+    best = max(rows, key=lambda x: x[1]["post"])
+    L += ["", f"Gate: beat the Momentum 30 replica after tax ({gate:+.1%}). Best variant: {best[0]} "
+          f"({best[1]['post']:+.1%}): {'PASSES' if best[1]['post'] > gate else 'does not pass'}."]
+
+    # 4. Delisting haircut
+    dist = distress(P.data, P.members, P.delisted)
+    L += ["", "## 4. Delisting haircut sensitivity", "",
+          f"{len(dist)} members stopped trading in distress (NSE compulsory or liquidation delisting, or a 60% fall in "
+          "the last 6 months, or 30% with a last price under ₹50; share-swap mergers excluded): "
+          + ", ".join(sorted(t.removesuffix('.NS') for t in dist)) + ".", "",
+          "Portfolio returns with each distress stock worth less than its last traded price after it stops "
+          "trading (the same predictions; labels unchanged):", "",
+          "| Strategy, after tax | Last price | -30% | -50% |", "|---|---|---|---|"]
+    keep = [rows[0], best] if best[0] != rows[0][0] else [rows[0]]
+    for label, _, key, kw in keep:
+        vals = [plan(oos[key], haircut(P.data, dist, h), P.bc, P.sectors, **kw)["post"] for h in (0.0, 0.3, 0.5)]
+        L.append(f"| {label} | " + " | ".join(f"{v:+.1%}" for v in vals) + " |")
+    vals = [C._cagr(C.after_tax_hold(momentum30_pit(haircut(P.data, dist, h), P.members).loc[start:])) for h in (0.0, 0.3, 0.5)]
+    L.append("| Momentum 30 replica | " + " | ".join(f"{v:+.1%}" for v in vals) + " |")
+    _log("haircut done")
+    text = "\n".join(L)
+    (OUT / "pit_experiments.md").write_text(text)
+    return text
+
+
+
+
+def momentum_variants(top: int = 200) -> str:
+    """The Momentum 30 construction (top 30, end of June and December, score x traded value, 5% cap) with
+    the signals that survived the point-in-time check added as tilts. Run as a fund (expense ratio, tax
+    only at the end) to compare signals, and self-run (0.20% a side, Indian tax on every rebalance)."""
+    from . import construct as C
+    from .metrics import perf_stats
+    from .pitpanel import build
+    from .forecast_cli import load_daily
+    from .upgrades import OUT
+    data, members, sectors, delisted = build(top=top)
+    _, bc, _, _ = load_daily("india_wide")
+    bc = bc.reindex(data.close.index).ffill()
+    c = data.close
+    lr = np.log(c).diff()
+    hi52 = c / c.rolling(252, min_periods=200).max() - 1
+    bl = np.log(bc).diff()
+    beta = lr.rolling(252, min_periods=200).cov(bl).div(bl.rolling(252, min_periods=200).var(), axis=0)
+    idio = (lr - beta.mul(bl, axis=0)).rolling(252, min_periods=200).std()
+    variants = {"Momentum 30 replica": None,
+                "+ 52-week-high proximity (weight 0.5)": [(hi52, 0.5)],
+                "+ low idiosyncratic volatility (0.5)": [(-idio, 0.5)],
+                "+ both (0.5 each)": [(hi52, 0.5), (-idio, 0.5)],
+                "+ both (1.0 each)": [(hi52, 1.0), (-idio, 1.0)]}
+    start = pd.Timestamp("2018-03-06")
+    L = ["# Momentum 30 construction with the point-in-time survivors as tilts", "",
+         f"Point-in-time universe (top {top} by traded value), {start.date()} to {c.index[-1].date()}. "
+         "As a fund: 0.4% expense ratio and 0.1% trading on its own turnover, long-term tax at the end. "
+         "Self-run: the same rebalances in an account with 0.20% a side and tax by financial year.", "",
+         "| Variant | Fund, after tax | Sharpe | Max drawdown | Self-run, after tax |", "|---|---|---|---|---|"]
+    for name, tilt in variants.items():
+        r = C.momentum30_replica(data, eligible=members, tilts=tilt).loc[start:]
+        s = perf_stats(r)
+        self_run = _self_run(r, data, members, tilt, start)
+        L.append(f"| {name} | {C._cagr(C.after_tax_hold(r)):+.1%} | {s['Sharpe']:.2f} | {s['MaxDrawdown']:.1%} | "
+                 f"{self_run:+.1%} |")
+        _log(name)
+    text = "\n".join(L)
+    (OUT / "pit_momentum_variants.md").write_text(text)
+    return text
+
+
+def _self_run(fund_r, data, members, tilt, start) -> float:
+    """The replica's own holdings, traded in a taxed account: weights from a zero-cost, zero-fee run, rebalanced
+    at the same dates, through construct.Account (0.20% a side, short/long-term tax by financial year)."""
+    from . import construct as C
+    c = data.close
+    rets = c.pct_change()
+    days = c.index[c.index >= start]
+    ends = [d for d, nxt in zip(days[:-1], days[1:]) if d.month in (6, 12) and nxt.month != d.month]
+    acct = C.Account(tax=True)
+    prev_fy = C._fy_end(days[0])
+    vals = []
+    weights = C.momentum30_replica(data, eligible=members, tilts=tilt, ter=0.0, cost=0.0, return_weights=True)
+    for d in days:
+        if vals:
+            acct.grow(rets.loc[d], 0.0)
+        fy = C._fy_end(d)
+        if fy != prev_fy:
+            acct.year_end(prev_fy)
+            prev_fy = fy
+        if d in weights:
+            acct.rebalance(weights[d], d)
+        elif not vals:                                  # start from the holdings set at the last rebalance
+            acct.rebalance(weights[max(k for k in weights if k <= d)], d)
+        vals.append(acct.value())
+    acct.liquidate(days[-1])
+    vals[-1] = acct.value()
+    v = pd.Series(vals, index=days)
+    return C._cagr(v.pct_change().fillna(0))
+
+
+def junk_scores(tickers, dates) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(ROE, CFO/PAT) known on each date, from the March (full year) and September (half year, annualised)
+    filings, each used from the session after NSE broadcast it."""
+    from .fundamentals_pit import DIR, _available
+    roe, cash = {}, {}
+    for t in tickers:
+        p = DIR / f"results_{t.removesuffix('.NS').split('~')[0]}.csv"
+        if not p.exists():
+            continue
+        df = pd.read_csv(p, parse_dates=["end", "broadcast"])
+        df = df[df["end"].dt.month.isin([3, 9]) & df["pat_ytd"].notna()].sort_values("end")
+        if df.empty:
+            continue
+        df["avail"] = _available(df["broadcast"].fillna(df["end"] + pd.Timedelta(days=60)))
+        ann = df["pat_ytd"] * np.where(df["end"].dt.month == 9, 2.0, 1.0)
+        eq = df["equity"].where(df["equity"] > 0)
+        df["roe"] = (ann / eq).clip(-1, 1)
+        df["cfo_pat"] = (df["cfo_ytd"] / df["pat_ytd"].where(df["pat_ytd"] > 0)).clip(-2, 3)
+        df.loc[df["pat_ytd"] <= 0, "cfo_pat"] = -2.0                   # loss-makers: no cash backing to speak of
+        s = df.drop_duplicates("avail", keep="last").set_index("avail")
+        for col, out in (("roe", roe), ("cfo_pat", cash)):
+            x = s[col].dropna()
+            if len(x):
+                out[t] = x.reindex(dates.union(x.index)).ffill(limit=400).reindex(dates)
+    return pd.DataFrame(roe, index=dates), pd.DataFrame(cash, index=dates)
+
+
+def quality_gate(top: int = 200, cuts=(0.0, 0.15, 0.20)) -> str:
+    """The Momentum 30 replica on the point-in-time universe with the lowest-quality members removed before
+    selection: on each rebalance date, members ranked on the mean of their ROE and CFO/PAT ranks; the bottom
+    `cut` of those with data are not eligible. Members without data stay eligible (reported as coverage)."""
+    from . import construct as C
+    from .forecast_cli import load_daily
+    from .metrics import perf_stats
+    from .pitpanel import build
+    from .upgrades import OUT
+    data, members, sectors, delisted = build(top=top)
+    roe, cash = junk_scores(list(members.columns), data.close.index)
+    start = pd.Timestamp("2019-06-01")
+    q = pd.concat([roe.rank(axis=1, pct=True, na_option="keep").where(members),
+                   cash.rank(axis=1, pct=True).where(members)]).groupby(level=0).mean()
+    q = q.reindex(index=data.close.index, columns=members.columns)
+    qr = q.rank(axis=1, pct=True)
+    cov = (q.notna() & members).sum(axis=1) / members.sum(axis=1)
+    ends = [d for d in cov.index if d >= start and d.month in (6, 12)]
+    L = ["# Quality as a junk-exclusion gate on the Momentum 30 replica (point-in-time universe)", "",
+         f"From {start.date()} (cash-flow data starts in the 2019 filings). Quality = mean rank of ROE (annual, or "
+         "half-year annualised) and operating cash flow / profit (loss-makers lowest). Members without filings "
+         "stay eligible.", "",
+         f"Coverage at rebalance dates: {cov.loc[ends].mean():.0%} of members on average "
+         f"(min {cov.loc[ends].min():.0%}).", "",
+         "| Gate | Fund, after tax | Sharpe | Max drawdown | Worst year |", "|---|---|---|---|---|"]
+    bc = load_daily("india_wide")[1].reindex(data.close.index).ffill()
+    for cut in cuts:
+        elig = members & ~(qr <= cut) if cut > 0 else members
+        r = C.momentum30_replica(data, eligible=elig).loc[start:]
+        s = perf_stats(r)
+        worst = (1 + r).groupby(r.index.year).prod().min() - 1
+        L.append(f"| {'none' if cut == 0 else f'drop bottom {cut:.0%}'} | {C._cagr(C.after_tax_hold(r)):+.1%} | "
+                 f"{s['Sharpe']:.2f} | {s['MaxDrawdown']:.1%} | {worst:+.1%} |")
+    nb = bc.pct_change().loc[start:].fillna(0)
+    L.append(f"| NIFTYBEES | {C._cagr(C.after_tax_hold(nb)):+.1%} | {perf_stats(nb)['Sharpe']:.2f} | "
+             f"{perf_stats(nb)['MaxDrawdown']:.1%} | |")
+    text = "\n".join(L)
+    (OUT / "pit_quality_gate.md").write_text(text)
+    return text
+
+
+def add_commands(sub) -> None:
+    p = sub.add_parser("pit-experiments", help="diagnose v3 on the point-in-time panel; test trend/low-vol variants")
+    p.add_argument("--top", type=int, default=200)
+    p.set_defaults(func=lambda a: print(run_all(a.top)))
+    m = sub.add_parser("pit-momentum", help="Momentum 30 construction with tilts, as a fund and self-run (PIT)")
+    m.add_argument("--top", type=int, default=200)
+    m.set_defaults(func=lambda a: print(momentum_variants(a.top)))
+    q = sub.add_parser("pit-quality", help="quality junk gate on the Momentum 30 replica (PIT; needs fund-collect)")
+    q.add_argument("--top", type=int, default=200)
+    q.set_defaults(func=lambda a: print(quality_gate(a.top)))

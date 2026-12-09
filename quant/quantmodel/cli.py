@@ -366,6 +366,8 @@ def main(argv: list[str] | None = None) -> None:
     from .pituniverse import add_commands as add_pit
     add_pit(sub)
     from .pitpanel import add_commands as add_pitbt
+    from .pitexp import add_commands as add_pitexp
+    add_pitexp(sub)
     from .llm import add_commands as add_llm
     add_llm(sub)
     add_pitbt(sub)

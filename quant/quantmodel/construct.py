@@ -41,7 +41,11 @@ from .upgrades import OUT as UP_OUT, _spec
 
 HOLD_RANK = 30
 COST = 0.002          # one-way: brokerage, STT, exchange, stamp duty and slippage for liquid stocks
-IC = 0.05             # assumed information coefficient, for scaling scores into expected returns
+IC = 0.05             # assumed information coefficient (63-day), for scaling scores into expected returns
+# The covariance is per 20-day rebalance; the IC is for a 63-day forecast. A 63-day expected residual return
+# IC x vol63 x z, earned evenly, is IC x vol20 x z x sqrt(20/63) over the 20 days (Dec 2026 fix; before it,
+# alpha was 1.78x too large for its risk, the same as gamma 5.6 instead of 10).
+H_SCALE = float(np.sqrt(20 / 63))
 OPT_MAX_NAME = 0.10
 CUT = pd.Timestamp("2024-07-23")
 DP_CHARGE = 15.93     # rupees per stock sold per day (CDSL fee + broker's share + GST; check your broker)
@@ -226,7 +230,7 @@ def target_ew(scores, d, ctx, held) -> pd.Series:
 def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0, ic: float = IC,
                tax_aware: bool = False, crash: str | None = None, max_names: int | None = None,
                _names: list | None = None, caps: dict | None = None, alpha_mult: dict | None = None,
-               impact: bool = False) -> pd.Series:
+               impact: bool = False, h_scale: float | None = None) -> pd.Series:
     import cvxpy as cp
     from scipy.stats import norm
     from sklearn.covariance import LedoitWolf
@@ -246,7 +250,7 @@ def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0,
     S = (S + S.T) / 2
     z = norm.ppf(s[names].rank(pct=True).clip(0.5 / n, 1 - 0.5 / n)).astype(float)
     vol = np.sqrt(np.diag(S))
-    alpha = ic * vol * z
+    alpha = ic * vol * z * (H_SCALE if h_scale is None else h_scale)
     if alpha_mult:                                   # e.g. halved after a severe negative filing
         alpha = alpha * np.array([alpha_mult.get(t, 1.0) for t in names])
     w_prev = np.array([held.get(t, 0.0) for t in names])
@@ -288,7 +292,7 @@ def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0,
     if max_names and _names is None and len(x) > max_names:
         keep = list(x.sort_values(ascending=False).index[:max_names])
         x = target_opt(scores, d, ctx, held, gamma=gamma, lam_mult=lam_mult, ic=ic, tax_aware=tax_aware,
-                       crash=None, _names=keep, caps=caps, alpha_mult=alpha_mult, impact=impact)
+                       crash=None, _names=keep, caps=caps, alpha_mult=alpha_mult, impact=impact, h_scale=h_scale)
     if in_crash and crash == "half":
         x = x * 0.5                                       # the other half waits in NIFTYBEES
     return x
@@ -406,7 +410,8 @@ def backtest(variant: str = "v3", key: str = "3m", sensitivity: bool = True) -> 
 # --------------------------------------------------------------------------- #
 
 def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, cost: float = 0.001,
-                       eligible: pd.DataFrame | None = None) -> pd.Series:
+                       eligible: pd.DataFrame | None = None, tilts: list | None = None,
+                       return_weights: bool = False):
     """Daily returns of an approximation of the NIFTY 200 Momentum 30 index, built on the same
     universe: at the end of June and December, 6- and 12-month returns divided by 1-year
     volatility, z-scored and averaged; the top 30 held with weights tilted by score x traded
@@ -422,6 +427,7 @@ def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, c
     ends = [d for d, nxt in zip(days[:-1], days[1:]) if d.month in (6, 12) and nxt.month != d.month]
     out = pd.Series(np.nan, index=days)
     w_prev = pd.Series(dtype=float)
+    all_w = {}
     for k, d in enumerate(ends):
         z = lambda x: (x - x.mean()) / x.std()  # noqa: E731
         a, b = (r6.loc[d] / vol.loc[d]).dropna(), (r12.loc[d] / vol.loc[d]).dropna()
@@ -429,10 +435,13 @@ def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, c
             ok = eligible.loc[d].reindex(a.index.union(b.index)).fillna(False).astype(bool)
             a, b = a[ok.reindex(a.index).to_numpy()], b[ok.reindex(b.index).to_numpy()]
         sc = z(pd.concat([z(a), z(b)], axis=1).mean(axis=1).dropna())
+        for f, wgt in (tilts or []):               # research variants: extra z-scored signals, [(frame, weight)]
+            sc = z(sc + wgt * z(f.loc[d].reindex(sc.index)).fillna(0))
         top = sc.sort_values(ascending=False).head(n)
         norm = top.where(top >= 0, 0).add(1).where(top >= 0, 1 / (1 - top))
         raw = (norm * tv.loc[d].reindex(top.index)).dropna()
         w = capped_weights(raw, {t: t for t in raw.index}, cap, 1.0)
+        all_w[d] = w
         end = ends[k + 1] if k + 1 < len(ends) else days[-1]
         period = days[(days > d) & (days <= end)]
         if len(period) == 0:
@@ -445,7 +454,7 @@ def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, c
         daily.iloc[0] -= turn * cost
         out.loc[period] = daily.to_numpy() - ter / 252
         w_prev = g.iloc[-1] * w / val.iloc[-1]
-    return out.dropna()
+    return all_w if return_weights else out.dropna()
 
 
 def after_tax_hold(r: pd.Series, lt_rate: float = 0.125) -> pd.Series:

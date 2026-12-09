@@ -296,6 +296,8 @@ def export_news(src: Path) -> None:
     lp = src / "news" / "llm_labels.csv"
     if lp.exists():
         lab = pd.read_csv(lp, dtype={"id": str}).drop_duplicates("id", keep="last")
+        if "dup_of" in lab:                          # one row per disclosure, not per duplicate filing
+            lab = lab[lab["dup_of"].fillna("").astype(str).isin(["", "nan"])]
         lab = lab[pd.to_datetime(lab["session"]) >= pd.to_datetime(lab["session"]).max() - pd.Timedelta(days=21)]
         info = led.assign(id=led["id"].astype(str)).set_index("id")
         order = {"HARD_VETO": 0, "CATALYST_NEG": 1, "CATALYST_POS": 2, "MATERIAL": 3, "EARNINGS": 4, "ROUTINE": 5}

@@ -533,3 +533,89 @@ the time.
 tails are wider in both directions, which is higher volatility, not a predictable fall. The
 optimiser's risk model already penalises volatility. By the pre-agreed rule (mean t ≤ −2, or a
 clearly worse tail with N ≥ 30), the overhang is a flag in the sheet, not a cap.
+
+# Round 5: why v3 failed on the point-in-time panel, and what to build instead
+
+`python -m quantmodel pit-experiments`, `pit-momentum`, `pit-quality` (all on the bhavcopy panel,
+top 200 by traded value, 2018-2026 out of sample unless stated).
+
+## Diagnosis: which signals survive without survivorship
+
+Rank IC of each raw feature with the 3-month return in excess of NIFTY, 2014-2026 (t adjusted for
+overlapping windows):
+
+| Feature | Point-in-time universe | Today's 183-stock list |
+|---|---|---|
+| 12-1 momentum | +0.047 (t 1.7) | +0.056 (t 2.2) |
+| 6-1 momentum | +0.039 (t 1.8) | +0.047 (t 2.2) |
+| 52-week-high proximity | +0.061 (t 2.2) | +0.030 (t 1.2) |
+| 1-month return | +0.013 (t 0.6) | +0.008 (t 0.4) |
+| 5-day return | +0.008 (t 0.4) | -0.001 (t 0.0) |
+| RSI(14) | +0.018 (t 0.9) | +0.010 (t 0.5) |
+| Distance from 20-day low | -0.010 (t -0.5) | +0.017 (t 0.9) |
+| Idiosyncratic volatility | -0.066 (t -2.2) | +0.030 (t 1.1) |
+| Max drawdown, 1 year (higher = shallower) | +0.071 (t 2.1) | +0.025 (t 0.8) |
+| Size (traded value) | -0.010 (t -0.7) | -0.097 (t -5.9) |
+
+The short-term reversal features are near zero on both universes, so they were not what failed.
+What flips is risk and size: on today's list small, volatile, beaten-down stocks look good (they
+are the ones that came back); on the real universe low idiosyncratic volatility, shallow drawdowns
+and nearness to the 52-week high win. Momentum is similar on both.
+
+## Model variants (walk-forward, same purge, refits and window)
+
+| Variant | IC (t), all | IC (t), 2020 on | Top fifth vs average (t) | Plan, after tax |
+|---|---|---|---|---|
+| v3 as published | +0.033 (1.8) | +0.012 (0.7) | +0.70% (1.5) | +10.1% |
+| v3 without the reversal group | +0.033 (1.8) | +0.012 (0.7) | +0.73% (1.5) | +10.1% |
+| v3, market-relative target (no sector median) | +0.034 (1.9) | +0.013 (0.8) | +0.52% (1.2) | +10.8% |
+| Trend + low-vol Ridge (not neutralised) | +0.041 (1.5) | +0.013 (0.5) | +0.20% (0.3) | +10.7% |
+| Trend + low-vol score, no model | +0.069 (2.7) | +0.032 (1.4) | +1.59% (2.6) | +12.8% |
+| Momentum 30 replica (fund) | | | | **+20.4%** |
+| NIFTYBEES | | | | +11.3% |
+
+(Plan = tax-aware optimiser, crash guard half, alpha horizon fixed; see below.) Neither removing the
+reversal group nor the sector median changes anything. A plain rank score of momentum, 52-week-high
+proximity and low idiosyncratic volatility doubles the IC of every Ridge variant, but the optimiser
+still turns it into 12.8%: it holds close to the equal-weight 100 most traded (9.1%), while the
+Momentum 30 construction holds 30 names tilted to large, liquid stocks.
+
+## The same signals inside the Momentum 30 construction
+
+| Variant | Fund, after tax | Sharpe | Max drawdown | Self-run, after tax |
+|---|---|---|---|---|
+| Momentum 30 replica | +20.4% | 0.98 | -37.5% | +19.7% |
+| + 52-week-high proximity (0.5) | +20.6% | 1.02 | -37.5% | +19.8% |
+| + low idiosyncratic volatility (0.5) | +20.3% | 1.07 | -38.1% | +19.3% |
+| + both (0.5 each) | +19.9% | 1.08 | -37.5% | +19.1% |
+| + both (1.0 each) | +13.9% | 0.90 | -34.6% | +13.5% |
+
+The tilts raise the Sharpe ratio a little and the return not at all; none passes the gate by more
+than noise. Running the same holdings yourself (0.20% a side, tax by financial year) costs about
+0.7 points a year against the fund. **Verdict: nothing beats a low-cost NIFTY 200 Momentum 30 fund
+on the point-in-time panel; it stays the default.**
+
+## Optimiser alpha horizon (fixed)
+
+The covariance is per 20-day rebalance, and so is the volatility in alpha = IC x vol x z, but the IC
+is for a 63-day forecast. Earned evenly, a 63-day forecast is worth IC x vol20 x z x sqrt(20/63) over
+20 days, so alpha was 1.78x too large for its risk (the same as gamma 5.6 instead of 10; the 3.15x
+first suggested would apply only if the volatility were 63-day). Fixed (`construct.H_SCALE`). On the
+point-in-time panel: 10.1% after tax and 1.3x turnover, against 10.7% and 1.8x before: within noise,
+same conclusion.
+
+## Delisting haircut
+
+23 members stopped trading in distress (NSE compulsory or liquidation delisting, or a 60% fall in the
+last six months, or 30% with a last price under ₹50; share-swap mergers such as the 2020 PSU bank
+amalgamations excluded): ABGSHIP, ARVINDREM, COREEDUTEC, COX&KINGS, DHFL, DOLPHINOFF, ELDERPHARM,
+ESSDEE, FEL, FRETAIL, GITANJALI, GVKPIL, HDIL, JBFIND, JETAIRWAYS, JPASSOCIAT, KFA, KWALITY,
+LAKSHVILAS, LITL, OPTOCIRCUI, SUNILHITEC, VIDEOIND. Valuing them 30% or 50% below their last trade
+changes nothing for v3, the trend score or the Momentum 30 replica: none held a distress name when
+it stopped trading (the liquidity and momentum filters had dropped them).
+
+## Quality as a junk gate
+
+Pending: NSE results for the 500 point-in-time members missing from the fundamentals cache are being
+collected (`fund-collect --half-yearly --symbols-file`); `pit-quality` then drops the bottom 15% or
+20% of members by ROE and cash backing before the Momentum 30 selection.

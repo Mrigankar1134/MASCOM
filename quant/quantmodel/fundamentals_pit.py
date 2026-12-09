@@ -57,7 +57,7 @@ def _facts(v: dict, bank: bool) -> dict:
             "equity": equity, "cfo_ytd": cfo_ytd, "pat_ytd": pat_ytd}
 
 
-def collect(tickers: list[str], start: str = "2015-01-01") -> None:
+def collect(tickers: list[str], start: str = "2015-01-01", skip_existing: bool = False) -> None:
     from .nseapi import Client, results_list, shareholding, xbrl_values
     c = Client()
     DIR.mkdir(parents=True, exist_ok=True)
@@ -65,7 +65,13 @@ def collect(tickers: list[str], start: str = "2015-01-01") -> None:
     for i, t in enumerate(tickers, 1):
         sym = t.removesuffix(".NS")
         out = DIR / f"results_{sym}.csv"
-        lst = results_list(c, sym)
+        if skip_existing and out.exists():
+            continue
+        try:
+            lst = results_list(c, sym)
+        except Exception as e:                       # noqa: BLE001 - a delisted symbol can fail; go on
+            _log(f"{i}/{len(tickers)} {sym}: {e}")
+            continue
         rows = []
         for x in lst:
             end = pd.to_datetime(x.get("toDate"), format="%d-%b-%Y", errors="coerce")
@@ -236,7 +242,11 @@ def quality_value(tickers, dates, close, sectors: dict | None = None) -> pd.Data
 
 def cmd_collect(args) -> None:
     from .universes import get_universe
-    collect(list(get_universe("india_wide").tickers), args.start)
+    if args.symbols_file:                            # e.g. the point-in-time members (pit-backtest)
+        syms = [x.strip() for x in open(args.symbols_file) if x.strip()]
+        collect([f"{x}.NS" for x in syms], args.start, skip_existing=True)
+    else:
+        collect(list(get_universe("india_wide").tickers), args.start, skip_existing=args.resume)
 
 
 def _sectors() -> dict:
@@ -297,6 +307,8 @@ def cmd_test(args) -> None:
 def add_commands(sub) -> None:
     c = sub.add_parser("fund-collect", help="NSE quarterly results (XBRL) and shareholding, point in time (server)")
     c.add_argument("--start", default="2015-01-01")
+    c.add_argument("--symbols-file", default=None, help="one NSE symbol per line (skips symbols already collected)")
+    c.add_argument("--resume", action="store_true", help="skip symbols already collected")
     c.set_defaults(func=cmd_collect)
     t = sub.add_parser("fund-test", help="test the quality-value score and the 75/25 blend with v3")
     t.add_argument("--start", default="2017-01-01")

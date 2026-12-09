@@ -192,6 +192,6 @@ Save the key in AWS CloudShell, never in chat or the repository:
 
     read -rsp "LLM API key: " K && aws ssm put-parameter --name /quantmodel/llm/API_KEY --type SecureString --value "$K" --overwrite --region ap-south-1; unset K
 
-Optional: `/quantmodel/llm/PROVIDER` (`openrouter`, the default, or `gemini`), `/quantmodel/llm/MODEL`
-(else the provider's Flash-Lite model), `/quantmodel/llm/NOTE_PASSWORD` (contract-note PDF password).
+The key is a Gemini API key from Google AI Studio. Optional: `/quantmodel/llm/PROVIDER` (`gemini`, the
+default, or `openrouter`), `/quantmodel/llm/MODEL` (default `gemini-3.1-flash-lite`), `/quantmodel/llm/NOTE_PASSWORD` (contract-note PDF password).
 Test with `quantmodel-run llm-check`.

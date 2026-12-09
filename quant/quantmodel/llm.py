@@ -14,7 +14,7 @@ Three uses:
 
 Configuration (environment, loaded from SSM by quantmodel-run for the jobs that use it):
   QUANTMODEL_LLM_KEY       API key (SSM /quantmodel/llm/API_KEY)
-  QUANTMODEL_LLM_PROVIDER  openrouter (default) | gemini     (SSM /quantmodel/llm/PROVIDER)
+  QUANTMODEL_LLM_PROVIDER  gemini (default, Google AI Studio key) | openrouter   (SSM /quantmodel/llm/PROVIDER)
   QUANTMODEL_LLM_MODEL     model id, else the provider's default (SSM /quantmodel/llm/MODEL)
 """
 
@@ -44,7 +44,7 @@ def config() -> dict | None:
     key = os.environ.get("QUANTMODEL_LLM_KEY", "").strip()
     if not key:
         return None
-    prov = os.environ.get("QUANTMODEL_LLM_PROVIDER", "openrouter").strip().lower() or "openrouter"
+    prov = os.environ.get("QUANTMODEL_LLM_PROVIDER", "gemini").strip().lower() or "gemini"
     if prov not in PROVIDERS:
         _log(f"unknown provider {prov!r}; use one of {sorted(PROVIDERS)}")
         return None

@@ -92,13 +92,15 @@ export function StrategySwatch({ k, label = false, className }: StrategySwatchPr
 }
 
 // ---------------------------------------------------------------- HonestyNote
-export type HonestyKind = 'backtest' | 'survivorship' | 'not-advice' | 'momentum' | 'intraday'
+export type HonestyKind = 'backtest' | 'survivorship' | 'not-advice' | 'momentum' | 'intraday' | 'mode'
 
 export const HONESTY_COPY: Record<HonestyKind, string> = {
   'not-advice': 'Research output, not investment advice. The system never places orders.',
   backtest: 'Backtest, not a promise. Out of sample, after costs of 0.20% a side.',
   survivorship:
-    "The stock list is today's, so every backtest except NIFTYBEES and the real ETF is flattered by survivorship: about 9% a year (measured on NSE's point-in-time universe).",
+    "On today's stock list every backtest except NIFTYBEES and the real ETF is flattered by survivorship: about 9% a year (measured on NSE's point-in-time universe, which includes delisted companies).",
+  mode:
+    'The 3-month engine is research and paper only: on the point-in-time universe it did not beat a Momentum 30 fund after tax. The default allocation is the fund.',
   momentum:
     'After the India market, size, value and momentum factors the remaining alpha is +1.6% a year (t 0.7): not significant. Most of the edge is momentum exposure.',
   intraday: 'The intraday signal is real but smaller than trading costs. It is tracked, not traded.',

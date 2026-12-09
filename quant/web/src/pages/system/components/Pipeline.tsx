@@ -53,7 +53,7 @@ export function Pipeline({ jobs, model, filesReady, filesTotal }: PipelineProps)
       key: 'models', title: 'Models', icon: BrainCircuit,
       text: 'The 3-month model ranks the 100 most traded stocks. The intraday tracker and the daily calls run beside it and are only tracked.',
       jobs: ['track-train', 'track-snapshot', 'track-report', 'picks'],
-      detail: model ? `Plan model: ${model}` : null,
+      detail: model ? `Ranking model: ${model}` : null,
     },
     {
       key: 'sheet', title: 'Sheet', icon: ClipboardList,
@@ -62,7 +62,7 @@ export function Pipeline({ jobs, model, filesReady, filesTotal }: PipelineProps)
     },
     {
       key: 'site', title: 'Site', icon: MonitorSmartphone,
-      text: 'The web job writes seven JSON files. This site only reads them; it computes nothing that is not in a file.',
+      text: 'The web job writes seven JSON files. This site only reads them; it computes nothing that is not in a file. Its one write is a tradebook you choose to import on Today.',
       jobs: ['web'],
       detail: `${filesReady} of ${filesTotal} files loaded now`,
     },
@@ -121,7 +121,8 @@ export function Pipeline({ jobs, model, filesReady, filesTotal }: PipelineProps)
         <div className="min-w-0 flex-1">
           <p className="text-h3 text-fg-1">Then a person decides</p>
           <p className="mt-0.5 text-small text-fg-2">
-            The pipeline stops at the sheet and this site. Someone reads it and places the orders by hand. {HONESTY_COPY['not-advice']}
+            The pipeline stops at the sheet and this site. While the engine is in research mode its orders are tracked on paper; whatever
+            is bought or sold, a person decides and does it by hand. {HONESTY_COPY['not-advice']}
           </p>
         </div>
         {others.length > 0 ? (

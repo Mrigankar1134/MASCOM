@@ -5,7 +5,7 @@ import { HONESTY_COPY, HonestyNote, TierBadge } from '@/components/domain'
 import { Card } from '@/components/ui'
 import { ICON, ShieldCheck } from '@/components/ui/icons'
 
-/** What this is, the disclaimer in full and the four honesty notes. */
+/** What this is, the disclaimer in full and the honesty notes. */
 export function About({ meta, className }: { meta: Meta | undefined; className?: string }) {
   // Undefined meta (loading or missing) falls back to the fixed disclaimer.
   return (
@@ -22,6 +22,7 @@ export function About({ meta, className }: { meta: Meta | undefined; className?:
       <div>
         <h4 className="text-h3 text-fg-1">What every number carries</h4>
         <div className="mt-2.5 flex flex-col gap-2">
+          <HonestyNote kind="mode" />
           <HonestyNote kind="backtest" />
           <HonestyNote kind="survivorship" />
           <HonestyNote kind="momentum" />

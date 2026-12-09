@@ -21,7 +21,7 @@ chmod 640 /etc/nginx/qm/htpasswd && chown root:www-data /etc/nginx/qm/htpasswd
 cp "$HERE/headers.conf" /etc/nginx/qm/headers.conf
 # Tradebook drop zone: nginx (www-data) writes, the quant user reads (setgid group)
 install -d -o www-data -g quant -m 2770 /var/lib/quantmodel/upload/trades
-install -d -o www-data -g www-data -m 700 /var/lib/quantmodel/upload-tmp
+install -d -o www-data -g quant -m 2770 /var/lib/quantmodel/upload/tmp
 cp "$HERE/nginx-quantmodel.conf" /etc/nginx/sites-available/quantmodel
 ln -sf /etc/nginx/sites-available/quantmodel /etc/nginx/sites-enabled/quantmodel
 rm -f /etc/nginx/sites-enabled/default

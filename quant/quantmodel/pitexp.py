@@ -552,3 +552,218 @@ def replica_anatomy(top: int = 200) -> str:
     text = "\n".join(L)
     (OUT / "pit_replica_anatomy.md").write_text(text)
     return text
+
+
+def lowvol30_pit(data, members, n: int = 30, ter: float = 0.004, cost: float = 0.001) -> pd.Series:
+    """A low-volatility 30 replica on the point-in-time universe: the 30 members with the lowest 1-year volatility,
+    equal weight, rebalanced at the end of June and December; fund costs."""
+    c = data.close
+    rets = c.pct_change()
+    vol = np.log(c).diff().rolling(252, min_periods=200).std()
+    days = c.index
+    ends = [d for d, nx in zip(days[:-1], days[1:]) if d.month in (6, 12) and nx.month != d.month]
+    out = pd.Series(np.nan, index=days)
+    for k, d in enumerate(ends):
+        v = vol.loc[d][members.loc[d].reindex(vol.columns).fillna(False).astype(bool)].dropna()
+        names = v.sort_values().index[:n]
+        end = ends[k + 1] if k + 1 < len(ends) else days[-1]
+        period = days[(days > d) & (days <= end)]
+        if len(period) == 0 or len(names) == 0:
+            continue
+        g = (1 + rets.loc[period, names].fillna(0)).cumprod().mean(axis=1)
+        daily = g / pd.concat([pd.Series([1.0], index=[d]), g.iloc[:-1]]).to_numpy() - 1
+        daily.iloc[0] -= cost
+        out.loc[period] = daily.to_numpy() - ter / 252
+    return out.dropna()
+
+
+def _two_asset(a: pd.Series, b: pd.Series, in_b: pd.Series, cost: float = 0.001, tax: bool = True) -> pd.Series:
+    """Daily returns of an account that holds fund A, or fund B while `in_b` is True (switching at the close it
+    changes); Indian tax by financial year on every switch's realised gains; everything sold at the end."""
+    from . import construct as C
+    idx = a.index.intersection(b.index)
+    r = pd.DataFrame({"A": a.reindex(idx).fillna(0), "B": b.reindex(idx).fillna(0)})
+    acct = C.Account(cost=cost, tax=tax, dp=0.0)
+    vals, prev_fy, state = [], C._fy_end(idx[0]), None
+    for d in idx:
+        if vals:
+            acct.grow(r.loc[d], 0.0)
+        fy = C._fy_end(d)
+        if fy != prev_fy:
+            acct.year_end(prev_fy)
+            prev_fy = fy
+        want = "B" if bool(in_b.get(d, False)) else "A"
+        if want != state:
+            acct.rebalance(pd.Series({want: 1.0}), d)
+            state = want
+        vals.append(acct.value())
+    if tax:
+        acct.liquidate(idx[-1])
+        vals[-1] = acct.value()
+    v = pd.Series(vals, index=idx)
+    return v.pct_change().fillna(v.iloc[0] - 1)
+
+
+def regime_allocation(top: int = 200) -> str:
+    """Momentum 30 fund, switched to a defensive sleeve while a regime signal is on (checked at month ends, or
+    daily), in a taxed account: does the switch add after-tax return or Sharpe over holding the fund?"""
+    from . import construct as C
+    from .forecast_cli import load_daily
+    from .metrics import perf_stats
+    from .pitpanel import build, momentum30_pit
+    from .robustness import iima_factors
+    from .upgrades import OUT
+    data, members, _, _ = build(top=top)
+    bc = load_daily("india_wide")[1].reindex(data.close.index).ffill()
+    start = pd.Timestamp("2018-03-06")
+    mom = momentum30_pit(data, members).loc[start:]
+    idx = mom.index
+    fac = iima_factors()
+    rf = fac["RF"].reindex(idx).ffill().fillna(0.0002) - 0.004 / 252          # arbitrage / liquid fund after costs
+    nb = bc.pct_change().reindex(idx).fillna(0)
+    lv = lowvol30_pit(data, members).reindex(idx).fillna(0)
+    crash = C.crash_flag(bc).reindex(idx).fillna(False)
+    trend = (bc < bc.rolling(200, min_periods=180).mean()).reindex(idx).fillna(False)
+    month_end = pd.Series(idx.to_period("M"), index=idx)
+    me = month_end != month_end.shift(-1)
+    at_me = lambda s: s.where(me).ffill().fillna(False).astype(bool)  # noqa: E731
+    signals = {"Crash state (NIFTY < 200-day and 20-day vol > 80th pct), month-end": at_me(crash),
+               "Crash state, daily": crash,
+               "NIFTY below its 200-day average, month-end": at_me(trend)}
+    sleeves = {"arbitrage / liquid (risk-free - 0.4%)": rf, "NIFTYBEES": nb, "low-volatility 30 replica": lv}
+    L = ["# Regime-based allocation: Momentum 30 fund vs a defensive sleeve (point-in-time, taxed account)", "",
+         f"{start.date()} to {idx[-1].date()}. The account pays 0.10% a side on each switch and Indian tax on the "
+         "gains it realises, by financial year; everything is sold at the end.", "",
+         "| Strategy | Time defensive | Switches | After tax | Sharpe | Max drawdown |", "|---|---|---|---|---|---|"]
+    hold = _two_asset(mom, rf, pd.Series(False, index=idx))
+    s = perf_stats(_two_asset(mom, rf, pd.Series(False, index=idx), tax=False))
+    L.append(f"| Hold the Momentum 30 fund | 0% | 0 | {C._cagr(hold):+.1%} | {s['Sharpe']:.2f} | {s['MaxDrawdown']:.1%} |")
+    for sname, sig in signals.items():
+        for bname, b in sleeves.items():
+            post = _two_asset(mom, b, sig)
+            pre = _two_asset(mom, b, sig, tax=False)
+            st = perf_stats(pre)
+            sw = int((sig.astype(int).diff().abs() > 0).sum())
+            L.append(f"| {sname} -> {bname} | {sig.mean():.0%} | {sw} | {C._cagr(post):+.1%} | {st['Sharpe']:.2f} | "
+                     f"{st['MaxDrawdown']:.1%} |")
+            _log(f"{sname} / {bname}")
+    text = "\n".join(L)
+    (OUT / "pit_regime.md").write_text(text)
+    return text
+
+
+def concentrated_quality(top: int = 200, starts=("2019-06-01", "2021-06-01")) -> str:
+    """Self-run 20-stock Momentum + bottom-15% quality exclusion + rank buffer (held while in the top 30),
+    June/December, in a taxed account (0.20% a side), against simply holding the Momentum 30 fund."""
+    from . import construct as C
+    from .metrics import perf_stats
+    from .pitpanel import build
+    from .upgrades import OUT
+    data, members, _, _ = build(top=top)
+    roe, cash = junk_scores(list(members.columns), data.close.index)
+    q = pd.concat([roe.rank(axis=1, pct=True).where(members), cash.rank(axis=1, pct=True).where(members)]).groupby(level=0).mean()
+    q = q.reindex(index=data.close.index, columns=members.columns)
+    gated = members & ~(q.rank(axis=1, pct=True) <= 0.15)
+    variants = {"Momentum 30 fund (hold; expense ratio, tax at the end)": None,
+                "Self-run: 30 names": dict(eligible=members),
+                "Self-run: 20 names": dict(eligible=members, n=20),
+                "Self-run: 20 names + quality gate": dict(eligible=gated, n=20),
+                "Self-run: 20 names + quality gate + keep while in top 30": dict(eligible=gated, n=20, keep_rank=30)}
+    L = ["# Concentrated momentum + quality gate, run yourself, against holding the fund (point-in-time)", ""]
+    for st_ in starts:
+        start = pd.Timestamp(st_)
+        L += [f"## From {start.date()}", "", "| Strategy | After tax | Sharpe | Max drawdown |", "|---|---|---|---|"]
+        for name, kw in variants.items():
+            if kw is None:
+                r = C.momentum30_replica(data, eligible=members).loc[start:]
+                post, pre = C.after_tax_hold(r), r
+            else:
+                pre, post = _self_run_kw(data, start, kw)
+            s = perf_stats(pre)
+            L.append(f"| {name} | {C._cagr(post):+.1%} | {s['Sharpe']:.2f} | {s['MaxDrawdown']:.1%} |")
+            _log(f"{st_} {name}")
+        L.append("")
+    text = "\n".join(L)
+    (OUT / "pit_concentrated_quality.md").write_text(text)
+    return text
+
+
+def _self_run_kw(data, start, kw) -> tuple[pd.Series, pd.Series]:
+    """(before-tax, after-tax) daily returns of the replica's own holdings in a taxed account (0.20% a side)."""
+    from . import construct as C
+    rets = data.close.pct_change()
+    days = data.close.index[data.close.index >= start]
+    weights = C.momentum30_replica(data, ter=0.0, cost=0.0, return_weights=True, **kw)
+    out = []
+    for tax in (False, True):
+        acct, prev_fy, vals = C.Account(tax=tax), C._fy_end(days[0]), []
+        for d in days:
+            if vals:
+                acct.grow(rets.loc[d], 0.0)
+            fy = C._fy_end(d)
+            if fy != prev_fy:
+                acct.year_end(prev_fy)
+                prev_fy = fy
+            if d in weights:
+                acct.rebalance(weights[d], d)
+            elif not vals:
+                acct.rebalance(weights[max(k for k in weights if k <= d)], d)
+            vals.append(acct.value())
+        if tax:
+            acct.liquidate(days[-1])
+            vals[-1] = acct.value()
+        v = pd.Series(vals, index=days)
+        out.append(v.pct_change().fillna(0))
+    return out[0], out[1]
+
+
+def robustness_grid(top: int = 200) -> str:
+    """Neighbourhood checks for the two Round 7 candidates: names x quality cut (self-run, taxed, from 2021-06),
+    and the moving-average length of the regime switch (month-end, to low-vol 30 and to arbitrage)."""
+    from . import construct as C
+    from .forecast_cli import load_daily
+    from .metrics import perf_stats
+    from .pitpanel import build, momentum30_pit
+    from .robustness import iima_factors
+    from .upgrades import OUT
+    data, members, _, _ = build(top=top)
+    roe, cash = junk_scores(list(members.columns), data.close.index)
+    q = pd.concat([roe.rank(axis=1, pct=True).where(members), cash.rank(axis=1, pct=True).where(members)]).groupby(level=0).mean()
+    qr = q.reindex(index=data.close.index, columns=members.columns).rank(axis=1, pct=True)
+    start = pd.Timestamp("2021-06-01")
+    fund = C._cagr(C.after_tax_hold(C.momentum30_replica(data, eligible=members).loc[start:]))
+    L = ["# Robustness of the Round 7 candidates (point-in-time)", "",
+         f"## Self-run momentum, names x quality cut, after tax from {start.date()} (fund held: {fund:+.1%})", "",
+         "| Names | No gate | Bottom 10% out | Bottom 15% out | Bottom 20% out |", "|---|---|---|---|---|"]
+    for n in (15, 20, 25, 30):
+        cells = []
+        for cut in (0.0, 0.10, 0.15, 0.20):
+            elig = members & ~(qr <= cut) if cut else members
+            cells.append(f"{C._cagr(_self_run_kw(data, start, dict(eligible=elig, n=n))[1]):+.1%}")
+            _log(f"grid {n} {cut}")
+        L.append(f"| {n} | " + " | ".join(cells) + " |")
+    bc = load_daily("india_wide")[1].reindex(data.close.index).ffill()
+    s0 = pd.Timestamp("2018-03-06")
+    mom = momentum30_pit(data, members).loc[s0:]
+    idx = mom.index
+    rf = iima_factors()["RF"].reindex(idx).ffill().fillna(0.0002) - 0.004 / 252
+    lv = lowvol30_pit(data, members).reindex(idx).fillna(0)
+    me = pd.Series(idx.to_period("M"), index=idx)
+    me = me != me.shift(-1)
+    hold = _two_asset(mom, rf, pd.Series(False, index=idx))
+    L += ["", f"## Regime switch at month-end, by moving-average length ({s0.date()} on; fund held {C._cagr(hold):+.1%})", "",
+          "| NIFTY below its N-day average | To low-vol 30: after tax | Sharpe | Max drawdown | To arbitrage: after tax | Sharpe | Max drawdown |",
+          "|---|---|---|---|---|---|---|"]
+    for n in (100, 150, 200, 250):
+        sig = (bc < bc.rolling(n, min_periods=int(n * 0.9)).mean()).reindex(idx).fillna(False)
+        sig = sig.where(me).ffill().fillna(False).astype(bool)
+        row = [str(n)]
+        for b in (lv, rf):
+            post = _two_asset(mom, b, sig)
+            st = perf_stats(_two_asset(mom, b, sig, tax=False))
+            row += [f"{C._cagr(post):+.1%}", f"{st['Sharpe']:.2f}", f"{st['MaxDrawdown']:.1%}"]
+        L.append("| " + " | ".join(row) + " |")
+        _log(f"ma {n}")
+    text = "\n".join(L)
+    (OUT / "pit_robustness_r7.md").write_text(text)
+    return text

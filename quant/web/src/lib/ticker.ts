@@ -56,3 +56,30 @@ export function parseFlag(flag: string | null | undefined): FlagInfo {
 export function readFlag(flag: string | null | undefined): FlagInfo | null {
   return flag && flag.trim() ? parseFlag(flag) : null
 }
+
+
+const TOPICS: [RegExp, string][] = [
+  [/merger|amalgamation|demerger|scheme of arrangement/i, 'Merger filing'],
+  [/acqui/i, 'Acquisition filing'],
+  [/result/i, 'Results'],
+  [/\border\b|contract|letter of (award|intent)/i, 'Order filing'],
+  [/rating/i, 'Rating change'],
+  [/strike|lock-?out/i, 'Strike notice'],
+  [/auditor/i, 'Auditor change'],
+  [/sebi|penalty|show cause/i, 'Regulator action'],
+  [/fund ?rais|qip|preferential|allotment/i, 'Fund raising'],
+  [/block deal|bulk deal|overhang|stake sale/i, 'Block sale'],
+  [/price band/i, 'Price band'],
+  [/asm|gsm|surveillance/i, 'Surveillance'],
+]
+
+/** A two- or three-word topic for a flag, readable next to the ticker without opening the row. */
+export function flagTopic(info: FlagInfo | null): string {
+  if (!info) return ''
+  const t = `${info.text} ${info.raw}`
+  for (const [re, label] of TOPICS) if (re.test(t)) return label
+  if (info.cls === 'HARD_VETO') return 'Veto filing'
+  if (info.cls === 'EARNINGS') return 'Results'
+  if (info.cls === 'CATALYST_POS' || info.cls === 'CATALYST_NEG') return 'Catalyst filing'
+  return 'Filing'
+}

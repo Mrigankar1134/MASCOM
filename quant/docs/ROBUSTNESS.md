@@ -724,3 +724,70 @@ away from the strongest winners.
 * **Fyers:** optional. Snapshots use Upstox; if there is no Fyers login that day, the 15:50 report runs
   on Upstox alone and says the cross-check was skipped. Fyers access tokens last one day; its refresh
   token (15 days) needs your PIN stored as a secret, so it is not automated.
+
+# Round 7: regime allocation and concentrated momentum with a quality gate
+
+`pitexp.regime_allocation`, `pitexp.concentrated_quality`, `pitexp.robustness_grid` (point-in-time,
+total return, taxed accounts).
+
+## Switching the Momentum 30 fund to a defensive sleeve
+
+A taxed account holds the Momentum 30 fund and moves to a defensive fund while a regime signal is on,
+paying 0.10% a side and Indian tax on each switch's realised gains; 2018-03 to 2026-12. Holding the fund:
++21.0% after tax, Sharpe 1.01, max drawdown -37.7%.
+
+| Signal (checked at month-end unless stated) | To | Time defensive | After tax | Sharpe | Max drawdown |
+|---|---|---|---|---|---|
+| Crash state (below 200-day and 20-day vol > 80th pct) | arbitrage / liquid | 12% | +17.5% | 1.00 | -35.0% |
+| Crash state | NIFTYBEES | 12% | +18.3% | 0.96 | -35.2% |
+| Crash state | low-vol 30 | 12% | +19.3% | 1.02 | -35.0% |
+| Crash state, daily | low-vol 30 | 11% | +17.3% | 0.95 | -35.0% |
+| NIFTY below its 200-day average | arbitrage / liquid | 25% | +18.0% | 1.14 | -25.1% |
+| NIFTY below its 200-day average | NIFTYBEES | 25% | +19.6% | 1.08 | -35.2% |
+| NIFTY below its 200-day average | low-vol 30 | 25% | +21.2% | 1.17 | -29.7% |
+
+Robustness of the trend switch (moving-average length):
+
+| N-day average | To low-vol 30: after tax / Sharpe / max drawdown | To arbitrage: after tax / Sharpe / max drawdown |
+|---|---|---|
+| 100 | +21.2% / 1.21 / -29.7% | +18.3% / 1.24 / -17.2% |
+| 150 | +21.7% / 1.21 / -29.7% | +15.8% / 1.03 / -25.1% |
+| 200 | +21.2% / 1.17 / -29.7% | +18.0% / 1.14 / -25.1% |
+| 250 | +19.9% / 1.06 / -32.0% | +16.3% / 0.96 / -28.4% |
+
+The crash-state switch loses: it fires after the fall and switches back into the rebound. The plain
+trend switch to a low-volatility fund keeps the fund's return and raises the Sharpe ratio, with the
+worst drawdown 8 points shallower, across 100-200 days. Caveats: the low-volatility sleeve is a replica
+on this universe (the real one would be a NIFTY100 Low Volatility 30 fund), one of nine combinations was
+best, and 2018-2026 holds only about eight switches each way. **Adopted as a paper record only:** the
+20:15 sheet logs the month-end signal to `output/upgrades/regime_paper.csv` and the website is unchanged.
+
+## Concentrated momentum + quality gate, run yourself
+
+| From 2019-06 (gate mostly inactive until 2021) | After tax | Sharpe | Max drawdown |
+|---|---|---|---|
+| Momentum 30 fund, held | +24.2% | 1.10 | -37.7% |
+| Self-run, 30 names | +22.7% | 1.10 | -37.8% |
+| Self-run, 20 names | +26.3% | 1.21 | -39.3% |
+| Self-run, 20 names + bottom 15% quality out | +29.3% | 1.34 | -39.3% |
+| Same + keep while in the top 30 | +28.2% | 1.29 | -38.1% |
+
+Neighbourhood, self-run after tax from 2021-06 (fund held +17.2%):
+
+| Names | No gate | Bottom 10% out | Bottom 15% out | Bottom 20% out |
+|---|---|---|---|---|
+| 15 | +12.3% | +13.0% | +13.7% | +13.8% |
+| 20 | +16.8% | +18.8% | +20.7% | +21.0% |
+| 25 | +16.8% | +17.6% | +16.9% | +17.4% |
+| 30 | +15.8% | +17.2% | +17.6% | +17.9% |
+
+The quality gate helps in every row (0.7 to 4 points), so it looks real. The 20-name result does not: 15
+names is far worse and 25 no better than 30, so 20 is a lucky spike. The robust version (30 names, gate)
+beats holding the fund by under a point after tax, on five years and ten rebalances: not worth running
+yourself yet. Revisit when the filings history is longer.
+
+## Production is frozen until June 2027
+
+No change to v3, the sheet's orders, the tracker or the news gate: the live implementation-shortfall
+log, the intraday tracker record and the Gemini facts (order size / market cap, guidance direction)
+accumulate untouched for the June 2027 test. The only additions are logs (the regime paper record).

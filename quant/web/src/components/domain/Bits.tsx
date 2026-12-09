@@ -1,5 +1,5 @@
 import { cn } from '@/lib/cn'
-import { bare, parseFlag } from '@/lib/ticker'
+import { bare, flagTopic, parseFlag } from '@/lib/ticker'
 import { STRATEGY_META, sectorLabel } from '@/data/constants'
 import type { StrategyKey } from '@/data/types'
 import { Flag, ICON, ICON_SM, Info, OctagonAlert, Scale } from '@/components/ui/icons'
@@ -61,9 +61,10 @@ export function TickerCell({ ticker, sector, flag, inPlan = false, className }: 
               </span>
             }
           >
-            <span tabIndex={0} className="inline-flex rounded-xs">
+            <span tabIndex={0} className="inline-flex min-w-0 items-center gap-1 rounded-xs">
               <FlagMark cls={info.cls} />
-              <span className="sr-only">Flag: {info.text}</span>
+              <span aria-hidden className="max-w-[9.5rem] truncate text-[11.5px] leading-4 text-fg-3">{flagTopic(info)}</span>
+              <span className="sr-only">Flag: {flagTopic(info)}. {info.text}</span>
             </span>
           </Tooltip>
         ) : null}

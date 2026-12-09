@@ -162,9 +162,8 @@ def fig_overview():
         "checks, every input lagged to what was known at the time", C_DATA)
     arrow(d, [(main_w / 2, h - 116), (main_w / 2, h - 136)])
     box(d, 0, h - 180, main_w, 44, "Feature engine",
-        "34 daily features in 6 groups (momentum, reversal, volatility, liquidity, today's bar, market backdrop), "
-        "ranked across stocks each day; size and beta removed for the 3-month engine; 13 intraday features "
-        "(sector-relative moves, VWAP x volume conviction)",
+        "34 daily features in 6 groups, ranked across stocks each day (size and beta removed for the 3-month "
+        "engine); 13 intraday features, sector-relative, with VWAP x volume conviction",
         C_FEAT)
     note(d, 0, h - 194, "2  MODELS", bold=True, color=C_MODEL[1])
     mw = (main_w - 2 * 8) / 3
@@ -186,8 +185,8 @@ def fig_overview():
     # side: validation
     sx = main_w + 14
     box(d, sx, h - 328, side_w, 256, "Validation and audit",
-        "walk-forward, purge gap between training and test, isotonic calibration, t-statistics, gates, "
-        "size-neutral checks, factor attribution, overfitting tests (PBO, deflated Sharpe)", C_CHECK)
+        "walk-forward with a purge gap, calibration, t-statistics, size-neutral checks, factor attribution, "
+        "overfitting tests, the point-in-time universe", C_CHECK)
     for yy in (h - 158, h - 228, h - 302):
         arrow(d, [(main_w + 13, yy), (main_w + 2, yy)], color=C_CHECK[1])
     # infrastructure strip
@@ -667,16 +666,12 @@ def build():
                "plan fell to 19.8% from 20.0%. Rejected.",
            ]),
            P("Intraday tracker features", "h2"),
-           P("At each snapshot the tracker uses 13 features (the sector-relative set, adopted December 2026):"),
-           *bullets([
-               "for each stock: the return since the open; the last 30 and 5 minutes; the overnight gap; the "
-               "previous day's return; the 5-session return; the day's range and the position within it; the "
-               "distance from VWAP; relative volume;",
-               "against its own sector: the return since the open and over the last 30 minutes, each minus the "
-               "sector's equal-weight move (these replaced NIFTY's own moves, the time of day and the weekday);",
-               "conviction: (close - VWAP) / 14-day ATR x log relative volume. (Each prediction is also tagged "
-               "when the company filed with NSE that day: a flag, not an input.)",
-           ])]
+           P("13 features at each snapshot (sector-relative set, December 2026): for each stock, the return "
+             "since the open, the last 30 and 5 minutes, the overnight gap, the previous day's and 5-session "
+             "returns, the day's range and position in it, distance from VWAP and relative volume; against its "
+             "sector, the return since the open and over 30 minutes minus the sector's move (replacing NIFTY's "
+             "moves and the time of day); and conviction, (close - VWAP) / ATR x log relative volume. Each "
+             "prediction is also tagged when the company filed that day (a flag, not an input).")]
     st.append(CondPageBreak(150 * mm))
 
     # 4 Predicted
@@ -1133,6 +1128,36 @@ def build():
                "<b>Operations.</b> Gemini logs order size as a share of market cap and guidance direction for the "
                "forward news test; sync-trades measures every fill against the sheet it followed, shown on the "
                "System page; Fyers is optional (the 15:50 cross-check is skipped without a login).",
+           ]),
+           CondPageBreak(120 * mm),
+           P("Round 7: fund allocation and a quality gate", "h2"),
+           table([
+               ["Taxed account, 2018-2026 (point-in-time, total return)", "After tax", "Sharpe", "Max drawdown"],
+               ["Hold the Momentum 30 fund", "21.0%", "1.01", "−37.7%"],
+               ["Switch to low-vol 30 while NIFTY is below its 200-day average (month-end)", "21.2%", "1.17", "−29.7%"],
+               ["Same, 100 / 150 / 250-day average", "21.2 / 21.7 / 19.9%", "1.21 / 1.21 / 1.06", "−29.7 / −29.7 / −32.0%"],
+               ["Switch to arbitrage / liquid instead (200-day)", "18.0%", "1.14", "−25.1%"],
+               ["Switch on the crash state (vol + trend) to low-vol 30", "19.3%", "1.02", "−35.0%"],
+           ], [92 * mm, 28 * mm, 26 * mm, cw - 146 * mm]),
+           Spacer(1, 4),
+           table([
+               ["Run yourself, taxed, from 2021-06 (fund held: 17.2%)", "No gate", "Bottom 15% quality out", "Bottom 20% out"],
+               ["15 names", "12.3%", "13.7%", "13.8%"],
+               ["20 names", "16.8%", "20.7%", "21.0%"],
+               ["25 names", "16.8%", "16.9%", "17.4%"],
+               ["30 names", "15.8%", "17.6%", "17.9%"],
+           ], [72 * mm, 28 * mm, 40 * mm, cw - 140 * mm]),
+           Spacer(1, 4),
+           *bullets([
+               "<b>Trend switch to low volatility:</b> the same return as holding the fund with a higher Sharpe "
+               "ratio and a drawdown 8 points shallower, stable across 100-200 days. The crash-state switch loses "
+               "(it fires after the fall). Caveats: a replica low-volatility sleeve, the best of nine combinations, "
+               "about eight switches each way. Kept as a paper record: the 20:15 sheet logs the month-end signal.",
+               "<b>Quality gate:</b> helps at every size (0.7-4 points), so it looks real; the 20-name peak does "
+               "not (15 names is far worse), so it is luck. The robust version beats holding the fund by under a "
+               "point: not worth running yourself yet.",
+               "<b>Production stays frozen until June 2027</b> so the execution log, the tracker and the Gemini "
+               "facts build a clean forward record.",
            ])]
     st.append(PageBreak())
 
@@ -1167,7 +1192,8 @@ def build():
                      "Each job reads only the secret it needs, at run time, and never writes it to disk or logs.",
                      "The Upstox token is a read-only analytics token, valid to December 2027. Upstox refuses "
                      "account-level requests from the server, so it cannot trade from there.",
-                     "Fyers needs a fresh login each day (Figure 11)."])]
+                     "The Fyers login is optional: refresh it (Figure 11) when you want the 15:50 Upstox-vs-Fyers "
+                     "cross-check or a backup feed; without it, snapshots and reports run on Upstox alone."])]
     st.append(PageBreak())
 
     # 13 website

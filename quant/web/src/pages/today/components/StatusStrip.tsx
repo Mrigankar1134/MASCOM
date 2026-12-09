@@ -146,7 +146,7 @@ export function StatusStrip({ plan }: { plan: Plan }) {
           </Link>
         </Pill>
 
-        <Pill label="Sheet" value={status.word} tone={status.tone} icon={status.icon} title="Sheet status">
+        <Pill label="Checks" value={status.word} tone={status.tone} icon={status.icon} title="Data, model and crash-risk checks on the sheet">
           <p className="text-small text-fg-1">{status.sentence}</p>
           {plan.reasons.length > 0 ? (
             <ul className="mt-1.5 flex list-disc flex-col gap-1 pl-4 text-[12.5px] leading-[18px] text-fg-1 marker:text-fg-3">

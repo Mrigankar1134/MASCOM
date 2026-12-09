@@ -85,7 +85,7 @@ export const DEFAULT_ALLOCATION = 'NIFTY 200 Momentum 30 index fund or ETF'
 // ---- Sheet status: the data and regime state of the sheet. It never says whether to trade.
 export interface StatusMeta { word: string; sentence: string; tone: Tone; icon: LucideIcon }
 export const STATUS_META: Record<PlanStatus, StatusMeta> = {
-  ACTIVE: { word: 'Active', sentence: 'The data and model checks passed and the crash guard is off: the sheet is written at its normal size.', tone: 'pos', icon: CircleCheck },
+  ACTIVE: { word: 'Clear', sentence: 'The data and model checks passed and the crash guard is off: the sheet is written at its normal size.', tone: 'pos', icon: CircleCheck },
   'HALF-SIZE': {
     word: 'Half size',
     sentence: 'Crash-risk state is on. The sheet targets half its normal size; the other half waits in NIFTYBEES.',

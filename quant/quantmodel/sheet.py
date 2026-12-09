@@ -155,6 +155,27 @@ def _coef_check(model, feats, day) -> dict:
     return res
 
 
+def _regime_paper(bench: pd.Series, day) -> dict:
+    """Round 7 candidate, paper only: hold the Momentum 30 fund, or a low-volatility 30 fund while NIFTY closes
+    a month below its 200-day average. Logged at each month's last sheet (output/upgrades/regime_paper.csv) to
+    build a forward record; it changes nothing on the sheet."""
+    b = bench.loc[:day].dropna()
+    sma = b.rolling(200, min_periods=180).mean()
+    below = bool(b.iloc[-1] < sma.iloc[-1]) if len(sma.dropna()) else False
+    out = {"nifty_vs_200d": float(b.iloc[-1] / sma.iloc[-1] - 1) if len(sma.dropna()) else None,
+           "signal_today": "Low-volatility 30" if below else "Momentum 30"}
+    nxt = pd.bdate_range(day, periods=2)[1]
+    if nxt.month != pd.Timestamp(day).month:          # the month's last session: the decision that counts
+        path = UP_OUT / "regime_paper.csv"
+        row = pd.DataFrame([{"date": str(pd.Timestamp(day).date()), "nifty": round(float(b.iloc[-1]), 2),
+                             "sma200": round(float(sma.iloc[-1]), 2), "below": below,
+                             "hold_next_month": out["signal_today"]}])
+        old = pd.read_csv(path) if path.exists() else pd.DataFrame()
+        if old.empty or str(pd.Timestamp(day).date()) not in set(old["date"].astype(str)):
+            row.to_csv(path, mode="a", header=not path.exists(), index=False)
+    return out
+
+
 def _scorecard(nav: float | None, day, data, bench, have_holdings: bool) -> list[str]:
     path = UP_OUT / "nav_history.csv"
     if have_holdings and nav:
@@ -209,6 +230,7 @@ def build_sheet(capital: float | None = None, force: bool = False, variant: str 
     # 1. Status
     chk = _checks(day, data, eligible)
     reg = _regime(bench, c, day)
+    reg["paper_allocation"] = _regime_paper(bench, day)
     from . import taxlots as TL
     positions, cash, have_h, realized = _load_holdings(capital)
     nav = cash + sum(TL.qty(p) * float(px.get(t, np.nan)) for t, p in positions.items() if np.isfinite(px.get(t, np.nan)))

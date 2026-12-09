@@ -437,7 +437,7 @@ def backtest(variant: str = "v3", key: str = "3m", sensitivity: bool = True) -> 
 def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, cost: float = 0.001,
                        eligible: pd.DataFrame | None = None, tilts: list | None = None,
                        return_weights: bool = False, weighting: str = "tv", skip: int = 0, vol_scale: bool = True,
-                       months: tuple = (6, 12)):
+                       months: tuple = (6, 12), keep_rank: int | None = None):
     """Daily returns of an approximation of the NIFTY 200 Momentum 30 index, built on the same
     universe: at the end of June and December, 6- and 12-month returns divided by 1-year
     volatility, z-scored and averaged; the top 30 held with weights tilted by score x traded
@@ -465,7 +465,12 @@ def momentum30_replica(data, n: int = 30, cap: float = 0.05, ter: float = TER, c
         sc = z(pd.concat([z(a), z(b)], axis=1).mean(axis=1).dropna())
         for f, wgt in (tilts or []):               # research variants: extra z-scored signals, [(frame, weight)]
             sc = z(sc + wgt * z(f.loc[d].reindex(sc.index)).fillna(0))
-        top = sc.sort_values(ascending=False).head(n)
+        ranked = sc.sort_values(ascending=False)
+        if keep_rank and len(w_prev):                # rank buffer: a holding stays while it ranks within keep_rank
+            pos = pd.Series(range(1, len(ranked) + 1), index=ranked.index)
+            keep = [t for t in w_prev.index if t in pos.index and pos[t] <= keep_rank]
+            ranked = pd.concat([ranked.reindex(keep), ranked.drop(keep)])
+        top = ranked.head(n)
         norm = top.where(top >= 0, 0).add(1).where(top >= 0, 1 / (1 - top))
         raw = (norm * tv.loc[d].reindex(top.index)).dropna() if weighting == "tv" else \
             (norm if weighting == "score" else pd.Series(1.0, index=top.index))

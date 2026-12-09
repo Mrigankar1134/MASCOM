@@ -9,7 +9,7 @@ HOST="${1:?hostname}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq nginx apache2-utils certbot >/dev/null
+apt-get install -y -qq nginx apache2-utils certbot fail2ban >/dev/null
 mkdir -p /etc/nginx/qm /var/www/quantmodel/data /var/www/acme
 chown -R quant:quant /var/www/quantmodel
 
@@ -29,6 +29,9 @@ if [ ! -f /etc/nginx/qm/fullchain.pem ]; then       # placeholder so nginx can s
 fi
 [ -f /var/www/quantmodel/index.html ] || echo '<!doctype html><title>quantmodel</title><p>Deploying...</p>' > /var/www/quantmodel/index.html
 nginx -t && systemctl enable --now nginx && systemctl reload nginx
+
+cp "$HERE/fail2ban-quantmodel.local" /etc/fail2ban/jail.d/quantmodel.local
+systemctl enable --now fail2ban && systemctl restart fail2ban
 
 if certbot certonly --webroot -w /var/www/acme -d "$HOST" --agree-tos --register-unsafely-without-email \
      --non-interactive --quiet; then

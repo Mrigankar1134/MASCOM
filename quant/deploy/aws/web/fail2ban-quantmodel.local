@@ -1,0 +1,16 @@
+# Ban an address for an hour after 5 failed password attempts in 10 minutes, or repeated rate-limit hits.
+[nginx-http-auth]
+enabled  = true
+port     = http,https
+logpath  = /var/log/nginx/error.log
+maxretry = 5
+findtime = 600
+bantime  = 3600
+
+[nginx-limit-req]
+enabled  = true
+port     = http,https
+logpath  = /var/log/nginx/error.log
+maxretry = 20
+findtime = 600
+bantime  = 3600

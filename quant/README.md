@@ -154,8 +154,13 @@ portfolio respects its caps.
 
 ## Website
 
-The frontend in `web/` (see `web/README.md`) is served by nginx on the EC2 server at
-https://13-126-176-41.sslip.io/ (HTTPS via Let's Encrypt, user `owner`, password in SSM
-`/quantmodel/web/PASSWORD`). Its data refreshes every evening at 20:40 IST
-(`quantmodel-run web`). To ship a new build: `cd web && npm run build`, upload
-`tar czf web.tar.gz -C dist .` to `s3://<bucket>/code/web.tar.gz`, then run `quantmodel-run web-deploy`.
+The frontend in `web/` (see `web/README.md`) is served by nginx on the EC2 server over HTTPS
+(Let's Encrypt), behind a password, with rate limiting and fail2ban. The address and password are
+kept out of this public repository: read them in AWS CloudShell with
+
+    aws ssm get-parameter --name /quantmodel/web/URL --query Parameter.Value --output text --region ap-south-1
+    aws ssm get-parameter --with-decryption --name /quantmodel/web/PASSWORD --query Parameter.Value --output text --region ap-south-1
+
+Its data refreshes every evening at 20:40 IST (`quantmodel-run web`). To ship a new build:
+`cd web && npm run build`, upload `tar czf web.tar.gz -C dist .` to `s3://<bucket>/code/web.tar.gz`,
+then run `quantmodel-run web-deploy`.

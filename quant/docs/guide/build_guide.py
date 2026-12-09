@@ -993,10 +993,9 @@ def build():
     # 13 website
     half = (cw - 8) / 2
     st += [P("13. The website", "h1"),
-           P("Everything in this guide can be read in a browser at <b>https://13-126-176-41.sslip.io/</b> "
-             "(user <font face='Mono'>owner</font>; the password is in SSM, read it in AWS CloudShell with "
-             "<font face='Mono'>aws ssm get-parameter --with-decryption --name /quantmodel/web/PASSWORD --query "
-             "Parameter.Value --output text --region ap-south-1</font>)."),
+           P("Everything in this guide can be read in a browser, on the EC2 server, over HTTPS and behind a "
+             "password. The address and the password are not printed here (this guide is public): read both in AWS "
+             "CloudShell from SSM Parameter Store, where the setup saved them."),
            figure(fig_web(), "Figure 13. How the website gets its data. It is a read-only window on files the model "
                   "already wrote."),
            table([

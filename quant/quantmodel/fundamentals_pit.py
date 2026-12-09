@@ -57,7 +57,10 @@ def _facts(v: dict, bank: bool) -> dict:
             "equity": equity, "cfo_ytd": cfo_ytd, "pat_ytd": pat_ytd}
 
 
-def collect(tickers: list[str], start: str = "2015-01-01", skip_existing: bool = False) -> None:
+def collect(tickers: list[str], start: str = "2015-01-01", skip_existing: bool = False,
+            months: set[int] | None = None) -> None:
+    """`months`, e.g. {3, 9}: only quarters ending in those months (the filings that carry the balance
+    sheet and the cash-flow statement, enough for annual ROE and cash backing)."""
     from .nseapi import Client, results_list, shareholding, xbrl_values
     c = Client()
     DIR.mkdir(parents=True, exist_ok=True)
@@ -76,6 +79,8 @@ def collect(tickers: list[str], start: str = "2015-01-01", skip_existing: bool =
         for x in lst:
             end = pd.to_datetime(x.get("toDate"), format="%d-%b-%Y", errors="coerce")
             if pd.isna(end) or end < t0 or not x.get("xbrl") or x.get("period") != "Quarterly":
+                continue
+            if months and end.month not in months:
                 continue
             rows.append({"end": end, "cons": x.get("consolidated") == "Consolidated", "bank": x.get("bank") in ("B", "Y"),
                          "broadcast": pd.to_datetime(x.get("broadCastDate") or x.get("filingDate"),
@@ -244,7 +249,8 @@ def cmd_collect(args) -> None:
     from .universes import get_universe
     if args.symbols_file:                            # e.g. the point-in-time members (pit-backtest)
         syms = [x.strip() for x in open(args.symbols_file) if x.strip()]
-        collect([f"{x}.NS" for x in syms], args.start, skip_existing=True)
+        collect([f"{x}.NS" for x in syms], args.start, skip_existing=True,
+                months={3, 9} if args.half_yearly else None)
     else:
         collect(list(get_universe("india_wide").tickers), args.start, skip_existing=args.resume)
 
@@ -309,6 +315,7 @@ def add_commands(sub) -> None:
     c.add_argument("--start", default="2015-01-01")
     c.add_argument("--symbols-file", default=None, help="one NSE symbol per line (skips symbols already collected)")
     c.add_argument("--resume", action="store_true", help="skip symbols already collected")
+    c.add_argument("--half-yearly", action="store_true", help="only the March and September filings (faster)")
     c.set_defaults(func=cmd_collect)
     t = sub.add_parser("fund-test", help="test the quality-value score and the 75/25 blend with v3")
     t.add_argument("--start", default="2017-01-01")

@@ -1,4 +1,5 @@
 import { cn } from '@/lib/cn'
+import { flagTopic } from '@/lib/ticker'
 import { driverLabel, driverSentence } from '@/lib/drivers'
 import { DASH, fmtINR, fmtPct } from '@/lib/format'
 import { sectorLabel } from '@/data/constants'
@@ -115,8 +116,9 @@ export function TimingCell({ row, stacked = true }: { row: BlotterRow; stacked?:
 export function StockCell({ row, interactive = true }: { row: BlotterRow; interactive?: boolean }) {
   const o = row.order
   const flagMark = (
-    <span tabIndex={interactive ? 0 : undefined} className="inline-flex rounded-xs">
+    <span tabIndex={interactive ? 0 : undefined} className="inline-flex min-w-0 items-center gap-1 rounded-xs">
       <FlagMark cls={row.flag?.cls ?? null} />
+      <span aria-hidden className="max-w-[9rem] truncate font-sans text-[11.5px] leading-4 text-fg-3">{flagTopic(row.flag ?? null)}</span>
       <span className="sr-only">{row.flag?.cls === 'HARD_VETO' ? 'Hard veto' : 'Flag'}: {row.flag?.text}</span>
     </span>
   )

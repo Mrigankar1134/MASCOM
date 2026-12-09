@@ -5,6 +5,7 @@ import { useElementSize } from '@/lib/useElementSize'
 import { modeOf } from '@/data/constants'
 import type { Plan } from '@/data/types'
 import { FlagMark } from '@/components/domain'
+import { flagTopic } from '@/lib/ticker'
 import { Callout, Card, DataTable, EmptyState, Segmented, type Column } from '@/components/ui'
 import { Check, ChevronRight, CircleDot, CirclePause, ICON, ICON_SM } from '@/components/ui/icons'
 import { actionRank, renderBold, totalsOf, type BlotterRow } from '../lib'
@@ -30,6 +31,7 @@ function MobileCard({ row, max }: { row: BlotterRow; max: number }) {
           {row.flag ? (
             <span className="inline-flex shrink-0">
               <FlagMark cls={row.flag.cls} />
+              <span className="ml-1 text-[11.5px] leading-4 text-fg-3">{flagTopic(row.flag)}</span>
               <span className="sr-only">{row.flag.cls === 'HARD_VETO' ? 'Hard veto' : 'Flagged'}</span>
             </span>
           ) : null}

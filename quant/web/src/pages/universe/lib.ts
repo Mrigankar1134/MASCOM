@@ -20,6 +20,46 @@ export const NO_FILTERS: Filters = { q: '', eligibility: 'all', top: false, inPl
 
 export const TOP_TIER = 8
 
+// ---- Rank: one number and one phrase instead of tier, z and score side by side
+/**
+ * Position among the ranked stocks, best first (1 = the model's favourite). Ordered by the score
+ * percentile, then by z; a stock without a score (not in the most traded) has no rank.
+ */
+export function rankMap(stocks: Stock[]): Map<string, number> {
+  const ranked = stocks
+    .filter((s) => s.score_pct !== null && Number.isFinite(s.score_pct))
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => (b.s.score_pct as number) - (a.s.score_pct as number) || (b.s.z ?? -Infinity) - (a.s.z ?? -Infinity) || a.i - b.i)
+  return new Map(ranked.map((x, i) => [x.s.ticker, i + 1]))
+}
+
+/** The tenth a rank falls in, 10 = best: the stock's tier when the file gives one, else from the rank. */
+export function decileOf(tier: number | null, rank: number | null, total: number): number | null {
+  if (tier !== null && Number.isFinite(tier)) return Math.max(1, Math.min(10, Math.round(tier)))
+  if (rank === null || total <= 0) return null
+  return Math.max(1, Math.min(10, 10 - Math.floor(((rank - 1) / total) * 10)))
+}
+
+/** "top 10%" … "top 50%", then "bottom 50%" … "bottom 10%". */
+export function bandWords(decile: number | null): string | null {
+  if (decile === null) return null
+  return decile >= 6 ? `top ${(11 - decile) * 10}%` : `bottom ${decile * 10}%`
+}
+
+/** "#3 · top 10%"; null when the stock is not ranked. */
+export function rankLabel(rank: number | null, decile: number | null): string | null {
+  if (rank === null) return null
+  const band = bandWords(decile)
+  return band ? `#${rank} · ${band}` : `#${rank}`
+}
+
+/** Row labels for a chart of the ten bands, best first: "Top 10%", "10–20%", … "Bottom 10%". */
+export function bandRange(decile: number): string {
+  if (decile >= 10) return 'Top 10%'
+  if (decile <= 1) return 'Bottom 10%'
+  return `${(10 - decile) * 10}–${(11 - decile) * 10}%`
+}
+
 export function isFiltered(f: Filters): boolean {
   return f.q.trim() !== '' || f.eligibility !== 'all' || f.top || f.inPlan || f.sectors.length > 0
 }
@@ -81,7 +121,7 @@ export function sectorTilts(stocks: Stock[]): SectorTilt[] {
 export type SortKey = 'score' | 'ret_1m' | 'ret_3m' | 'ret_1y' | 'vol' | 'liq' | 'price' | 'ticker'
 
 export const SORTS: { key: SortKey; label: string; get: (s: Stock) => string | number | null; dir: 'asc' | 'desc' }[] = [
-  { key: 'score', label: 'Model score, best first', get: (s) => s.score_pct, dir: 'desc' },
+  { key: 'score', label: 'Model rank, best first', get: (s) => s.score_pct, dir: 'desc' },
   { key: 'ret_1m', label: '1-month return', get: (s) => s.ret_1m, dir: 'desc' },
   { key: 'ret_3m', label: '3-month return', get: (s) => s.ret_3m, dir: 'desc' },
   { key: 'ret_1y', label: '1-year return', get: (s) => s.ret_1y, dir: 'desc' },

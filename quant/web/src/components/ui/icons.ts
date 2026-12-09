@@ -6,7 +6,7 @@ export {
   ChevronDown, ChevronRight, ChevronUp, Info, TrendingUp, TrendingDown, FileText, FileChartColumn,
   Search, X, Check, Menu, Ellipsis, Copy, Download, Table, Clock, Database, ExternalLink, Scale,
   CalendarClock, ShieldCheck, ListFilter, History, RefreshCw, Minus, Wallet, Layers, CircleAlert,
-  Hourglass, Hammer,
+  Hourglass, Hammer, Upload, FileUp, CircleX, Landmark, Gauge,
 } from 'lucide-react'
 export type { LucideIcon, LucideProps } from 'lucide-react'
 

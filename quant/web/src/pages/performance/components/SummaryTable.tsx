@@ -2,24 +2,25 @@ import { useMemo } from 'react'
 import { cn } from '@/lib/cn'
 import { DASH, fmtNum, fmtPct, fmtPts, fmtX } from '@/lib/format'
 import { STRATEGY_META } from '@/data/constants'
-import type { Performance, StrategyKey, StrategySummary } from '@/data/types'
+import type { PerformanceView, StrategyKey, StrategySummary } from '@/data/types'
 import { StrategySwatch } from '@/components/domain'
 import { Badge, Card, CardHeader, DataTable, type Column } from '@/components/ui'
-import { isRealFund } from '../lib'
+import { isRealFund, type Basis } from '../lib'
 
 const nameOf = (s: StrategySummary): string => STRATEGY_META[s.key as StrategyKey]?.label ?? s.label
-const basisOf = (s: StrategySummary): string => (isRealFund(s.key) ? 'Real fund' : "Backtest on today's stock list")
+const basisOf = (s: StrategySummary, basis: Basis): string =>
+  isRealFund(s.key) ? 'Real fund' : basis === 'pit' ? 'Backtest, point-in-time universe' : "Backtest on today's stock list"
 const taxCost = (s: StrategySummary): number => s.cagr_pre_tax - s.cagr_after_tax
 const pct = (v: number | null) => fmtPct(v, { signed: true })
 const dash = <span className="text-fg-3">{DASH}</span>
 
-function Name({ s }: { s: StrategySummary }) {
+function Name({ s, basis }: { s: StrategySummary; basis: Basis }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-2.5" title={s.label}>
       <StrategySwatch k={s.key} />
       <span className="flex min-w-0 flex-col">
         <span className={cn('leading-5 text-fg-1', s.key === 'plan' && 'font-semibold')}>{nameOf(s)}</span>
-        <span className="font-sans text-[12px] leading-4 text-fg-3">{basisOf(s)}</span>
+        <span className="font-sans text-[12px] leading-4 text-fg-3">{basisOf(s, basis)}</span>
       </span>
     </span>
   )
@@ -41,7 +42,7 @@ function AfterTax({ s, max }: { s: StrategySummary; max: number }) {
   )
 }
 
-function MobileCard({ s }: { s: StrategySummary }) {
+function MobileCard({ s, basis }: { s: StrategySummary; basis: Basis }) {
   const stats: [string, string][] = [
     ['Before tax', pct(s.cagr_pre_tax)],
     ['Lost to tax', fmtPts(-taxCost(s))],
@@ -53,7 +54,7 @@ function MobileCard({ s }: { s: StrategySummary }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-start justify-between gap-3">
-        <Name s={s} />
+        <Name s={s} basis={basis} />
         <div className="shrink-0 text-right">
           <div className="tnum text-h2 text-fg-1">{pct(s.cagr_after_tax)}</div>
           <div className="text-[12px] leading-4 text-fg-3">a year, after tax</div>
@@ -72,11 +73,11 @@ function MobileCard({ s }: { s: StrategySummary }) {
 }
 
 /** Every strategy in the file, before and after tax, with risk and trading. Sorted by what you keep. */
-export function SummaryTable({ perf }: { perf: Performance }) {
+export function SummaryTable({ perf, basis }: { perf: PerformanceView; basis: Basis }) {
   const max = Math.max(0, ...perf.summary.map((s) => s.cagr_after_tax))
   const columns = useMemo<Column<StrategySummary>[]>(
     () => [
-      { id: 'strategy', header: 'Strategy', accessor: nameOf, cell: (s) => <Name s={s} />, sticky: true },
+      { id: 'strategy', header: 'Strategy', accessor: nameOf, cell: (s) => <Name s={s} basis={basis} />, sticky: true },
       {
         id: 'cagr_pre_tax', header: 'Before tax', headerTitle: 'Compound annual growth before tax, after trading costs.',
         accessor: (s) => s.cagr_pre_tax, cell: (s) => pct(s.cagr_pre_tax), align: 'right', sortDescFirst: true,
@@ -107,7 +108,7 @@ export function SummaryTable({ perf }: { perf: Performance }) {
         accessor: (s) => s.turnover, cell: (s) => (s.turnover === null ? dash : fmtX(s.turnover)), align: 'right', sortDescFirst: true,
       },
     ],
-    [max],
+    [max, basis],
   )
   const top = perf.summary.reduce<StrategySummary | null>((a, s) => (a === null || s.cagr_after_tax > a.cagr_after_tax ? s : a), null)
   const y0 = perf.period[0].slice(0, 4)
@@ -134,7 +135,7 @@ export function SummaryTable({ perf }: { perf: Performance }) {
           initialSort={{ id: 'cagr_after_tax', dir: 'desc' }}
           stickyHeader={false}
           rowTone={(s) => (s.key === 'plan' ? 'accent' : undefined)}
-          mobileCard={(s) => <MobileCard s={s} />}
+          mobileCard={(s) => <MobileCard s={s} basis={basis} />}
           mobileSort
           footer={
             <>

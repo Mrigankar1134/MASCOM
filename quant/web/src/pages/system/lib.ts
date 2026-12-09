@@ -18,13 +18,13 @@ export type Cadence = 'daily' | 'research'
 export interface FileDef { name: DataFile; feeds: string; cadence: Cadence }
 
 export const FILES: FileDef[] = [
-  { name: 'meta', feeds: 'Schedule, horizons, disclaimer', cadence: 'daily' },
-  { name: 'plan', feeds: 'Status, Overview, Plan', cadence: 'daily' },
+  { name: 'meta', feeds: 'Schedule, horizons, tradebook imports', cadence: 'daily' },
+  { name: 'plan', feeds: 'Mode, Today, Universe and News joins', cadence: 'daily' },
   { name: 'universe', feeds: 'Universe', cadence: 'daily' },
-  { name: 'tracker', feeds: 'Intraday', cadence: 'daily' },
-  { name: 'news', feeds: 'News', cadence: 'daily' },
-  { name: 'performance', feeds: 'Performance', cadence: 'research' },
-  { name: 'research', feeds: 'Research', cadence: 'research' },
+  { name: 'tracker', feeds: 'Live signals: Intraday', cadence: 'daily' },
+  { name: 'news', feeds: 'Live signals: News', cadence: 'daily' },
+  { name: 'performance', feeds: 'Evidence: Performance', cadence: 'research' },
+  { name: 'research', feeds: 'Evidence: Research', cadence: 'research' },
 ]
 
 /** fresh / old / stale follow the same thresholds as the top-bar chip (30 h and 78 h). */

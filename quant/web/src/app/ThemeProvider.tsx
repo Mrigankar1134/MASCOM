@@ -7,8 +7,8 @@ interface ThemeContextValue { theme: Theme; setTheme: (t: Theme) => void; toggle
 const ThemeContext = createContext<ThemeContextValue | null>(null)
 
 function initialTheme(): Theme {
-  // The pre-paint script in index.html has already applied the stored choice; dark is the default.
-  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
+  // The pre-paint script in index.html has already applied the stored choice; light is the default.
+  return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {

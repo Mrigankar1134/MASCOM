@@ -11,7 +11,7 @@ export function Footer() {
       <div className="flex flex-col gap-x-8 gap-y-2 lg:flex-row lg:items-start lg:justify-between">
         <div className="max-w-[78ch]">
           <p className="text-fg-2">{disclaimer}</p>
-          <p className="mt-1">Backtests use today's stock list and are flattered by survivorship (about 9% a year, measured on NSE's point-in-time universe).</p>
+          <p className="mt-1">Backtests on today's stock list are flattered by survivorship: about 9% a year, measured on NSE's point-in-time universe (delisted companies included).</p>
         </div>
         <p className="shrink-0 whitespace-nowrap lg:text-right">
           {meta.status === 'ready' ? (

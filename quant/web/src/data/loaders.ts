@@ -75,3 +75,19 @@ export function getVersion(): number {
 export function preload(...names: DataFile[]): void {
   names.forEach(ensure)
 }
+
+/**
+ * Re-reads a file that is already on screen, quietly: the page keeps showing what it has until the
+ * new copy arrives, and a failed re-read changes nothing. Used after a tradebook import, when the
+ * server rewrites the daily files within minutes.
+ */
+export async function refresh(name: DataFile): Promise<boolean> {
+  try {
+    const data = await fetchData(name)
+    cache.set(name, { status: 'ready', data })
+    emit()
+    return true
+  } catch {
+    return false
+  }
+}

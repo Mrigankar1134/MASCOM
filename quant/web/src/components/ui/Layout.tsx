@@ -5,11 +5,14 @@ import { cn } from '@/lib/cn'
 const SITE = 'quantmodel'
 
 // Route-change focus: the first page of a visit keeps the browser's own focus; every later
-// page (lazy routes mount late) moves focus to its <h1> and scrolls to the top.
-let lastLocationKey: string | null = null
+// page (lazy routes mount late) moves focus to its <h1> and scrolls to the top. A tab of the same
+// page (/evidence → /evidence/research) is not a new page: focus stays on the tab that was pressed.
+let lastPage: string | null = null
 
 export interface PageProps {
   title: string
+  /** Browser-tab title when it should say more than the heading ("Research · Evidence"). */
+  docTitle?: string
   description?: ReactNode
   actions?: ReactNode
   /** Small line above the title (e.g. the navigation group). */
@@ -18,21 +21,22 @@ export interface PageProps {
 }
 
 /** Page frame: the single <h1> (route-change focus target), description, actions; sets document.title. */
-export function Page({ title, description, actions, eyebrow, children }: PageProps) {
+export function Page({ title, docTitle, description, actions, eyebrow, children }: PageProps) {
   const h1 = useRef<HTMLHeadingElement>(null)
-  const { key } = useLocation()
+  const { pathname } = useLocation()
+  const page = pathname.split('/').filter(Boolean)[0] ?? ''
 
   useEffect(() => {
-    document.title = `${title} · ${SITE}`
-  }, [title])
+    document.title = `${docTitle ?? title} · ${SITE}`
+  }, [title, docTitle])
 
   useEffect(() => {
-    if (lastLocationKey !== null && lastLocationKey !== key) {
+    if (lastPage !== null && lastPage !== page) {
       window.scrollTo(0, 0)
       h1.current?.focus({ preventScroll: true })
     }
-    lastLocationKey = key
-  }, [key])
+    lastPage = page
+  }, [page])
 
   return (
     <div className="flex flex-col gap-6 lg:gap-8">

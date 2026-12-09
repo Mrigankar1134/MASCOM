@@ -4,12 +4,12 @@ import { fmtPct } from '@/lib/format'
 import { clampDates, lastValue, sliceFrom, toRows } from '@/lib/series'
 import { useIsSm } from '@/lib/useMediaQuery'
 import { DEFAULT_VISIBLE, STRATEGY_META } from '@/data/constants'
-import type { Performance, StrategyKey } from '@/data/types'
+import type { PerformanceView, StrategyKey } from '@/data/types'
 import { ChartCard, ChartLegend, fmtAxisPct, fmtAxisRupee } from '@/components/charts'
 import { TimeSeriesChart } from '@/components/charts/recharts'
 import { Section, Segmented } from '@/components/ui'
 import {
-  growthForRange, isoOf, listAnd, minPoint, rupee, seriesKeys, startOfRange, summaryOf, yearEndRows, type PerfRange,
+  growthForRange, isoOf, listAnd, minPoint, rangesFor, rupee, seriesKeys, startOfRange, summaryOf, yearEndRows, type Basis, type PerfRange,
 } from '../lib'
 
 type Scale = 'log' | 'linear'
@@ -18,7 +18,7 @@ const RANGE_LABEL: Record<PerfRange, string> = { all: 'All', '10y': '10Y', '5y':
 const SCALES: { value: Scale; label: string }[] = [{ value: 'log', label: 'Log' }, { value: 'linear', label: 'Linear' }]
 
 /** Growth of ₹1 and drawdowns. One range and one set of series scope both charts. */
-export function GrowthDrawdown({ perf }: { perf: Performance }) {
+export function GrowthDrawdown({ perf, basis, etfStart = '' }: { perf: PerformanceView; basis: Basis; etfStart?: string }) {
   const keys = useMemo(() => seriesKeys(perf, perf.growth), [perf])
   const ddKeys = useMemo(() => seriesKeys(perf, perf.drawdown), [perf])
   const [visible, setVisible] = useState<StrategyKey[]>(() => {
@@ -30,15 +30,7 @@ export function GrowthDrawdown({ perf }: { perf: Performance }) {
   const isSm = useIsSm()
 
   const end = perf.period[1]
-  const etfStart = perf.since_etf.start
   const hasEtfRange = Number.isFinite(isoToT(etfStart))
-  const ranges = useMemo(
-    () =>
-      (['all', '10y', '5y', '3y', 'etf'] as PerfRange[])
-        .filter((r) => r !== 'etf' || hasEtfRange)
-        .map((r) => ({ value: r, label: RANGE_LABEL[r] })),
-    [hasEtfRange],
-  )
 
   const shown = keys.filter((k) => visible.includes(k))
   const toggle = (key: string) => {
@@ -57,6 +49,10 @@ export function GrowthDrawdown({ perf }: { perf: Performance }) {
 
   // ---- Growth
   const growthAll = useMemo(() => toRows(clampDates(perf.growth.dates, end), perf.growth), [perf, end])
+  const ranges = useMemo(() => {
+    if (growthAll.length === 0) return [{ value: 'all' as PerfRange, label: RANGE_LABEL.all }]
+    return rangesFor(growthAll[0].t, growthAll[growthAll.length - 1].t, isoToT(etfStart)).map((r) => ({ value: r, label: RANGE_LABEL[r] }))
+  }, [growthAll, etfStart])
   const growth = useMemo(() => growthForRange(growthAll, range, keys, etfStart), [growthAll, range, keys, etfStart])
   const firstIso = growth.length ? isoOf(growth[0].t) : perf.period[0]
   const fromIso = range === 'all' ? perf.period[0] : firstIso
@@ -151,7 +147,7 @@ export function GrowthDrawdown({ perf }: { perf: Performance }) {
     >
       <div className="flex flex-col gap-3 lg:gap-4">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-          <Segmented ariaLabel="Range" value={range} onChange={setRange} options={ranges} />
+          {ranges.length > 1 ? <Segmented ariaLabel="Range" value={range} onChange={setRange} options={ranges} /> : null}
           <ChartLegend
             onToggle={toggle}
             items={keys.map((k) => ({
@@ -173,7 +169,10 @@ export function GrowthDrawdown({ perf }: { perf: Performance }) {
           summary={`From ${fmtDate(fromIso)} to ${fmtDate(lastIso)}, ₹1 grew to ${listAnd(shown.map((k) => `${rupee(endOf(k))} in ${STRATEGY_META[k].label}`))}, before tax.`}
           caption={
             <>
-              Weekly closes to {fmtDate(lastIso)}. Every line except NIFTYBEES uses today's stock list, so it is flattered by survivorship.
+              Weekly closes to {fmtDate(lastIso)}.{' '}
+              {basis === 'pit'
+                ? "NSE's point-in-time universe: companies that were later delisted are in every line."
+                : "Every line except NIFTYBEES uses today's stock list, so it is flattered by survivorship."}
               {range === 'all' ? null : ' Each line is rebased to ₹1 at the start of the range.'}
             </>
           }

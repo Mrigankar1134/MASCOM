@@ -3,9 +3,9 @@ import { Link, NavLink, useLocation } from 'react-router'
 import { cn } from '@/lib/cn'
 import { ICON_NAV } from '@/components/ui/icons'
 import { BrandMark } from './Brand'
-import { NAV, NAV_GROUPS } from './routes'
+import { NAV } from './routes'
 
-/** Desktop navigation: fixed 232px rail, three labelled groups, one accent bar that slides to the active item. */
+/** Desktop navigation: fixed 232px rail, five destinations, one accent bar that slides to the active item. */
 export function Sidebar() {
   const { pathname } = useLocation()
   const navRef = useRef<HTMLElement>(null)
@@ -42,39 +42,34 @@ export function Sidebar() {
             style={{ top: 0, height: bar.height - 16, transform: `translateY(${bar.top + 8}px)` }}
           />
         ) : null}
-        {NAV_GROUPS.map((group) => (
-          <div key={group} className="mb-5 last:mb-0">
-            <p id={`nav-${group}`} className="mb-1.5 px-3 text-overline text-fg-3">{group}</p>
-            <ul aria-labelledby={`nav-${group}`} className="flex flex-col gap-0.5">
-              {NAV.filter((n) => n.group === group).map((item) => {
-                const Icon = item.icon
-                return (
-                  <li key={item.path}>
-                    <NavLink
-                      to={item.path}
-                      end={item.path === '/'}
-                      title={item.question}
-                      className={({ isActive }) =>
-                        cn(
-                          'group flex h-9 items-center gap-3 rounded-sm px-3 text-[13.5px] font-medium',
-                          'transition-colors duration-[120ms] ease-standard',
-                          isActive ? 'bg-surface-2 text-fg-1' : 'text-fg-2 hover:bg-neutral-soft hover:text-fg-1',
-                        )
-                      }
-                    >
-                      {({ isActive }) => (
-                        <>
-                          <Icon {...ICON_NAV} className={cn('shrink-0', isActive ? 'text-accent-fg' : 'text-fg-3 group-hover:text-fg-2')} />
-                          {item.label}
-                        </>
-                      )}
-                    </NavLink>
-                  </li>
-                )
-              })}
-            </ul>
-          </div>
-        ))}
+        <ul className="flex flex-col gap-0.5">
+          {NAV.map((item) => {
+            const Icon = item.icon
+            return (
+              <li key={item.path}>
+                <NavLink
+                  to={item.path}
+                  end={item.path === '/'}
+                  title={item.question}
+                  className={({ isActive }) =>
+                    cn(
+                      'group flex h-9 items-center gap-3 rounded-sm px-3 text-[13.5px] font-medium',
+                      'transition-colors duration-[120ms] ease-standard',
+                      isActive ? 'bg-surface-2 text-fg-1' : 'text-fg-2 hover:bg-neutral-soft hover:text-fg-1',
+                    )
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      <Icon {...ICON_NAV} className={cn('shrink-0', isActive ? 'text-accent-fg' : 'text-fg-3 group-hover:text-fg-2')} />
+                      {item.label}
+                    </>
+                  )}
+                </NavLink>
+              </li>
+            )
+          })}
+        </ul>
       </nav>
 
       <div className="border-t border-line-subtle px-6 py-4">

@@ -175,7 +175,7 @@ export function ClassEffects({ vetoTotal, since }: { vetoTotal: number | null; s
           </p>
         ) : null}
         <Link
-          to="/research"
+          to="/evidence/research"
           className="tap group mt-2 inline-flex items-center gap-1 rounded-xs text-small font-medium text-accent-fg hover:underline"
         >
           Event study

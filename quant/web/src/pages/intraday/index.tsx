@@ -2,7 +2,7 @@ import { fmtPct } from '@/lib/format'
 import { useData } from '@/data/useData'
 import type { Tracker } from '@/data/types'
 import { HONESTY_COPY } from '@/components/domain'
-import { Callout, DataBoundary, EmptyState, Page, Reveal, Section, Skeleton } from '@/components/ui'
+import { Callout, DataBoundary, EmptyState, Reveal, Section, Skeleton } from '@/components/ui'
 import { Database, ICON } from '@/components/ui/icons'
 import { CumulativeSpread } from './components/CumulativeSpread'
 import { DailyIc } from './components/DailyIc'
@@ -43,8 +43,8 @@ function IntradayBody({ t }: { t: Tracker }) {
             <>
               {' '}Before costs the predicted winners beat the predicted losers by about{' '}
               <span className="tnum text-fg-1">{fmtPct(cur.tmb, { digits: 2 })}</span> a day; one round trip costs about{' '}
-              <span className="tnum text-fg-1">{fmtPct(t.cost_floor, { digits: 2 })}</span>. It is used to follow the day and to time buys
-              from the plan, not to trade by itself.
+              <span className="tnum text-fg-1">{fmtPct(t.cost_floor, { digits: 2 })}</span>. It is used to follow the day and to time the
+              orders on the sheet (the Action column on Today), not to trade by itself.
             </>
           ) : null}
         </p>
@@ -85,7 +85,7 @@ function IntradayBody({ t }: { t: Tracker }) {
         </div>
       </Section>
 
-      <Section id="operations" title="How it runs" description="The server's routine on a trading day, and the live record so far.">
+      <Section id="operations" title="How it runs" description="The server's routine on a trading day, and the days recorded so far.">
         <div className="grid gap-3 lg:grid-cols-2 lg:gap-4">
           <Reveal>
             <Schedule steps={t.schedule} />
@@ -99,14 +99,12 @@ function IntradayBody({ t }: { t: Tracker }) {
   )
 }
 
-/** Intraday: is the same-day signal real, and why is it not traded. */
-export default function IntradayPage() {
+/** Live signals → Intraday: is the same-day signal real, and why is it not traded. */
+export default function IntradayTab() {
   const tracker = useData('tracker')
   return (
-    <Page title="Intraday tracker" description="Tracked, not traded.">
-      <DataBoundary state={tracker} file="tracker" skeleton={<IntradaySkeleton />}>
-        {(t) => <IntradayBody t={t} />}
-      </DataBoundary>
-    </Page>
+    <DataBoundary state={tracker} file="tracker" skeleton={<IntradaySkeleton />}>
+      {(t) => <IntradayBody t={t} />}
+    </DataBoundary>
   )
 }

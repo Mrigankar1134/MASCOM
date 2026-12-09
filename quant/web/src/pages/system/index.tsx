@@ -12,7 +12,7 @@ import { ScheduleTimeline } from './components/ScheduleTimeline'
 import { FILES, axisFor, fileRows, parseJobs, scheduleNow, summarise, type FileStates } from './lib'
 
 /**
- * System: did the server jobs run, how fresh is each file, which horizons are live.
+ * System: did the server jobs run, how fresh is each file, what each horizon may do.
  * Seven separate useData calls, so one missing file costs one table row, never the page.
  */
 export default function SystemPage() {
@@ -41,7 +41,7 @@ export default function SystemPage() {
   const ready = rows.filter((r) => r.stamp !== null).length
 
   return (
-    <Page title="System" description="Server jobs, data freshness and what is live.">
+    <Page title="System" description="Server jobs, data freshness and what each horizon is allowed to do.">
       <Reveal>
         <DataStatusBanner summary={summary} now={now} webJob={webJob} clock={clock} />
       </Reveal>

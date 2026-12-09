@@ -1,7 +1,6 @@
-export { StatusBanner, type StatusBannerProps } from './StatusBanner'
 export {
-  StatusPill, ActionBadge, TierBadge, EventClassBadge, VerdictBadge, HorizonBadge, DriverChips,
-  type StatusPillProps, type ActionBadgeProps, type TierBadgeProps, type EventClassBadgeProps,
+  StatusPill, ModePill, ActionBadge, TierBadge, EventClassBadge, VerdictBadge, HorizonBadge, DriverChips,
+  type StatusPillProps, type ModePillProps, type ActionBadgeProps, type TierBadgeProps, type EventClassBadgeProps,
 } from './Badges'
 export { FreshnessChip, freshnessOf, type FreshnessChipProps, type Freshness } from './FreshnessChip'
 export {

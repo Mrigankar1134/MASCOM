@@ -8,10 +8,11 @@ import { sectorLabel } from '@/data/constants'
 import type { Stock } from '@/data/types'
 import { BarCell } from '@/components/charts'
 import { TickerCell, TierBadge } from '@/components/domain'
+import { parseFlag } from '@/lib/ticker'
 import { Button, Card, ChipToggleGroup, DataTable, EmptyState, SearchInput, Segmented, type Column } from '@/components/ui'
 import { ICON, ICON_SM, Search, X } from '@/components/ui/icons'
 import {
-  NO_FILTERS, SORTS, TOP_TIER, applyFilters, isFiltered, sectorCounts, sortStocks,
+  NO_FILTERS, SORTS, TOP_TIER, applyFilters, bandWords, decileOf, isFiltered, rankMap, sectorCounts, sortStocks,
   type Eligibility, type Filters, type SortKey,
 } from '../lib'
 import { SectorFilter } from './SectorFilter'
@@ -19,10 +20,10 @@ import { SectorFilter } from './SectorFilter'
 type MobileView = 'signal' | 'returns' | 'risk' | 'cards'
 
 // Below these card widths (measured with today's widest values) the return bars become plain signed
-// numbers, then the rank and liquidity columns leave, then volatility.
-const SHOW_BARS = 1066
-const SHOW_ALL_COLUMNS = 856
-const SHOW_VOL = 752
+// numbers, then the liquidity column leaves, then volatility.
+const SHOW_BARS = 1010
+const SHOW_ALL_COLUMNS = 820
+const SHOW_VOL = 720
 
 const fmtPrice = (v: number | null) => fmtINR(v, { digits: v !== null && v < 1000 ? 2 : 0 })
 const fmtRet = (v: number) => fmtPct(v, { signed: true })
@@ -39,7 +40,57 @@ function Dim({ children }: { children: string }) {
   return children === DASH ? <span className="text-fg-3">{DASH}</span> : <>{children}</>
 }
 
-function StockCard({ s, inPlan, flag }: { s: Stock; inPlan: boolean; flag?: string }) {
+/** Where a stock stands: its position and which tenth that is. Tier and z are one hover (or one row-expand) away. */
+function RankCell({ s, rank, total }: { s: Stock; rank: number | null; total: number }) {
+  if (rank === null) {
+    return (
+      <span className="font-sans text-fg-3" title="Not ranked: not among the most traded stocks">
+        {DASH}<span className="sr-only">Not ranked</span>
+      </span>
+    )
+  }
+  const decile = decileOf(s.tier, rank, total)
+  return (
+    <span
+      className="inline-flex items-baseline gap-1.5 whitespace-nowrap"
+      title={`Rank ${rank} of ${total}${s.tier !== null ? ` · tier ${s.tier} of 10` : ''}${s.z !== null ? ` · z ${fmtSignedNum(s.z, 2)}` : ''}`}
+    >
+      <span className="font-mono text-[13px] font-medium text-fg-1">#{rank}</span>
+      <span className="font-sans text-[12.5px] text-fg-2">· {bandWords(decile)}</span>
+    </span>
+  )
+}
+
+/** The detail behind a row: the model's own numbers, and the rest of what the file says about the stock. */
+function StockDetail({ s, rank, total, flag }: { s: Stock; rank: number | null; total: number; flag?: string }) {
+  const info = flag && flag.trim() ? parseFlag(flag) : null
+  const item = (label: string, value: React.ReactNode) => (
+    <div className="min-w-0">
+      <dt className="text-[11.5px] leading-4 text-fg-3">{label}</dt>
+      <dd className="text-mono mt-0.5 text-fg-1">{value}</dd>
+    </div>
+  )
+  return (
+    <div className="flex flex-col gap-2 whitespace-normal font-sans">
+      <dl className="grid grid-cols-3 gap-x-6 gap-y-2 sm:grid-cols-6">
+        {item('Rank', rank === null ? 'Not ranked' : `${rank} of ${total}`)}
+        {item('Tier', <span className="inline-flex items-center gap-1.5"><TierBadge tier={s.tier} />{s.tier !== null ? <span className="font-sans text-[12px] text-fg-3">of 10</span> : null}</span>)}
+        {item('Size-neutral z', s.z === null ? DASH : fmtSignedNum(s.z, 2))}
+        {item('Score percentile', fmtScore(s.score_pct))}
+        {item('Liquidity rank', fmtInt(s.liquidity_rank))}
+        {item('Volatility', fmtPct(s.vol, { digits: 0 }))}
+      </dl>
+      <p className="max-w-[92ch] text-[12.5px] leading-[18px] text-fg-3">
+        {s.eligible
+          ? 'Tier is the tenth of the most traded stocks the score falls in (10 = best). z is the same score in standard deviations from their average, after size is taken out.'
+          : 'Not among the most traded stocks, so it is tracked but not ranked and cannot enter the plan.'}
+        {info ? <span className="text-fg-2"> Flag: {info.text}</span> : null}
+      </p>
+    </div>
+  )
+}
+
+function StockCard({ s, inPlan, flag, rank, total }: { s: Stock; inPlan: boolean; flag?: string; rank: number | null; total: number }) {
   const stat = (label: string, value: React.ReactNode) => (
     <div className="min-w-0">
       <dt className="text-[11.5px] leading-4 text-fg-3">{label}</dt>
@@ -50,13 +101,10 @@ function StockCard({ s, inPlan, flag }: { s: Stock; inPlan: boolean; flag?: stri
     <div className={cn('flex flex-col gap-2.5', !s.eligible && 'text-fg-2')}>
       <div className="flex items-start justify-between gap-3">
         <TickerCell ticker={s.ticker} sector={s.sector} inPlan={inPlan} flag={flag} />
-        <div className="flex shrink-0 items-center gap-2.5">
-          <span className="text-right">
-            <span className="text-mono block text-fg-1">{s.z === null ? DASH : `z ${fmtSignedNum(s.z, 2)}`}</span>
-            <span className="block text-[11.5px] leading-4 text-fg-3">{s.score_pct === null ? 'Not ranked' : `Score ${fmtScore(s.score_pct)}`}</span>
-          </span>
-          <TierBadge tier={s.tier} className="h-7 w-8 text-[13px]" />
-        </div>
+        <span className="shrink-0 text-right">
+          <RankCell s={s} rank={rank} total={total} />
+          {rank === null ? <span className="block text-[11.5px] leading-4 text-fg-3">Not ranked</span> : null}
+        </span>
       </div>
       <dl className="grid grid-cols-3 gap-x-3 gap-y-2">
         {stat('1 month', <Ret value={s.ret_1m} />)}
@@ -87,6 +135,8 @@ export function Screener({ stocks, inPlan, flags = null }: ScreenerProps) {
 
   const set = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch }))
   const sectors = useMemo(() => sectorCounts(stocks), [stocks])
+  const ranks = useMemo(() => rankMap(stocks), [stocks])
+  const rankOf = (s: Stock) => ranks.get(s.ticker) ?? null
   const eligibleCount = useMemo(() => stocks.filter((s) => s.eligible).length, [stocks])
   const topCount = useMemo(() => stocks.filter((s) => s.tier !== null && s.tier >= TOP_TIER).length, [stocks])
   const rows = useMemo(() => applyFilters(stocks, filters, inPlan), [stocks, filters, inPlan])
@@ -110,26 +160,15 @@ export function Screener({ stocks, inPlan, flags = null }: ScreenerProps) {
       sortDescFirst: true,
     })
     const all: Record<string, Column<Stock>> = {
-      rank: {
-        id: 'rank', header: '#', accessor: () => null, sortable: false, align: 'right',
-        cell: (_s, i) => <span className="text-fg-3">{i + 1}</span>,
-      },
       stock: {
         id: 'stock', header: 'Stock', accessor: (s) => bare(s.ticker), sticky: true,
         // The flag mark needs room: the narrow phone column sets leave it to the Cards view.
         cell: (s) => <TickerCell ticker={s.ticker} sector={s.sector} inPlan={held(s)} flag={isMd ? flagOf(s) : undefined} className={isMd ? undefined : 'max-w-[7rem]'} />,
       },
-      tier: {
-        id: 'tier', header: 'Tier', headerTitle: 'Decile of the model score among the 100 most traded (10 = best)',
-        accessor: (s) => s.tier, cell: (s) => <TierBadge tier={s.tier} />, align: 'center', sortDescFirst: true,
-      },
-      z: {
-        id: 'z', header: 'z', headerTitle: 'Size-neutral z-score among the 100 most traded',
-        accessor: (s) => s.z, cell: (s) => <Dim>{fmtSignedNum(s.z, 2)}</Dim>, align: 'right', sortDescFirst: true,
-      },
-      score: {
-        id: 'score', header: 'Score', headerTitle: 'Percentile among the 100 most traded',
-        accessor: (s) => s.score_pct, cell: (s) => <Dim>{fmtScore(s.score_pct)}</Dim>, align: 'right', sortDescFirst: true,
+      rank: {
+        id: 'rank', header: 'Rank',
+        headerTitle: `Position among the ${ranks.size} most traded stocks by the model's score: 1 is best. The phrase says which tenth that is`,
+        accessor: (s) => rankOf(s), cell: (s) => <RankCell s={s} rank={rankOf(s)} total={ranks.size} />,
       },
       ret_1m: ret('ret_1m', '1M', 'Return over 1 month', 0.25),
       ret_3m: ret('ret_3m', '3M', 'Return over 3 months', 0.4),
@@ -151,18 +190,18 @@ export function Screener({ stocks, inPlan, flags = null }: ScreenerProps) {
     if (!isMd) {
       if (view === 'returns') return pick(['stock', 'ret_1m', 'ret_3m', 'ret_1y'])
       if (view === 'risk') return pick(['stock', 'vol', 'liq', 'price'])
-      return pick(['stock', 'tier', 'z', 'score'])
+      return pick(['stock', 'rank', 'ret_3m'])
     }
     return pick(
       roomy
-        ? ['rank', 'stock', 'tier', 'z', 'score', 'ret_1m', 'ret_3m', 'ret_1y', 'vol', 'liq', 'price']
+        ? ['stock', 'rank', 'ret_1m', 'ret_3m', 'ret_1y', 'vol', 'liq', 'price']
         : w >= SHOW_VOL
-          ? ['stock', 'tier', 'z', 'score', 'ret_1m', 'ret_3m', 'ret_1y', 'vol', 'price']
-          : ['stock', 'tier', 'z', 'score', 'ret_1m', 'ret_3m', 'ret_1y', 'price'],
+          ? ['stock', 'rank', 'ret_1m', 'ret_3m', 'ret_1y', 'vol', 'price']
+          : ['stock', 'rank', 'ret_1m', 'ret_3m', 'ret_1y', 'price'],
     )
-    // `held` reads inPlan only, `flagOf` reads flags only.
+    // `held` reads inPlan only, `flagOf` reads flags only, `rankOf` reads ranks only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [width, isMd, view, inPlan, flags])
+  }, [width, isMd, view, inPlan, flags, ranks])
 
   const empty = (
     <EmptyState
@@ -178,29 +217,14 @@ export function Screener({ stocks, inPlan, flags = null }: ScreenerProps) {
   )
 
   const footer = (
-    <div className="flex flex-col gap-2 py-1 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
-      <p className="max-w-[84ch] text-[12.5px] leading-[18px] text-fg-3">
-        Tiers are deciles of the model's score among the {eligibleCount} most traded stocks (10 = best). The other{' '}
-        {stocks.length - eligibleCount} stocks are tracked but cannot enter the plan.
-      </p>
-      <div className="flex shrink-0 items-center gap-2 text-[12px] text-fg-3" aria-hidden>
-        <span>Tier 1</span>
-        <span className="flex gap-0.5">
-          {Array.from({ length: 10 }, (_, i) => (
-            <span
-              key={i}
-              className="h-3 w-3.5 rounded-[2px]"
-              style={{ background: `color-mix(in oklab, var(--accent) ${4 + (i + 1) * 4}%, var(--surface-2))` }}
-            />
-          ))}
-        </span>
-        <span>10</span>
-      </div>
-    </div>
+    <p className="max-w-[100ch] py-1 text-[12.5px] leading-[18px] text-fg-3">
+      Rank is the model's order among the {eligibleCount} most traded stocks: 1 is its favourite. The other {stocks.length - eligibleCount}{' '}
+      stocks are tracked but not ranked, and cannot enter the plan. {isMd ? 'Open a row for its tier and z-score.' : 'The Cards view shows every number for a stock.'}
+    </p>
   )
 
   const chips = [
-    { value: 'top', label: `Top tiers ${TOP_TIER}–10`, count: topCount },
+    { value: 'top', label: `Top ${(11 - TOP_TIER) * 10}%`, count: topCount },
     ...(inPlan ? [{ value: 'plan', label: 'In plan', count: stocks.filter(held).length }] : []),
   ]
   const chipValues = [...(filters.top ? ['top'] : []), ...(filters.inPlan ? ['plan'] : [])]
@@ -286,8 +310,8 @@ export function Screener({ stocks, inPlan, flags = null }: ScreenerProps) {
             columns={columns}
             rows={cardRows}
             rowKey={(s) => s.ticker}
-            caption="Universe: every tracked stock with its tier, score, returns, volatility, liquidity and price"
-            mobileCard={(s) => <StockCard s={s} inPlan={held(s)} flag={flagOf(s)} />}
+            caption="Universe: every tracked stock with its rank, returns, volatility, liquidity and price"
+            mobileCard={(s) => <StockCard s={s} inPlan={held(s)} flag={flagOf(s)} rank={rankOf(s)} total={ranks.size} />}
             empty={empty}
             footer={footer}
           />
@@ -297,8 +321,9 @@ export function Screener({ stocks, inPlan, flags = null }: ScreenerProps) {
             columns={columns}
             rows={rows}
             rowKey={(s) => s.ticker}
-            caption="Universe: every tracked stock with its tier, score, returns, volatility, liquidity and price"
-            initialSort={{ id: 'score', dir: 'desc' }}
+            caption="Universe: every tracked stock with its rank, returns, volatility, liquidity and price"
+            initialSort={{ id: 'rank', dir: 'asc' }}
+            renderExpanded={isMd ? (s) => <StockDetail s={s} rank={rankOf(s)} total={ranks.size} flag={flagOf(s)} /> : undefined}
             maxHeight={isMd ? 'max(480px, calc(100dvh - 260px))' : 'max(420px, calc(100dvh - 200px))'}
             dense
             rowMuted={(s) => !s.eligible}

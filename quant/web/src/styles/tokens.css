@@ -1,5 +1,5 @@
-/* The single source of colour for UI and charts. Dark is the default theme. */
-:root, :root[data-theme="dark"] {
+/* The single source of colour for UI and charts. Light is the default theme; dark is opt-in. */
+:root[data-theme="dark"] {
   color-scheme: dark;
   /* surfaces */
   --bg: #0a0c0f;            /* page plane */
@@ -31,7 +31,7 @@
   --scrim: rgb(4 6 8 / 0.62);
   --topbar: rgb(10 12 15 / 0.78);
 }
-:root[data-theme="light"] {
+:root, :root[data-theme="light"] {
   color-scheme: light;
   --bg: #f5f6f8; --surface-1: #ffffff; --surface-2: #f0f2f5; --surface-3: #ffffff;
   --line-subtle: #eceef2; --line: #dfe3e9; --line-strong: #c5cbd5;

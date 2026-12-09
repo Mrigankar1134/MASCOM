@@ -7,21 +7,31 @@ import { fileURLToPath } from 'node:url'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
+// The five destinations; Evidence and Live signals have two tabs each, and every tab is its own view.
 export const ROUTES = [
-  { name: 'overview', hash: '#/' },
-  { name: 'plan', hash: '#/plan' },
+  { name: 'today', hash: '#/' },
   { name: 'universe', hash: '#/universe' },
-  { name: 'performance', hash: '#/performance' },
-  { name: 'research', hash: '#/research' },
-  { name: 'intraday', hash: '#/intraday' },
-  { name: 'news', hash: '#/news' },
+  { name: 'evidence', hash: '#/evidence' },                    // Performance tab (the default)
+  { name: 'evidence-research', hash: '#/evidence/research' },
+  { name: 'signals', hash: '#/signals' },                      // Intraday tab (the default)
+  { name: 'signals-news', hash: '#/signals/news' },
   { name: 'system', hash: '#/system' },
 ]
+/** Hashes of the old eight-page site, and the view each must land on. */
+export const LEGACY = [
+  { hash: '#/plan', lands: '#/#orders', h1: 'Today' },
+  { hash: '#/performance', lands: '#/evidence/performance', h1: 'Evidence', tab: 'Performance' },
+  { hash: '#/research', lands: '#/evidence/research', h1: 'Evidence', tab: 'Research' },
+  { hash: '#/intraday', lands: '#/signals/intraday', h1: 'Live signals', tab: 'Intraday' },
+  { hash: '#/news', lands: '#/signals/news', h1: 'Live signals', tab: 'News' },
+]
+/** Lazy chunks that are pages or tabs (each has a gzip budget). */
+export const PAGE_CHUNKS = ['today', 'universe', 'evidence', 'signals', 'system', 'performance', 'research', 'intraday', 'news']
 export const VIEWPORTS = [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },
 ]
-export const THEMES = ['dark', 'light']
+export const THEMES = ['light', 'dark']
 export const DATA_FILES = ['meta', 'plan', 'universe', 'performance', 'research', 'tracker', 'news']
 
 /**
@@ -115,22 +125,26 @@ export async function gotoRoute(page, url, hash) {
   await settle(page)
 }
 
+/**
+ * Waits until the page is at rest. A view arrives in stages (the route's chunk, then a tab's chunk,
+ * then its data, then the entrance animations), and between two stages there can be an instant with
+ * nothing marked as loading: so "at rest" means no loader and no running entrance, twice in a row.
+ */
 export async function settle(page) {
-  await page.waitForFunction(() => !document.querySelector('[data-loading]'), null, { timeout: 15_000 })
   await page.evaluate(() => document.fonts.ready)
-  await page.waitForTimeout(150) // chart measurement (ResizeObserver) and the first frame of entrances
-  // Entrance motion is staggered: wait for every finite animation, so nothing is measured half-faded.
-  await page.evaluate(() =>
-    Promise.race([
-      Promise.allSettled(
-        document.getAnimations()
-          .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
-          .map((a) => a.finished),
-      ),
-      new Promise((resolve) => setTimeout(resolve, 3000)),
-    ]),
-  )
-  await page.waitForTimeout(100)
+  const atRest = () =>
+    page.evaluate(() =>
+      !document.querySelector('[data-loading]') &&
+      document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity || a.playState === 'finished' || a.playState === 'idle'),
+    )
+  const deadline = Date.now() + 15_000
+  let calm = 0
+  await page.waitForTimeout(60) // a hash change reaches the router on the next task
+  while (calm < 2) {
+    if (Date.now() > deadline) throw new Error('The page did not come to rest within 15 s (a loader or an animation is still running).')
+    calm = (await atRest()) ? calm + 1 : 0
+    await page.waitForTimeout(90) // chart measurement (ResizeObserver) settles within a frame or two
+  }
 }
 
 export function label(theme, viewport, name) {

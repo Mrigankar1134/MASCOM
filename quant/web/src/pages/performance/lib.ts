@@ -4,9 +4,37 @@ import { isoToT, tToIso } from '@/lib/dates'
 import { fmtNum } from '@/lib/format'
 import { rangeStart, rebase, sliceFrom, type Row } from '@/lib/series'
 import { STRATEGY_META, STRATEGY_ORDER } from '@/data/constants'
-import type { Performance, StrategyKey, StrategySummary } from '@/data/types'
+import type { Performance, PerformanceView, StrategyKey, StrategySummary } from '@/data/types'
 
 export type PerfRange = 'all' | '10y' | '5y' | '3y' | 'etf'
+
+/**
+ * Which universe a view was measured on. `pit`: NSE's point-in-time universe, delisted companies
+ * included (the honest one). `legacy`: today's stock list, flattered by survivorship.
+ */
+export type Basis = 'pit' | 'legacy'
+
+/** The point-in-time view when the export carries one; otherwise only the legacy view exists. */
+export function hasPit(perf: Performance): perf is Performance & { pit: PerformanceView } {
+  return !!perf.pit && perf.pit.summary.length > 0 && perf.pit.growth.dates.length > 0
+}
+
+/** The view to open first: point-in-time whenever it is there. */
+export function defaultBasis(perf: Performance): Basis {
+  return hasPit(perf) ? 'pit' : 'legacy'
+}
+
+export function viewOf(perf: Performance, basis: Basis): PerformanceView {
+  return basis === 'pit' && hasPit(perf) ? perf.pit : perf
+}
+
+/** Ranges shorter than the data: a "10Y" button over eight years of data would only repeat "All". */
+export function rangesFor(firstT: number, lastT: number, etfStartT: number): PerfRange[] {
+  const out: PerfRange[] = ['all']
+  for (const r of ['10y', '5y', '3y'] as const) if (rangeStart(lastT, r) > firstT) out.push(r)
+  if (Number.isFinite(etfStartT) && etfStartT > firstT && etfStartT < lastT) out.push('etf')
+  return out
+}
 
 /** "₹14.54": growth-of-₹1 values, two decimals. */
 export const rupee = (v: number | null | undefined): string => `₹${fmtNum(v, 2)}`
@@ -15,20 +43,20 @@ export const rupee = (v: number | null | undefined): string => `₹${fmtNum(v, 2
 export const isRealFund = (k: string): boolean => k === 'niftybees'
 
 /** Strategies that are in the summary and have a known colour, in the fixed legend order. */
-export function summaryKeys(perf: Performance): StrategyKey[] {
+export function summaryKeys(perf: PerformanceView): StrategyKey[] {
   const inSummary = new Set(perf.summary.map((s) => s.key))
   return STRATEGY_ORDER.filter((k) => inSummary.has(k) && STRATEGY_META[k] !== undefined)
 }
 
 /** Of those, the ones a series block can actually draw (column present and as long as the dates). */
-export function seriesKeys(perf: Performance, block: { dates: string[] } & Partial<Record<StrategyKey, number[]>>): StrategyKey[] {
+export function seriesKeys(perf: PerformanceView, block: { dates: string[] } & Partial<Record<StrategyKey, number[]>>): StrategyKey[] {
   return summaryKeys(perf).filter((k) => {
     const col = block[k]
     return Array.isArray(col) && col.length > 0 && col.length === block.dates.length
   })
 }
 
-export function summaryOf(perf: Performance, k: StrategyKey): StrategySummary | undefined {
+export function summaryOf(perf: PerformanceView, k: StrategyKey): StrategySummary | undefined {
   return perf.summary.find((s) => s.key === k)
 }
 

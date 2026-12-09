@@ -8,6 +8,13 @@ import { hasPlan, type EventClass, type Filing, type MonthlyCounts, type News, t
 
 export { splitSummary }
 
+export interface RelatedFiling {
+  time: string
+  subject: string | null
+  body: string
+  link: string
+}
+
 export interface FeedItem {
   id: string
   filing: Filing
@@ -18,6 +25,10 @@ export interface FeedItem {
   subject: string | null
   body: string
   inPlan: boolean
+  /** In the plan, or a class that can change what happens to a stock: a hard veto or a catalyst. */
+  actionable: boolean
+  /** The same disclosure filed again (other rows of the group), newest first. */
+  related: RelatedFiling[]
   /** Lower-case text the search box matches against. */
   haystack: string
 }
@@ -34,10 +45,50 @@ export function flaggedOrders(plan: PlanFile | undefined): Order[] | null {
   return plan.orders.filter((o) => o.flag !== '' && o.target_qty > 0)
 }
 
+/** Classes that act on a stock whether or not the plan holds it. */
+export const ACTIONABLE_CLASSES: readonly string[] = ['HARD_VETO', 'CATALYST_NEG', 'CATALYST_POS']
+export const isActionableClass = (cls: string): boolean => ACTIONABLE_CLASSES.includes(cls)
+
+export interface FilingGroup { primary: Filing; related: Filing[] }
+
+/**
+ * One entry per disclosure. Rows that share a `group` are the same disclosure filed more than once:
+ * the row marked `primary` is shown and the others ride along as "related". The feed's order (newest
+ * first) is kept, at the position of each group's first row. A group whose primary row is missing
+ * (it can fall outside the window) is led by its first row; rows without a group stand alone, so a
+ * file written before grouping existed reads exactly as it did.
+ */
+export function groupFilings(recent: Filing[]): FilingGroup[] {
+  const out: FilingGroup[] = []
+  const byGroup = new Map<number, FilingGroup & { led: boolean }>()
+  for (const f of recent) {
+    const g = typeof f.group === 'number' && Number.isFinite(f.group) ? f.group : null
+    if (g === null) {
+      out.push({ primary: f, related: [] })
+      continue
+    }
+    const seen = byGroup.get(g)
+    if (!seen) {
+      const entry = { primary: f, related: [] as Filing[], led: f.primary === true }
+      byGroup.set(g, entry)
+      out.push(entry)
+    } else if (f.primary === true && !seen.led) {
+      // The marked row arrives after an unmarked one: it takes the lead, the earlier row becomes related.
+      seen.related.unshift(seen.primary)
+      seen.primary = f
+      seen.led = true
+    } else {
+      seen.related.push(f)
+    }
+  }
+  return out.map(({ primary, related }) => ({ primary, related }))
+}
+
 export function toFeed(news: News, held: Set<string> | null): FeedItem[] {
-  return news.recent.map((f, i) => {
+  return groupFilings(news.recent).map(({ primary: f, related }, i) => {
     const ticker = bare(f.ticker)
     const { subject, body } = splitSummary(f.summary ?? '')
+    const inPlan = held?.has(ticker) ?? false
     return {
       id: `${f.time}|${ticker}|${i}`,
       filing: f,
@@ -46,8 +97,10 @@ export function toFeed(news: News, held: Set<string> | null): FeedItem[] {
       dayKey: dayKeyIST(f.time),
       subject,
       body,
-      inPlan: held?.has(ticker) ?? false,
-      haystack: `${ticker} ${f.summary ?? ''}`.toLowerCase(),
+      inPlan,
+      actionable: inPlan || isActionableClass(f.class),
+      related: related.map((r) => ({ time: r.time, link: r.link, ...splitSummary(r.summary ?? '') })),
+      haystack: `${ticker} ${f.summary ?? ''} ${related.map((r) => r.summary ?? '').join(' ')}`.toLowerCase(),
     }
   })
 }

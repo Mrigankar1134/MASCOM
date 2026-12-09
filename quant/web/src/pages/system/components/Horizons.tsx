@@ -6,7 +6,9 @@ import { ICON, Radio } from '@/components/ui/icons'
 
 const isLive = (h: Horizon) => h.status.trim().toLowerCase() === 'live'
 
-/** Every horizon the system forecasts, shortest first, and whether it may act. The live one carries the accent bar. */
+const isResearch = (h: Horizon) => h.status.trim().toLowerCase() === 'research'
+
+/** Every horizon the system forecasts, shortest first, and whether it may act. A live one carries the accent bar. */
 export function HorizonsTable({ horizons, className }: { horizons: Horizon[]; className?: string }) {
   const columns: Column<Horizon>[] = [
     { id: 'horizon', header: 'Horizon', accessor: (h) => h.horizon, sortable: false, cell: (h) => <span className="font-medium text-fg-1">{h.horizon}</span> },
@@ -17,6 +19,7 @@ export function HorizonsTable({ horizons, className }: { horizons: Horizon[]; cl
     },
   ]
   const live = horizons.filter(isLive)
+  const paper = horizons.filter(isResearch)
   return (
     <Card padding="none" className={cn('flex flex-col overflow-hidden', className)}>
       <DataTable
@@ -39,11 +42,14 @@ export function HorizonsTable({ horizons, className }: { horizons: Horizon[]; cl
       />
       <p className="border-t border-line-subtle px-4 py-3 text-[12.5px] leading-[18px] text-fg-3 sm:px-5">
         {live.length === 1
-          ? `Only ${live[0].horizon.replace(/\s*\(plan\)\s*$/i, '')} is live: it is the plan.`
+          ? `Only ${live[0].horizon.replace(/\s*\(plan\)\s*$/i, '')} is live.`
           : live.length === 0
             ? 'No horizon is live.'
             : `${live.length} horizons are live.`}{' '}
-        The rest are tracked or gated until they clear costs and survivorship.
+        {paper.length > 0
+          ? `${paper.map((h) => h.horizon.replace(/\s*\(plan\)\s*$/i, '')).join(', ')} ${paper.length === 1 ? 'is' : 'are'} paper-tracked for research. `
+          : ''}
+        Nothing goes live until it clears costs and survivorship.
       </p>
     </Card>
   )

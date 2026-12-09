@@ -1,5 +1,6 @@
 import { cn } from '@/lib/cn'
-import { EVENT_CLASS_META, STATUS_META, horizonMeta, verdictMeta } from '@/data/constants'
+import { driverLabel, driverSentence } from '@/lib/drivers'
+import { EVENT_CLASS_META, MODE_META, STATUS_META, horizonMeta, modeOf, verdictMeta } from '@/data/constants'
 import type { EventClass, OrderAction, PlanStatus } from '@/data/types'
 import { Badge } from '@/components/ui/Badge'
 import { ArrowDown, ArrowUp, CircleDot, CircleMinus, FileText, ICON_SM } from '@/components/ui/icons'
@@ -14,7 +15,7 @@ export interface StatusPillProps {
   className?: string
 }
 
-/** The plan status, always icon + word. Lives in the top bar on every page. */
+/** The sheet's data / regime status, always icon + word. It never says whether to trade: that is the mode. */
 export function StatusPill({ status, compact = false, fallback = 'No sheet yet', className }: StatusPillProps) {
   const meta = status ? STATUS_META[status] : null
   const Icon = meta?.icon ?? CircleMinus
@@ -29,8 +30,42 @@ export function StatusPill({ status, compact = false, fallback = 'No sheet yet',
       )}
     >
       <Icon {...ICON_SM} className={cn('shrink-0', TONE_TEXT[tone])} />
-      <span className="sr-only">Plan status: </span>
+      <span className="sr-only">Sheet status: </span>
       {meta?.word ?? fallback}
+    </span>
+  )
+}
+
+// ---------------------------------------------------------------- ModePill
+export interface ModePillProps {
+  /** plan.mode; null when the sheet names none (reads as research); undefined when there is no sheet. */
+  mode: string | null | undefined
+  compact?: boolean
+  /** Words shown when there is no sheet (default "No sheet yet"). */
+  fallback?: string
+  className?: string
+}
+
+/**
+ * Whether the engine's orders are more than paper. Amber "Research" unless the sheet says "live" in
+ * so many words. Lives in the top bar on every page.
+ */
+export function ModePill({ mode, compact = false, fallback = 'No sheet yet', className }: ModePillProps) {
+  const meta = mode === undefined ? null : MODE_META[modeOf(mode)]
+  const Icon = meta?.icon ?? CircleMinus
+  const tone = meta?.tone ?? 'neutral'
+  return (
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full font-medium text-fg-1',
+        compact ? 'h-6 px-2 text-[12px]' : 'h-7 px-2.5 text-[12.5px]',
+        TONE_SOFT[tone],
+        className,
+      )}
+    >
+      <Icon {...ICON_SM} className={cn('shrink-0', TONE_TEXT[tone])} />
+      {meta ? <span className="sr-only">Mode: </span> : null}
+      {meta ? (compact ? meta.short : meta.word) : fallback}
     </span>
   )
 }
@@ -128,26 +163,23 @@ export function HorizonBadge({ status, className }: { status: string; className?
 }
 
 // ---------------------------------------------------------------- DriverChips
-const DRIVER_RE = /^(.*?)\s*\(([+\-−])\)\s*$/
-
-/** "momentum and trend (+)" → a small sign glyph + the text. */
+/** "momentum and trend (+)" → "Trend helps": what the feature group did to the score, never its level. */
 export function DriverChips({ drivers, className }: { drivers: string[]; className?: string }) {
   if (!drivers || drivers.length === 0) return <span className="text-fg-3">—</span>
   return (
     <span className={cn('inline-flex flex-wrap gap-1', className)}>
-      {drivers.map((d, i) => {
-        const m = DRIVER_RE.exec(d)
-        const text = m ? m[1] : d
-        const up = m ? m[2] === '+' : null
+      {drivers.map((raw, i) => {
+        const d = driverLabel(raw)
         return (
-          <span key={i} className="inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-sm bg-neutral-soft px-1.5 text-[12px] leading-4 text-fg-2">
-            {up === null ? null : (
-              <>
-                <span aria-hidden className={cn('font-mono text-[12px] font-semibold', up ? 'text-pos' : 'text-neg')}>{up ? '+' : '−'}</span>
-                <span className="sr-only">{up ? 'raises the score:' : 'lowers the score:'}</span>
-              </>
+          <span
+            key={i}
+            title={driverSentence(d)}
+            className="inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-sm bg-neutral-soft px-1.5 font-sans text-[12px] leading-4 text-fg-2"
+          >
+            {d.up === null ? null : (
+              <span aria-hidden className={cn('font-mono text-[12px] font-semibold', d.up ? 'text-pos' : 'text-neg')}>{d.up ? '+' : '−'}</span>
             )}
-            {text}
+            {d.text}
           </span>
         )
       })}

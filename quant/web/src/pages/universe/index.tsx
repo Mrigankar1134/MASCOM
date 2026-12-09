@@ -61,8 +61,8 @@ export default function UniversePage() {
                 <Screener stocks={data.stocks} inPlan={inPlan} flags={flags} />
               </Reveal>
               <Section
-                title="Where the top tiers sit"
-                description={inPlan ? 'The same ranking by sector, and how much of each tier the plan holds.' : 'The same ranking by sector.'}
+                title="Where the top-ranked stocks sit"
+                description={inPlan ? 'The same ranking by sector, and how much of each tenth of it the plan holds.' : 'The same ranking by sector.'}
               >
                 <div className={inPlan ? 'grid gap-3 lg:grid-cols-2 lg:gap-4' : undefined}>
                   <Reveal>

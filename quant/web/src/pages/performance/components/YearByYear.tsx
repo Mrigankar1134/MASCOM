@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { fmtDate } from '@/lib/dates'
 import { fmtPct, fmtPts, fmtSignedInt } from '@/lib/format'
 import { STRATEGY_META } from '@/data/constants'
-import type { Performance, StrategyKey } from '@/data/types'
+import type { PerformanceView, StrategyKey } from '@/data/types'
 import { ChartCard, HeatGrid } from '@/components/charts'
 import { StrategySwatch } from '@/components/domain'
 import { Segmented } from '@/components/ui'
@@ -49,7 +49,7 @@ function ScaleKey({ maxAbs, points }: { maxAbs: number; points: boolean }) {
 }
 
 /** Calendar-year returns as a heat table; the first and last years are part years and say so. */
-export function YearByYear({ perf }: { perf: Performance }) {
+export function YearByYear({ perf }: { perf: PerformanceView }) {
   const [mode, setMode] = useState<Mode>('returns')
   // On a narrow screen the grid scrolls sideways: open it on the latest years, not on 2013.
   const wrap = useRef<HTMLDivElement>(null)

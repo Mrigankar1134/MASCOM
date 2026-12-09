@@ -1,1 +1,114 @@
-{"generated_at":"2026-12-09 02:28:38+05:30","name":"quantmodel","market":"NSE India","disclaimer":"Research output, not investment advice. The system never places orders.","schedule":[{"time":"08:00-15:00","job":"fyers-auto","what":"Picks up the day's Fyers login"},{"time":"09:05","job":"track-train","what":"Trains the intraday tracker"},{"time":"09:00-21:05","job":"news","what":"NSE filings into the ledger"},{"time":"09:46-14:46","job":"track-snapshot","what":"Intraday predictions every 30 minutes"},{"time":"15:45","job":"collect","what":"Adds the day's 5-minute bars"},{"time":"15:50","job":"track-report","what":"Predicted vs actual"},{"time":"18:30","job":"picks","what":"Daily-horizon calls"},{"time":"20:15","job":"plan","what":"The rebalance sheet"},{"time":"20:40","job":"web","what":"Rebuilds this site's data"},{"time":"23:30","job":"backup","what":"Bar store and outputs to S3"}],"horizons":[{"horizon":"Intraday tracker","status":"tracking","note":"Real signal (IC t 9.0), below the cost floor"},{"horizon":"Next session","status":"avoid only","note":"AVOID side proven"},{"horizon":"1 day / 1 week","status":"no calls","note":"Not significant"},{"horizon":"1 month","status":"gated","note":"Edge did not clear costs after survivorship"},{"horizon":"3 months (plan)","status":"live","note":"Size-neutral +2.2% a quarter (t 5.4)"},{"horizon":"1 year","status":"gated","note":"Edge was size, mostly survivorship"}]}
+{
+ "generated_at": "2026-12-09 13:55:46+05:30",
+ "name": "quantmodel",
+ "market": "NSE India",
+ "disclaimer": "Research output, not investment advice. The system never places orders.",
+ "schedule": [
+  {
+   "time": "08:00-15:00",
+   "job": "fyers-auto",
+   "what": "Picks up the day's Fyers login"
+  },
+  {
+   "time": "09:05",
+   "job": "track-train",
+   "what": "Trains the intraday tracker"
+  },
+  {
+   "time": "09:00-21:05",
+   "job": "news",
+   "what": "NSE filings into the ledger"
+  },
+  {
+   "time": "09:46-14:46",
+   "job": "track-snapshot",
+   "what": "Intraday predictions every 30 minutes"
+  },
+  {
+   "time": "15:45",
+   "job": "collect",
+   "what": "Adds the day's 5-minute bars"
+  },
+  {
+   "time": "15:50",
+   "job": "track-report",
+   "what": "Predicted vs actual"
+  },
+  {
+   "time": "18:30",
+   "job": "picks",
+   "what": "Daily-horizon calls"
+  },
+  {
+   "time": "20:15",
+   "job": "plan",
+   "what": "The rebalance sheet"
+  },
+  {
+   "time": "20:40",
+   "job": "web",
+   "what": "Rebuilds this site's data"
+  },
+  {
+   "time": "23:30",
+   "job": "backup",
+   "what": "Bar store and outputs to S3"
+  }
+ ],
+ "horizons": [
+  {
+   "horizon": "Intraday tracker",
+   "status": "tracking",
+   "note": "Real signal (IC t 9.0), below the cost floor"
+  },
+  {
+   "horizon": "Next session",
+   "status": "avoid only",
+   "note": "AVOID side proven"
+  },
+  {
+   "horizon": "1 day / 1 week",
+   "status": "no calls",
+   "note": "Not significant"
+  },
+  {
+   "horizon": "1 month",
+   "status": "gated",
+   "note": "Edge did not clear costs after survivorship"
+  },
+  {
+   "horizon": "3 months (plan)",
+   "status": "research",
+   "note": "Paper only: 10.1% after tax on the point-in-time universe vs 20.4% for a Momentum 30 fund"
+  },
+  {
+   "horizon": "1 year",
+   "status": "gated",
+   "note": "Edge was size, mostly survivorship"
+  }
+ ],
+ "trades_sync": {
+  "recent": [
+   {
+    "at": "2026-12-09 14:20:05",
+    "file": "web-20261209-1418-tradebook.csv",
+    "source": "website",
+    "ok": true
+   },
+   {
+    "at": "2026-12-08 21:00:03",
+    "file": "contract_note.pdf",
+    "source": "s3",
+    "ok": false,
+    "message": "note.pdf is not a CSV tradebook; the contract-note reader found no trades that passed its checks"
+   }
+  ],
+  "upload_path": "upload/trades/",
+  "accepts": [
+   "csv",
+   "pdf"
+  ],
+  "max_bytes": 2000000,
+  "applied": "within 10 minutes; the site's data refreshes after it"
+ }
+}

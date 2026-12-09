@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { sum } from '@/lib/stats'
 import type { News, PlanFile } from '@/data/types'
 import { readyOr, useData, type DataState } from '@/data/useData'
-import { DataBoundary, EmptyState, ErrorState, Page, Reveal, Section, Skeleton } from '@/components/ui'
+import { DataBoundary, EmptyState, ErrorState, Reveal, Section, Skeleton } from '@/components/ui'
 import { ICON, Newspaper } from '@/components/ui/icons'
 import { Feed, NO_FILTERS, type FeedFilters } from './components/Feed'
 import { NoMonthlyHistory, RareClassesChart, RoutineVolumeChart } from './components/MonthlyCharts'
@@ -70,7 +70,7 @@ function NewsContent({ news, plan }: { news: News; plan: DataState<PlanFile> }) 
               items={items}
               windowDays={days}
               activeTicker={filters.query}
-              onPick={(ticker) => setFilters({ ...NO_FILTERS, query: ticker })}
+              onPick={(ticker) => setFilters((f) => ({ ...NO_FILTERS, scope: f.scope, query: ticker }))}
             />
           </Reveal>
           {news.llm ? (
@@ -105,34 +105,33 @@ function NewsContent({ news, plan }: { news: News; plan: DataState<PlanFile> }) 
   )
 }
 
-/** News: which material filings arrived, and what they do to the plan. plan.json is an optional join. */
-export default function NewsPage() {
+/** Live signals → News: which material filings arrived, and what they do to the sheet. plan.json is an optional join. */
+export default function NewsTab() {
   const news = useData('news')
   const plan = useData('plan')
-  return (
-    <Page title="News and filings" description="NSE corporate announcements, classified by transparent rules. Flags inform the sheet; they never trade by themselves.">
-      {news.status === 'error' ? (
-        // The feed is gone, but how filings act on the plan is fixed copy: keep it on the page.
-        <div className="flex flex-col gap-3 lg:gap-4">
-          <ErrorState error={news.error} onRetry={news.retry} file="news" />
-          <div className="grid gap-3 lg:grid-cols-12 lg:gap-4">
-            <EmptyState
-              variant="card"
-              className="lg:col-span-8"
-              icon={<Newspaper {...ICON} size={18} />}
-              title="The feed and the monthly counts are unavailable"
-              body="Both come from news.json. The rules for each class do not depend on it and are shown alongside."
-            />
-            <div className="lg:col-span-4">
-              <ClassEffects vetoTotal={null} since={null} />
-            </div>
+  if (news.status === 'error') {
+    // The feed is gone, but how filings act on the sheet is fixed copy: keep it on the page.
+    return (
+      <div className="flex flex-col gap-3 lg:gap-4">
+        <ErrorState error={news.error} onRetry={news.retry} file="news" />
+        <div className="grid gap-3 lg:grid-cols-12 lg:gap-4">
+          <EmptyState
+            variant="card"
+            className="lg:col-span-8"
+            icon={<Newspaper {...ICON} size={18} />}
+            title="The feed and the monthly counts are unavailable"
+            body="Both come from news.json. The rules for each class do not depend on it and are shown alongside."
+          />
+          <div className="lg:col-span-4">
+            <ClassEffects vetoTotal={null} since={null} />
           </div>
         </div>
-      ) : (
-        <DataBoundary state={news} file="news" skeleton={<NewsSkeleton />}>
-          {(n) => <NewsContent news={n} plan={plan} />}
-        </DataBoundary>
-      )}
-    </Page>
+      </div>
+    )
+  }
+  return (
+    <DataBoundary state={news} file="news" skeleton={<NewsSkeleton />}>
+      {(n) => <NewsContent news={n} plan={plan} />}
+    </DataBoundary>
   )
 }

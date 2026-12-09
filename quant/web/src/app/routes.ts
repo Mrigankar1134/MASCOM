@@ -1,38 +1,66 @@
 import type { ComponentType } from 'react'
-import {
-  Activity, ChartLine, ClipboardList, FlaskConical, LayoutDashboard, Newspaper, Server, Table2, type LucideIcon,
-} from '@/components/ui/icons'
+import { Activity, ChartLine, ClipboardList, Server, Table2, type LucideIcon } from '@/components/ui/icons'
 
-export type NavGroup = 'Today' | 'Evidence' | 'System'
+export interface NavTab { id: string; label: string }
 
 export interface NavItem {
   /** Router path ("/" for the index route). */
   path: string
   label: string
-  group: NavGroup
   icon: LucideIcon
-  /** The question the page answers (nav tooltips, the "More" sheet). */
+  /** The question the page answers (nav tooltips). */
   question: string
+  /** Sections of the page that have their own address: `/evidence/research`. The first is the default. */
+  tabs?: NavTab[]
   load: () => Promise<{ default: ComponentType }>
 }
 
+/** Five destinations. Performance and Research are tabs of Evidence; Intraday and News are tabs of Live signals. */
 export const NAV: NavItem[] = [
-  { path: '/', label: 'Overview', group: 'Today', icon: LayoutDashboard, question: 'Is the system healthy? What do I do next?', load: () => import('@/pages/overview') },
-  { path: '/plan', label: 'Plan', group: 'Today', icon: ClipboardList, question: 'Exactly what to buy and sell, and why', load: () => import('@/pages/plan') },
-  { path: '/universe', label: 'Universe', group: 'Today', icon: Table2, question: 'Where every stock ranks today', load: () => import('@/pages/universe') },
-  { path: '/performance', label: 'Performance', group: 'Evidence', icon: ChartLine, question: 'The backtest against index funds, after tax', load: () => import('@/pages/performance') },
-  { path: '/research', label: 'Research', group: 'Evidence', icon: FlaskConical, question: 'What was tried, adopted and rejected', load: () => import('@/pages/research') },
-  { path: '/intraday', label: 'Intraday', group: 'Evidence', icon: Activity, question: 'Is the intraday signal real? Why it is not traded', load: () => import('@/pages/intraday') },
-  { path: '/news', label: 'News', group: 'Evidence', icon: Newspaper, question: 'Material filings and what they do to the plan', load: () => import('@/pages/news') },
-  { path: '/system', label: 'System', group: 'System', icon: Server, question: 'Server jobs, data freshness, what is live', load: () => import('@/pages/system') },
+  {
+    path: '/', label: 'Today', icon: ClipboardList,
+    question: "Today's sheet: the mode, the checks and the orders",
+    load: () => import('@/pages/today'),
+  },
+  {
+    path: '/universe', label: 'Universe', icon: Table2,
+    question: 'Where every stock ranks today',
+    load: () => import('@/pages/universe'),
+  },
+  {
+    path: '/evidence', label: 'Evidence', icon: ChartLine,
+    question: 'The backtest against index funds, and what was tried',
+    tabs: [{ id: 'performance', label: 'Performance' }, { id: 'research', label: 'Research' }],
+    load: () => import('@/pages/evidence'),
+  },
+  {
+    path: '/signals', label: 'Live signals', icon: Activity,
+    question: 'The intraday tracker and material filings',
+    tabs: [{ id: 'intraday', label: 'Intraday' }, { id: 'news', label: 'News' }],
+    load: () => import('@/pages/signals'),
+  },
+  {
+    path: '/system', label: 'System', icon: Server,
+    question: 'Server jobs, data freshness and horizons',
+    load: () => import('@/pages/system'),
+  },
 ]
 
-export const NAV_GROUPS: NavGroup[] = ['Today', 'Evidence', 'System']
+const segments = (pathname: string): string[] => pathname.split('/').filter(Boolean)
 
-/** Bottom tab bar on mobile: four destinations + "More". */
-export const MOBILE_TABS = ['/', '/plan', '/performance', '/news']
-
+/** The destination a path belongs to: "/evidence/research" → Evidence. */
 export function navItemFor(pathname: string): NavItem | undefined {
-  const p = pathname.replace(/\/+$/, '') || '/'
-  return NAV.find((n) => n.path === p)
+  const first = `/${segments(pathname)[0] ?? ''}`
+  return NAV.find((n) => n.path === first)
+}
+
+/** The open tab of a tabbed page; the first tab when the path names none (or one that does not exist). */
+export function tabFor(item: NavItem, pathname: string): NavTab | undefined {
+  if (!item.tabs || item.tabs.length === 0) return undefined
+  const id = segments(pathname)[1]
+  return item.tabs.find((t) => t.id === id) ?? item.tabs[0]
+}
+
+export function tabPath(item: NavItem, tabId: string): string {
+  return `${item.path}/${tabId}`
 }

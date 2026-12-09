@@ -33,17 +33,18 @@ export function About({ meta, className }: { meta: Meta | undefined; className?:
   )
 }
 
-/** How to read tiers and z, with the tier scale itself as the key. */
+/** How to read the rank, and the tier and z behind it (with the tier scale itself as the key). */
 export function ReadingScores({ universe, className }: { universe: Universe | undefined; className?: string }) {
   const eligible = universe ? universe.stocks.filter((s) => s.eligible).length : null
   const others = universe && eligible !== null ? universe.stocks.length - eligible : null
   return (
     <Card className={className}>
-      <h3 className="text-h3 text-fg-1">How to read tiers and z</h3>
+      <h3 className="text-h3 text-fg-1">How to read a rank</h3>
       <div className="mt-1.5 flex flex-col gap-3.5">
         <p className="max-w-[72ch] text-small text-fg-2">
-          Tiers are deciles of the model's score among the {eligible !== null ? fmtInt(eligible) : '100'} most traded stocks: 10 is best.
-          z is the same score in standard deviations from the average of those stocks, after size is taken out.
+          The rank is the model's order among the {eligible !== null ? fmtInt(eligible) : '100'} most traded stocks: 1 is its favourite,
+          and "top 10%" is the best tenth. Behind it are a tier (the same tenths, 10 is best) and z, the score in standard deviations
+          from the average of those stocks after size is taken out. Both are in a row's detail on the Universe page.
           {others !== null && others > 0 ? ` The other ${fmtInt(others)} stocks are tracked but cannot enter the plan.` : ''}
         </p>
         {/* On the narrowest phones the ten swatches share the row's width instead of pushing past it. */}

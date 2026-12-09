@@ -237,8 +237,8 @@ def export_performance(fast: bool = False) -> None:
         "notes": ["Out-of-sample backtest. Costs 0.20% a side; Indian capital-gains tax by financial year, and "
                   "everything sold at the end. Funds pay long-term tax at the end and an expense ratio.",
                   "The stock list is today's, so every row except NIFTYBEES and the real ETF is flattered by "
-                  "survivorship: about 9% a year. On NSE's point-in-time universe (delisted stocks included, "
-                  "2018-2026) the plan made 10.7% a year after tax, not 19.3%, below NIFTYBEES (11.3%), while a "
+                  "survivorship: about 8% a year. On NSE's point-in-time universe (delisted stocks included, "
+                  "2018-2026) the plan made 10.1% a year after tax, not 17.9%, below NIFTYBEES (11.3%), while a "
                   "Momentum 30 replica still made 20.4%."],
         "summary": summary,
         "growth": {"dates": [str(d.date()) for d in weekly.index], **{k: weekly[k].round(4).tolist() for k in weekly}},
@@ -275,12 +275,12 @@ def export_research() -> None:
         {"area": "Model", "change": "LightGBM, LambdaRank, Ridge+LightGBM blend", "result": "Higher raw IC, but the small-cap tilt returns; no better size-neutral", "status": "rejected"},
         {"area": "Model", "change": "NSE delivery % and futures data (v5)", "result": "Slightly worse in every window", "status": "rejected"},
         {"area": "Model", "change": "Macro tailwinds: copper, crude, gold, USD/INR, US 10y (v10)", "result": "Identical to v3; feature IC 0.00-0.01", "status": "rejected"},
-        {"area": "Model", "change": "63-day + 126-day target blend", "result": "Plan 19.8% vs 20.0% after tax", "status": "rejected"},
+        {"area": "Model", "change": "63-day + 126-day target blend", "result": "Plan 19.8% vs 20.0% after tax (before the alpha fix)", "status": "rejected"},
         {"area": "Model", "change": "Quality-value from NSE filings (ROE, cash backing, earnings yield...)", "result": "Alone IC +0.009 (t 0.6); blend lowers the 3-month spread", "status": "rejected"},
         {"area": "Portfolio", "change": "Turnover-aware optimiser", "result": "+2.6 pts a year after tax vs the top-15 rule; turnover 2.4x vs 5.8x", "status": "adopted"},
         {"area": "Portfolio", "change": "Tax-aware selling", "result": "+1.0 pt a year after tax; turnover halved", "status": "adopted"},
         {"area": "Portfolio", "change": "Crash guard: half size in the crash-risk state", "result": "Max drawdown -37.1% vs -39.6%", "status": "adopted"},
-        {"area": "Portfolio", "change": "Trim at once when the crash state starts", "result": "19.3% vs 20.0% after tax", "status": "rejected"},
+        {"area": "Portfolio", "change": "Trim at once when the crash state starts", "result": "19.3% vs 20.0% after tax (before the alpha fix)", "status": "rejected"},
         {"area": "Portfolio", "change": "Buy-the-pullback entry timing", "result": "About -6 pts a year", "status": "rejected"},
         {"area": "Events", "change": "HARD_VETO filings (37 since 2023)", "result": "No drift after the first possible trade; fatter 5-day tail", "status": "flag + no adding"},
         {"area": "Events", "change": "Negative catalysts (22)", "result": "No drift (t -0.5)", "status": "flag only"},
@@ -295,7 +295,7 @@ def export_research() -> None:
         {"check": "Survivorship lift in today's list", "value": "+6.8% a year (t 4.5); -5.8% on the point-in-time list", "verdict": "Every backtest on today's list is flattered"},
         {"check": "v3 on NSE's point-in-time universe (top 200 by traded value, delisted included), 2018-2026", "value": "IC 0.033 (t 1.8); 0.012 (t 0.7) since 2020", "verdict": "The 3-month edge was mostly survivorship"},
         {"check": "Control: v3 on today's list, also trained from 2013", "value": "IC 0.067 (t 3.3)", "verdict": "Not the shorter history"},
-        {"check": "The plan on the point-in-time universe, after tax", "value": "10.7% vs NIFTYBEES 11.3%, Momentum 30 replica 20.4%", "verdict": "Does not beat an index fund"},
+        {"check": "The plan on the point-in-time universe, after tax", "value": "10.1% vs NIFTYBEES 11.3%, Momentum 30 replica 20.4%", "verdict": "Does not beat an index fund"},
         {"check": "Probability of backtest overfitting: model variants", "value": "62%", "verdict": "Picking variants by backtest is chance"},
         {"check": "Probability of backtest overfitting: constructions", "value": "26%", "verdict": "Some information"},
         {"check": "Deflated Sharpe (46-200 trials)", "value": "55-74%", "verdict": "Short of the 95% bar"},

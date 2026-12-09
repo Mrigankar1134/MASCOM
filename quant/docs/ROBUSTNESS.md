@@ -614,7 +614,31 @@ LAKSHVILAS, LITL, OPTOCIRCUI, SUNILHITEC, VIDEOIND. Valuing them 30% or 50% belo
 changes nothing for v3, the trend score or the Momentum 30 replica: none held a distress name when
 it stopped trading (the liquidity and momentum filters had dropped them).
 
+## Constructions (`pit-construction`)
+
+| Signal | Construction | After tax | Sharpe | Max drawdown | Turnover | Names |
+|---|---|---|---|---|---|---|
+| Trend + low-vol score | Optimiser, risk vs equal weight (as run) | +12.8% | 0.76 | -44.5% | 1.1x | 66 |
+| Trend + low-vol score | Optimiser, total risk (no anchor) | +10.3% | 0.81 | -30.7% | 1.2x | 27 |
+| Trend + low-vol score | Rank buffer: top 20, keep while top 35, sectors <= 35% | +13.9% | 0.85 | -36.6% | 2.4x | 20 |
+| Trend + low-vol score | Rank buffer, every 60 sessions | +12.7% | 0.80 | -34.3% | 1.6x | 20 |
+| v3 | Optimiser (as run) | +10.1% | 0.62 | -45.8% | 1.3x | 65 |
+| v3 | Optimiser, total risk | +10.1% | 0.80 | -30.7% | 1.2x | 30 |
+| v3 | Rank buffer | +9.7% | 0.59 | -50.9% | 3.1x | 20 |
+| Momentum 30 replica (fund) | semi-annual, 30 names | +20.4% | 0.98 | -37.5% | | 30 |
+
+The optimiser does dilute the signal (65 names near equal weight), but no construction of these
+signals gets near the replica. Removing the equal-weight anchor cuts the drawdown by a third and
+tilts to low volatility, which costs return. What the replica has that these lack: 6- and 12-month
+returns including the latest month, weights tilted to large, liquid stocks (score x traded value),
+and only two rebalances a year.
+
 ## Quality as a junk gate
+
+Members without NSE filings (often older or delisted companies whose archive is incomplete) are
+kept eligible, never treated as junk: dropping them would quietly exclude the companies that later
+disappeared, which is survivorship again. `pit-quality` reports coverage by year and shows the
+biased version (missing = junk) only as a contrast row.
 
 Pending: NSE results for the 500 point-in-time members missing from the fundamentals cache are being
 collected (`fund-collect --half-yearly --symbols-file`); `pit-quality` then drops the bottom 15% or

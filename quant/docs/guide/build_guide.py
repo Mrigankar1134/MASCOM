@@ -549,8 +549,9 @@ def build():
                    "the intraday tracker."],
         ["Data", "Free: Yahoo Finance, Upstox and Fyers (5-minute bars), NSE archives, IIM Ahmedabad factors."],
         ["Headline result", "On NSE's point-in-time universe (delisted stocks included), the 3-month plan made "
-                            "10.7% a year after tax in 2018-2026, below NIFTYBEES (11.3%) and far below a Momentum "
-                            "30 replica (20.4%). Its 19-20% on today's stock list was mostly survivorship."],
+                            "10.1% a year after tax in 2018-2026, below NIFTYBEES (11.3%) and far below a Momentum "
+                            "30 replica (20.4%). Its 17.9% on today's stock list over the same years was mostly "
+                            "survivorship."],
         ["Where it runs", "One small AWS EC2 server in Mumbai, on a cron schedule in Indian time."],
         ["Code", "GitHub Mrigankar1134/MASCOM, folder quant/ (Python package quantmodel)."],
     ], [32 * mm, cw - 32 * mm], header=False))
@@ -757,7 +758,7 @@ def build():
                ["1 month", "Gated (probation)", "Edge did not clear a 0.40% round trip after survivorship"],
                ["3 months (forecast command)", "Gated", "Old engine's edge was a small-cap tilt"],
                ["3 months (v3 plan)", "Research only", "On today's list: +2.2% a quarter vs the average stock (t 5.4). "
-                "On the point-in-time universe: IC 0.033, and 0.012 since 2020; the plan made 10.7% after tax vs "
+                "On the point-in-time universe: IC 0.033, and 0.012 since 2020; the plan made 10.1% after tax vs "
                 "20.4% for a Momentum 30 replica (section 11)"],
                ["1 year", "Gated", "Edge came from size, mostly survivorship"],
            ], [38 * mm, 32 * mm, cw - 70 * mm]),
@@ -792,19 +793,20 @@ def build():
            table([
                ["Strategy", "Before tax", "After tax", "Sharpe", "Max drawdown", "Turnover a year"],
                ["Top 15, capped (old plan)", "19.7%", "16.5%", "0.94", "−42.5%", "5.8x"],
-               ["Optimiser", "21.8%", "19.1%", "1.08", "−40.6%", "2.4x"],
-               ["Optimiser + tax-aware selling + crash guard (current plan)", "21.4%", "20.0%", "1.09", "−37.1%",
-                "1.8x"],
+               ["Optimiser", "20.6%", "18.7%", "1.07", "−38.6%", "1.4x"],
+               ["Optimiser + tax-aware selling + crash guard (current plan)", "19.5%", "18.3%", "1.04", "−36.7%",
+                "1.3x"],
                ["Equal-weight top 100, same costs and tax", "17.8%", "16.4%", "1.00", "−39.3%", "0.9x"],
                ["NIFTY 200 Momentum 30 fund (replica, same stocks)", "23.1%", "22.0%", "1.14", "−37.4%", ""],
                ["NIFTYBEES", "12.3%", "11.5%", "0.88", "−36.3%", ""],
            ], [74 * mm, 20 * mm, 18 * mm, 15 * mm, 22 * mm, cw - 149 * mm]),
-           P("The plan beats an equal-weight basket by about 3.6 points a year after tax, but a simple momentum index "
-             "fund built the same way did better over the full period. The real Momentum 30 ETF (since September "
-             "2022) made 10.3% after tax, against 19.7% for the plan; that window is short and the plan's figure "
-             "carries survivorship. On NSE's point-in-time universe (delisted stocks included, 2018-2026) the plan "
-             "made 10.7% a year after tax, not 19.3%, below NIFTYBEES (11.3%); a Momentum 30 replica still made "
-             "20.4% (section 11).", "small"),
+           P("With the optimiser's alpha scaled to its 20-day horizon (December 2026 fix). On today's list the "
+             "plan beats an equal-weight basket by about 1.9 points a year after tax, and a momentum index fund "
+             "built the same way did better. The real Momentum 30 ETF (since September 2022) made 10.3% after tax, "
+             "against 18.2% for the plan; that window is short and the plan's figure carries survivorship. On NSE's "
+             "point-in-time universe (delisted stocks included, 2018-2026) the plan made 10.1% a year after tax, "
+             "not the 17.9% it shows on today's list over the same years, below NIFTYBEES (11.3%); a Momentum 30 "
+             "replica still made 20.4% (section 11).", "small"),
            P("Account size", "h2"),
            P("With whole shares, a ₹15.93 depository charge per stock sold, and only stocks priced under 5% of the "
              "account: ₹1 lakh loses about 1.2 points a year after tax, ₹3 lakh about 0.4, ₹10 lakh almost nothing. "
@@ -831,7 +833,8 @@ def build():
                "realised, the sheet suggests selling and buying back short-term losers; from January, it "
                "suggests using any unused long-term exemption.",
                "<b>Crash-risk state.</b> Half size applies at the next rebalance. Trimming the day the state "
-               "starts was tested and did worse (19.3% vs 20.0% after tax), because the state flickers.",
+               "starts was tested and did worse (19.3% vs 20.0% after tax, before the alpha fix), because the state "
+               "flickers.",
                "<b>holdings.json</b> is the single source of truth for what you own. Update it after trading; the "
                "live scorecard tracks its value against NIFTYBEES, the Momentum 30 ETF and an equal-weight "
                "basket.",
@@ -981,7 +984,7 @@ def build():
                 "Positive, but short of the 95% bar once the number of things tried is counted."],
            ], [52 * mm, 34 * mm, cw - 86 * mm]),
            CondPageBreak(95 * mm),
-           P("Round 3: closing the gaps", "h2"),
+           P("Round 3: gaps closed", "h2"),
            table([
                ["Addition", "Test", "Result", "Status"],
                ["Stock-specific macro tailwinds (copper, Brent, gold, USD/INR, US 10y)", "v10 walk-forward, 3m and 1m",
@@ -1000,8 +1003,8 @@ def build():
                ["Intraday sector-relative + VWAP × volume features", "Tracker walk-forward, 250 sessions",
                 "IC +0.048 (t 9.0) vs +0.041 (t 6.9); top-bottom t 5.9 vs 4.8", "Adopted (still below the cost floor)"],
                ["63-day + 126-day target blend", "Selection and the after-tax plan",
-                "+2.27% vs +2.20% a quarter; plan 19.8% vs 20.0% after tax", "Rejected"],
-               ["Immediate crash-risk trim", "The plan as run, 2013-2026", "19.3% vs 20.0% after tax; deeper "
+                "+2.27% vs +2.20% a quarter; plan 19.8% vs 20.0% after tax (before the alpha fix)", "Rejected"],
+               ["Immediate crash-risk trim", "The plan as run, 2013-2026", "19.3% vs 20.0% after tax (before the alpha fix); deeper "
                 "drawdown", "Rejected"],
            ], [52 * mm, 34 * mm, 50 * mm, cw - 136 * mm]),
            CondPageBreak(120 * mm),
@@ -1023,11 +1026,11 @@ def build():
            Spacer(1, 6),
            table([
                ["2018-03 to 2026-12, 0.20% a side", "Before tax", "After tax", "Sharpe", "Max drawdown"],
-               ["The plan, point-in-time universe", "11.9%", "10.7%", "0.64", "−46.0%"],
+               ["The plan, point-in-time universe", "11.2%", "10.1%", "0.62", "−45.8%"],
                ["Equal-weight 100 most traded, point-in-time", "10.2%", "9.1%", "0.59", "−49.4%"],
                ["Momentum 30 replica, point-in-time universe", "21.9%", "20.4%", "0.98", "−37.5%"],
                ["NIFTYBEES", "12.4%", "11.3%", "0.86", "−36.3%"],
-               ["The plan on today's list, same window", "21.2%", "19.3%", "1.03", "−38.6%"],
+               ["The plan on today's list, same window", "19.7%", "17.9%", "1.00", "−38.0%"],
            ], [80 * mm, 22 * mm, 22 * mm, 18 * mm, cw - 142 * mm]),
            Spacer(1, 6),
            P("What this adds up to: most of the 3-month engine's edge was survivorship. The control rules out "
@@ -1079,8 +1082,13 @@ def build():
            *bullets([
                "<b>Optimiser units fixed.</b> The IC is for 63 days but the risk is per 20-day rebalance, so alpha "
                "was 1.78x too large (as if gamma were 5.6, not 10). Scaled by √(20/63): 10.1% after tax and 1.3x "
-               "turnover on the point-in-time panel, against 10.7% and 1.8x; the same conclusion. Section 7's "
-               "table on today's list predates the fix.",
+               "turnover on the point-in-time panel, against 10.7% and 1.8x; the same conclusion. All plan figures in "
+               "this guide now use the fix.",
+               "<b>Construction is not the whole gap.</b> The trend score through three constructions, after "
+               "tax: the optimiser as run 12.8% (it held about 65 names close to the equal-weight basket); the "
+               "optimiser on total risk instead of risk against that basket 10.3% (drawdown −30.7% instead of "
+               "−44.5%, but a low-volatility tilt that gave up return); a rank buffer (top 20, kept while in the "
+               "top 35, sectors at most 35%) 13.9%. All far below the Momentum 30 replica's 20.4%.",
                "<b>Delisting haircut.</b> 23 members stopped trading in distress (DHFL, Jet Airways, Future Retail, "
                "HDIL, Lakshmi Vilas Bank and others; share-swap bank mergers excluded). Valuing them 30% or 50% "
                "below their last trade changes nothing: no strategy held one when it stopped trading.",
@@ -1246,8 +1254,8 @@ def build():
     st += [P("15. Limits, and how to read the results", "h1"),
            *bullets([
                "<b>Survivorship.</b> Backtests on today's stock list leave out the companies that faded or were "
-               "delisted. Measured on NSE's point-in-time universe, that flattered the plan by about 9 points a "
-               "year after tax (10.7% vs 19.3%, 2018-2026). Only the point-in-time results should be used.",
+               "delisted. Measured on NSE's point-in-time universe, that flattered the plan by about 8 points a "
+               "year after tax (10.1% vs 17.9%, 2018-2026). Only the point-in-time results should be used.",
                "<b>Quality did not help.</b> A point-in-time quality-value score from NSE's own filings (with ROE "
                "and cash backing from 2019) showed no signal and no crash protection; it is kept for re-testing "
                "as history grows.",

@@ -70,3 +70,25 @@ def test_sync_rejects_unknown_file_without_key(monkeypatch, tmp_path):
     f.write_bytes(b"%PDF-1.4")
     with pytest.raises(SystemExit):
         trades._read_any(f)
+
+
+def test_llm_veto_blocks_adding_and_neg_is_flag(monkeypatch):
+    from quantmodel import news
+    monkeypatch.setattr(news, "ledger", lambda: pd.DataFrame(columns=["id", "ticker", "session", "event_class"]))
+    lab = pd.DataFrame({"id": ["1", "2", "3"], "ticker": ["AAA.NS", "BBB.NS", "CCC.NS"],
+                        "session": ["2026-12-08", "2026-12-08", "2026-10-01"],
+                        "rule_class": ["OTHER"] * 3, "llm_class": ["HARD_VETO", "CATALYST_NEG", "HARD_VETO"],
+                        "reason": ["auditor resigned", "order cancelled", "old"]})
+    monkeypatch.setattr(llm, "labels", lambda day=None: lab)
+    caps, mult, flags = news.guardrails({"AAA.NS", "BBB.NS", "CCC.NS"}, {"AAA.NS": 0.02}, pd.Timestamp("2026-12-09"))
+    assert caps == {"AAA.NS": 0.02}                  # no adding; held weight kept (no forced sale)
+    assert "HARD_VETO by the language model" in flags["AAA.NS"]
+    assert "flag only" in flags["BBB.NS"] and "BBB.NS" not in caps
+    assert "CCC.NS" not in caps                      # outside the 10-session window
+
+
+def test_llm_gate_fails_open(monkeypatch):
+    from quantmodel import news
+    monkeypatch.setattr(news, "ledger", lambda: pd.DataFrame(columns=["id", "ticker", "session", "event_class"]))
+    monkeypatch.setattr(llm, "labels", lambda day=None: (_ for _ in ()).throw(OSError("disk")))
+    assert news.guardrails({"AAA.NS"}, {}, pd.Timestamp("2026-12-09")) == ({}, {}, {})

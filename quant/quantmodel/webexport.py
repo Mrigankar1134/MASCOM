@@ -292,7 +292,21 @@ def export_news(src: Path) -> None:
     recent = mat[mat["published_at_ist"] >= last - pd.Timedelta(days=21)].sort_values("published_at_ist", ascending=False)
     rec = [{"time": str(r.published_at_ist), "ticker": r.ticker.removesuffix(".NS"), "class": r.event_class,
             "summary": r.summary, "link": r.link if isinstance(r.link, str) else ""} for r in recent.head(150).itertuples()]
-    _write("news", {"recent": rec, "monthly": monthly.to_dict("records"),
+    llm = {"items": [], "counts": {}}
+    lp = src / "news" / "llm_labels.csv"
+    if lp.exists():
+        lab = pd.read_csv(lp, dtype={"id": str}).drop_duplicates("id", keep="last")
+        lab = lab[pd.to_datetime(lab["session"]) >= pd.to_datetime(lab["session"]).max() - pd.Timedelta(days=21)]
+        info = led.assign(id=led["id"].astype(str)).set_index("id")
+        order = {"HARD_VETO": 0, "CATALYST_NEG": 1, "CATALYST_POS": 2, "MATERIAL": 3, "EARNINGS": 4, "ROUTINE": 5}
+        lab = lab.assign(o=lab["llm_class"].map(order).fillna(9)).sort_values(["o", "session"], ascending=[True, False])
+        llm = {"model": str(lab["model"].iloc[-1]) if len(lab) else None,
+               "counts": lab["llm_class"].value_counts().to_dict(),
+               "items": [{"session": r.session, "ticker": r.ticker.removesuffix(".NS"), "rule_class": r.rule_class,
+                          "llm_class": r.llm_class, "reason": r.reason,
+                          "link": str(info["link"].get(r.id, "")) if "link" in info else ""}
+                         for r in lab[lab["llm_class"] != "ROUTINE"].head(40).itertuples()]}
+    _write("news", {"recent": rec, "monthly": monthly.to_dict("records"), "llm": llm,
                     "classes": ["HARD_VETO", "CATALYST_NEG", "CATALYST_POS", "EARNINGS", "MATERIAL"],
                     "total_filings": int(len(led)), "material": int(len(mat))})
 

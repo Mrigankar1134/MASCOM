@@ -124,7 +124,14 @@ export type MonthlyCounts = { month: string } & Partial<Record<EventClass, numbe
 export interface News {
   generated_at: Stamp; recent: Filing[]; monthly: MonthlyCounts[];
   classes?: EventClass[]; total_filings?: number; material?: number;
+  llm?: LlmReadings;
 }
+/** The language model's reading of filings the rules left ambiguous (HARD_VETO here blocks adding). */
+export interface LlmReading {
+  session: ISODate; ticker: string; rule_class: string; llm_class: Open<EventClass> | 'ROUTINE';
+  reason: string; link: string;
+}
+export interface LlmReadings { model?: string | null; counts: Record<string, number>; items: LlmReading[] }
 
 export interface DataFiles { meta: Meta; plan: PlanFile; universe: Universe; performance: Performance; research: Research; tracker: Tracker; news: News }
 export type DataFile = keyof DataFiles;

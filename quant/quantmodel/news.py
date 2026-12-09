@@ -264,6 +264,7 @@ def guardrails(tickers, w_prev: dict, day: pd.Timestamp, lookback: int = 10) -> 
     led = ledger()
     caps, mult, flags = {}, {}, {}
     if led.empty:
+        llm_gate(tickers, w_prev, day, caps, flags, lookback)
         return caps, mult, flags
     led = led[pd.to_datetime(led["session"]) <= day]
     recent = led[pd.to_datetime(led["session"]) >= day - pd.offsets.BDay(lookback)]
@@ -286,7 +287,34 @@ def guardrails(tickers, w_prev: dict, day: pd.Timestamp, lookback: int = 10) -> 
             mat = g[g["event_class"].isin(["EARNINGS", "MATERIAL", "CATALYST_POS"])]
             if len(mat):
                 flags[t] = f"{mat['event_class'].iloc[-1]}: {mat['summary'].iloc[-1][:90]}"
+    llm_gate(tickers, w_prev, day, caps, flags, lookback)
     return caps, mult, flags
+
+
+def llm_gate(tickers, w_prev: dict, day: pd.Timestamp, caps: dict, flags: dict, lookback: int = 10) -> None:
+    """The language model's reading of filings the rules left ambiguous (adopted 9 Dec 2026 as a gate):
+    HARD_VETO blocks adding, exactly like a rule-based veto (never forces a sale); CATALYST_NEG is a flag.
+    Fail-open: no labels, or any error, changes nothing."""
+    try:
+        from .llm import labels
+        lab = labels()
+        if lab.empty:
+            return
+        s = pd.to_datetime(lab["session"])
+        lab = lab[(s <= day) & (s >= day - pd.offsets.BDay(lookback)) & lab["ticker"].isin(set(tickers))
+                  & lab["llm_class"].isin(["HARD_VETO", "CATALYST_NEG"])]
+        for t, g in lab.sort_values("session").groupby("ticker"):
+            r = g.iloc[-1]
+            if (g["llm_class"] == "HARD_VETO").any():
+                r = g[g["llm_class"] == "HARD_VETO"].iloc[-1]
+                if t not in caps:
+                    caps[t] = float(w_prev.get(t, 0.0))
+                note = f"HARD_VETO by the language model ({r['session']}), review before holding: {r['reason']}"
+            else:
+                note = f"Negative filing per the language model (flag only, {r['session']}): {r['reason']}"
+            flags[t] = (flags.get(t, "") + " | " + note).strip(" |")
+    except Exception as e:                       # noqa: BLE001
+        _log(f"language-model gate skipped: {e}")
 
 
 def collect(tickers: list[str]) -> str:
@@ -332,6 +360,20 @@ def event_study(data, sectors: dict | None = None) -> str:
         ev = led[led["event_class"] == cls][["ticker", "published_at_ist"]].rename(columns={"published_at_ist": "published"})
         ev = ev.drop_duplicates()
         L += render(f"{cls} ({len(ev)} filings)", study(ev, data), sectors)
+    try:                                         # the language model's labels, scored forward
+        from .llm import labels
+        lab = labels()
+        pub = led.set_index("id")["published_at_ist"]
+        lab = lab[lab["id"].isin(pub.index)].assign(published=lambda x: x["id"].map(pub))
+        L += ["", "## Language-model labels (forward record from 9 Dec 2026)", ""]
+        for cls in ("HARD_VETO", "CATALYST_NEG", "CATALYST_POS", "MATERIAL", "ROUTINE"):
+            ev = lab[lab["llm_class"] == cls][["ticker", "published"]].drop_duplicates()
+            if len(ev) >= 3:
+                L += render(f"Model read as {cls} ({len(ev)} filings)", study(ev, data), sectors)
+            else:
+                L.append(f"- {cls}: {len(ev)} filings so far (needs 3+ with a completed window)")
+    except Exception as e:                       # noqa: BLE001
+        L.append(f"(language-model labels not scored: {e})")
     return "\n".join(L)
 
 

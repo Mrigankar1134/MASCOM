@@ -8,6 +8,7 @@ import { Feed, NO_FILTERS, type FeedFilters } from './components/Feed'
 import { NoMonthlyHistory, RareClassesChart, RoutineVolumeChart } from './components/MonthlyCharts'
 import { NewsKpis } from './components/NewsKpis'
 import { ClassEffects, PlanFlags } from './components/SidePanels'
+import { LlmPanel } from './components/LlmPanel'
 import { classesIn, flaggedOrders, monthRows, planTickers, toFeed, windowDays } from './lib'
 
 function NewsSkeleton() {
@@ -72,6 +73,11 @@ function NewsContent({ news, plan }: { news: News; plan: DataState<PlanFile> }) 
               onPick={(ticker) => setFilters({ ...NO_FILTERS, query: ticker })}
             />
           </Reveal>
+          {news.llm ? (
+            <Reveal delay={0.1}>
+              <LlmPanel llm={news.llm} />
+            </Reveal>
+          ) : null}
           <Reveal delay={0.12}>
             <ClassEffects vetoTotal={vetoTotal} since={since} />
           </Reveal>

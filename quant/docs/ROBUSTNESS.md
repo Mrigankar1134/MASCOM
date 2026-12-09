@@ -640,6 +640,87 @@ kept eligible, never treated as junk: dropping them would quietly exclude the co
 disappeared, which is survivorship again. `pit-quality` reports coverage by year and shows the
 biased version (missing = junk) only as a contrast row.
 
-Pending: NSE results for the 500 point-in-time members missing from the fundamentals cache are being
-collected (`fund-collect --half-yearly --symbols-file`); `pit-quality` then drops the bottom 15% or
-20% of members by ROE and cash backing before the Momentum 30 selection.
+Results for the 500 point-in-time members missing from the cache were collected (`fund-collect
+--half-yearly --symbols-file`; 84 had no XBRL on NSE at all). Momentum 30 replica, fund costs, tax at
+the end:
+
+| Gate | From 2019-06: after tax | Sharpe | Max drawdown | From 2021-06: after tax | Sharpe | Max drawdown |
+|---|---|---|---|---|---|---|
+| none | +23.5% | 1.07 | -37.5% | +16.5% | 0.84 | -35.3% |
+| drop bottom 15% (missing stay eligible) | +24.5% | 1.13 | -37.5% | +17.8% | 0.91 | -32.2% |
+| drop bottom 20% (missing stay eligible) | +24.2% | 1.13 | -37.5% | +17.4% | 0.91 | -32.3% |
+| drop bottom 20% and missing (biased) | +14.0% | 0.72 | -55.7% | +14.2% | 0.79 | -31.8% |
+
+Coverage of members at rebalance dates: 12-17% in 2019-20 (cash-flow tags start in the 2019 filings),
+56% in 2021, 84-87% from 2022. The gate helps a little in both windows (about +1 point, higher Sharpe,
+shallower drawdown since 2021) but on 11-15 rebalances it is not proven, and it cannot be applied to an
+ETF: running the holdings yourself costs about 0.7 points a year. On watch, not adopted. The biased
+row shows why missing filings must stay neutral: treating them as junk removes most of the early
+universe and halves the return.
+
+# Round 6: constructions, the replica's anatomy, total returns, intraday slices
+
+## Constructions on the trend + low-vol score (`pitexp.construction_tests2`, price-only)
+
+| Construction | After tax | Sharpe | Max drawdown | Turnover |
+|---|---|---|---|---|
+| Rank buffer: enter top 20, exit below 40, monthly | +12.7% | 0.79 | -38.0% | 2.2x |
+| Same, every 125 sessions | +11.6% | 0.74 | -35.0% | 0.9x |
+| Optimiser on total risk, 25 largest weights | +10.6% | 0.84 | -30.4% | 1.2x |
+| Momentum 30 replica (fund) | +20.4% | 0.98 | -37.5% | |
+| 70% fund / 30% best sleeve (bought once) | +18.5% | 0.95 | -37.5% | |
+| 50% / 50% | +17.0% | 0.92 | -37.6% | |
+
+The sleeve lowers the return of the mix without lowering its drawdown: low volatility did not cushion
+the momentum crashes on this universe.
+
+## Where the replica's return comes from (`pitexp.replica_anatomy`)
+
+| Variant | After tax | Sharpe | Max drawdown |
+|---|---|---|---|
+| As built (score x traded value, 6m + 12m / vol, June + December, 30 names) | +20.4% | 0.98 | -37.5% |
+| Equal weight | +19.9% | 0.98 | -37.8% |
+| Weight by score only | +21.8% | 1.05 | -37.8% |
+| Skip the latest month (6-1, 12-1) | +19.5% | 0.97 | -37.0% |
+| No volatility scaling | +20.0% | 0.92 | -42.6% |
+| Quarterly | +20.6% | 1.01 | -37.5% |
+| 20 names | +23.2% | 1.08 | -39.3% |
+| 50 names | +15.8% | 0.84 | -38.3% |
+
+The return is robust to the weighting, the skip month, the volatility scaling and the rebalance
+frequency; it comes from concentrated, plain 6- and 12-month momentum. Concentration matters most
+(20 names better, 50 worse), but that is one setting among eight tried and you hold the real fund.
+The trend + low-vol score dilutes exactly this: the skip month and the low-volatility tilt pull it
+away from the strongest winners.
+
+## Intraday tracker: 250 sessions of stock-level predictions
+
+| Snapshot | Top tiers vs average (t) | Bottom tiers vs average (t) | Top minus bottom (t) |
+|---|---|---|---|
+| 09:45 | +0.035% (2.2) | -0.074% (-4.6) | +0.110% (3.9) |
+| 11:15 | +0.040% (3.5) | -0.052% (-4.0) | +0.092% (4.3) |
+| 13:15 | +0.036% (4.7) | -0.041% (-4.9) | +0.077% (5.9) |
+| 14:45 | +0.025% (4.9) | -0.034% (-6.3) | +0.060% (6.7) |
+
+* **Time of day:** the 9 December pattern (bearish calls sharper in the afternoon) does not hold over
+  250 sessions: the bottom tier lags most from the morning and the edge fades through the day. The
+  existing rule (weak intraday rank: sell this morning) is the one the data supports; it stays.
+* **Relative volume:** stocks at 2x their usual volume or more: top minus bottom +0.146% (t 3.2), at
+  1.5x +0.140% (t 4.9), against +0.080% for all. A long-short spread needs two round trips (~0.30%),
+  so still below cost; the tracker report already shows this bucket.
+* **Fresh filings:** +0.041% (t 2.1): weaker, not stronger.
+* **Overnight:** from 14:45, holding to the next close lifts the spread to +0.09% (13:45: +0.12%), all
+  from the next day's session (overnight alone -0.015%, t -1.0). Delivery trades cost about 0.25% a
+  round trip against ~0.15% intraday, so it does not pay.
+
+## Operations
+
+* **Gemini facts at 20:05:** order value (dropped unless the number appears in the filing), its share
+  of market cap, guidance direction and one-off flags, logged to `output/news/llm_facts.csv` for the
+  forward news-features test; never a gate.
+* **Live execution:** `sync-trades` compares every fill with the reference price on the archived sheet
+  it followed (`output/upgrades/plans/`), in bps, with charges; the website's System page shows slippage,
+  charges and the total against the 20 bps the backtests assume.
+* **Fyers:** optional. Snapshots use Upstox; if there is no Fyers login that day, the 15:50 report runs
+  on Upstox alone and says the cross-check was skipped. Fyers access tokens last one day; its refresh
+  token (15 days) needs your PIN stored as a secret, so it is not automated.

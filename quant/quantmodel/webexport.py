@@ -174,8 +174,8 @@ def _pit_block() -> dict | None:
     idx = pre["plan"].index
     return {"period": [str(idx[0].date()), str(idx[-1].date())], "labels": labels, "summary": summary,
             "notes": ["NSE's point-in-time universe: on each date the 200 most traded stocks, delisted and merged "
-                      "companies included (1,038 in all). Out of sample from March 2018. Prices exclude dividends "
-                      "(about 1% a year for every stock row); NIFTYBEES includes them.",
+                      "companies included (1,038 in all). Out of sample from March 2018. Total returns: NSE's "
+                      "dividends are added on their ex-dates.",
                       "Costs 0.20% a side; Indian capital-gains tax by financial year, everything sold at the end. "
                       "The fund pays its expense ratio and long-term tax at the end."],
             "growth": {"dates": [str(d.date()) for d in weekly.index], **{k: weekly[k].round(4).tolist() for k in weekly}},
@@ -237,9 +237,9 @@ def export_performance(fast: bool = False) -> None:
         "notes": ["Out-of-sample backtest. Costs 0.20% a side; Indian capital-gains tax by financial year, and "
                   "everything sold at the end. Funds pay long-term tax at the end and an expense ratio.",
                   "The stock list is today's, so every row except NIFTYBEES and the real ETF is flattered by "
-                  "survivorship: about 8% a year. On NSE's point-in-time universe (delisted stocks included, "
-                  "2018-2026) the plan made 10.1% a year after tax, not 17.9%, below NIFTYBEES (11.3%), while a "
-                  "Momentum 30 replica still made 20.4%."],
+                  "survivorship: about 6% a year. On NSE's point-in-time universe (delisted stocks included, dividends "
+                  "included, 2018-2026) the plan made 11.5% a year after tax, not 17.9%, level with NIFTYBEES (11.3%), "
+                  "while a Momentum 30 replica made 20.9%."],
         "summary": summary,
         "growth": {"dates": [str(d.date()) for d in weekly.index], **{k: weekly[k].round(4).tolist() for k in weekly}},
         "drawdown": {"dates": [str(d.date()) for d in dd.index], **{k: dd[k].round(4).tolist() for k in dd}},
@@ -295,7 +295,7 @@ def export_research() -> None:
         {"check": "Survivorship lift in today's list", "value": "+6.8% a year (t 4.5); -5.8% on the point-in-time list", "verdict": "Every backtest on today's list is flattered"},
         {"check": "v3 on NSE's point-in-time universe (top 200 by traded value, delisted included), 2018-2026", "value": "IC 0.033 (t 1.8); 0.012 (t 0.7) since 2020", "verdict": "The 3-month edge was mostly survivorship"},
         {"check": "Control: v3 on today's list, also trained from 2013", "value": "IC 0.067 (t 3.3)", "verdict": "Not the shorter history"},
-        {"check": "The plan on the point-in-time universe, after tax", "value": "10.1% vs NIFTYBEES 11.3%, Momentum 30 replica 20.4%", "verdict": "Does not beat an index fund"},
+        {"check": "The plan on the point-in-time universe, after tax", "value": "11.5% vs NIFTYBEES 11.3%, Momentum 30 replica 20.9% (with dividends)", "verdict": "Does not beat an index fund"},
         {"check": "Probability of backtest overfitting: model variants", "value": "62%", "verdict": "Picking variants by backtest is chance"},
         {"check": "Probability of backtest overfitting: constructions", "value": "26%", "verdict": "Some information"},
         {"check": "Deflated Sharpe (46-200 trials)", "value": "55-74%", "verdict": "Short of the 95% bar"},
@@ -318,8 +318,8 @@ def export_research() -> None:
                 {"account": "₹3 lakh", "after_tax": 0.187}, {"account": "₹10 lakh", "after_tax": 0.190}]
     active = [
         {"rule": "Default allocation: NIFTY 200 Momentum 30 fund", "detail": "Nothing tested beat it on the "
-         "point-in-time universe after tax (20.4% a year, 2018-2026)", "kind": "allocation"},
-        {"rule": "3-month engine (v3) and tax-aware optimiser", "detail": "Research and paper tracking only: 10.1% "
+         "point-in-time universe after tax (20.9% a year with dividends, 2018-2026)", "kind": "allocation"},
+        {"rule": "3-month engine (v3) and tax-aware optimiser", "detail": "Research and paper tracking only: 11.5% "
          "after tax on the point-in-time universe", "kind": "research"},
         {"rule": "Filing veto (rules + Gemini)", "detail": "A HARD_VETO filing blocks adding to a stock for 10 "
          "sessions; never forces a sale", "kind": "gate"},
@@ -461,8 +461,8 @@ def export_meta(src: Path) -> None:
             {"horizon": "Next session", "status": "avoid only", "note": "AVOID side proven"},
             {"horizon": "1 day / 1 week", "status": "no calls", "note": "Not significant"},
             {"horizon": "1 month", "status": "gated", "note": "Edge did not clear costs after survivorship"},
-            {"horizon": "3 months (plan)", "status": "research", "note": "Paper only: 10.1% after tax on the "
-             "point-in-time universe vs 20.4% for a Momentum 30 fund"},
+            {"horizon": "3 months (plan)", "status": "research", "note": "Paper only: 11.5% after tax on the "
+             "point-in-time universe vs 20.9% for a Momentum 30 fund"},
             {"horizon": "1 year", "status": "gated", "note": "Edge was size, mostly survivorship"},
         ],
     })

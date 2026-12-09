@@ -549,9 +549,9 @@ def build():
                    "the intraday tracker."],
         ["Data", "Free: Yahoo Finance, Upstox and Fyers (5-minute bars), NSE archives, IIM Ahmedabad factors."],
         ["Headline result", "On NSE's point-in-time universe (delisted stocks included), the 3-month plan made "
-                            "10.1% a year after tax in 2018-2026, below NIFTYBEES (11.3%) and far below a Momentum "
-                            "30 replica (20.4%). Its 17.9% on today's stock list over the same years was mostly "
-                            "survivorship."],
+                            "11.5% a year after tax in 2018-2026 (dividends included), level with NIFTYBEES (11.3%) and "
+                            "far below a Momentum 30 replica (20.9%). Its 17.9% on today's stock list over the same "
+                            "years was mostly survivorship."],
         ["Where it runs", "One small AWS EC2 server in Mumbai, on a cron schedule in Indian time."],
         ["Code", "GitHub Mrigankar1134/MASCOM, folder quant/ (Python package quantmodel)."],
     ], [32 * mm, cw - 32 * mm], header=False))
@@ -758,8 +758,8 @@ def build():
                ["1 month", "Gated (probation)", "Edge did not clear a 0.40% round trip after survivorship"],
                ["3 months (forecast command)", "Gated", "Old engine's edge was a small-cap tilt"],
                ["3 months (v3 plan)", "Research only", "On today's list: +2.2% a quarter vs the average stock (t 5.4). "
-                "On the point-in-time universe: IC 0.033, and 0.012 since 2020; the plan made 10.1% after tax vs "
-                "20.4% for a Momentum 30 replica (section 11)"],
+                "On the point-in-time universe: IC 0.033, and 0.012 since 2020; the plan made 11.5% after tax vs "
+                "20.9% for a Momentum 30 replica, with dividends (section 11)"],
                ["1 year", "Gated", "Edge came from size, mostly survivorship"],
            ], [38 * mm, 32 * mm, cw - 70 * mm]),
            Spacer(1, 6),
@@ -804,9 +804,9 @@ def build():
              "plan beats an equal-weight basket by about 1.9 points a year after tax, and a momentum index fund "
              "built the same way did better. The real Momentum 30 ETF (since September 2022) made 10.3% after tax, "
              "against 18.2% for the plan; that window is short and the plan's figure carries survivorship. On NSE's "
-             "point-in-time universe (delisted stocks included, 2018-2026) the plan made 10.1% a year after tax, "
+             "point-in-time universe (delisted stocks and dividends included, 2018-2026) the plan made 11.5% a year after tax, "
              "not the 17.9% it shows on today's list over the same years, below NIFTYBEES (11.3%); a Momentum 30 "
-             "replica still made 20.4% (section 11).", "small"),
+             "replica made 20.9% (section 11).", "small"),
            P("Account size", "h2"),
            P("With whole shares, a ₹15.93 depository charge per stock sold, and only stocks priced under 5% of the "
              "account: ₹1 lakh loses about 1.2 points a year after tax, ₹3 lakh about 0.4, ₹10 lakh almost nothing. "
@@ -1025,7 +1025,7 @@ def build():
            ], [92 * mm, 30 * mm, cw - 122 * mm]),
            Spacer(1, 6),
            table([
-               ["2018-03 to 2026-12, 0.20% a side", "Before tax", "After tax", "Sharpe", "Max drawdown"],
+               ["2018-03 to 2026-12, 0.20% a side (price only)", "Before tax", "After tax", "Sharpe", "Max drawdown"],
                ["The plan, point-in-time universe", "11.2%", "10.1%", "0.62", "−45.8%"],
                ["Equal-weight 100 most traded, point-in-time", "10.2%", "9.1%", "0.59", "−49.4%"],
                ["Momentum 30 replica, point-in-time universe", "21.9%", "20.4%", "0.98", "−37.5%"],
@@ -1092,9 +1092,47 @@ def build():
                "<b>Delisting haircut.</b> 23 members stopped trading in distress (DHFL, Jet Airways, Future Retail, "
                "HDIL, Lakshmi Vilas Bank and others; share-swap bank mergers excluded). Valuing them 30% or 50% "
                "below their last trade changes nothing: no strategy held one when it stopped trading.",
-               "<b>Quality as a junk gate</b> (drop the bottom 15-20% by ROE and cash backing before the Momentum "
-               "30 selection) is being tested once NSE results for the 500 missing point-in-time members are "
-               "collected.",
+               "<b>Quality as a junk gate</b>: see round 6.",
+           ]),
+           CondPageBreak(160 * mm),
+           P("Round 6: total returns, constructions, the replica's recipe", "h2"),
+           P("Point-in-time prices now include NSE's dividends on their ex-dates (17,828 dividends since 2013; the "
+             "median gap to Yahoo's total-return prices for current stocks is now 0.0% a year, from 0.9%), and "
+             "sectors fall back to NSE's company names (unclassified members 6-14%, from about 20%). The headline "
+             "results, re-run on that basis:"),
+           table([
+               ["2018-03 to 2026-12, total return", "Before tax", "After tax", "Sharpe", "Max drawdown"],
+               ["The plan, point-in-time universe", "12.7%", "11.5%", "0.69", "−44.9%"],
+               ["Equal-weight 100 most traded", "11.7%", "10.4%", "0.66", "−48.0%"],
+               ["Momentum 30 replica (fund)", "22.4%", "20.9%", "1.01", "−37.7%"],
+               ["NIFTYBEES", "12.4%", "11.3%", "0.86", "−36.3%"],
+           ], [80 * mm, 22 * mm, 22 * mm, 18 * mm, cw - 142 * mm]),
+           Spacer(1, 4),
+           table([
+               ["Test (price only unless stated)", "After tax", "Max drawdown", "Verdict"],
+               ["Trend score, enter top 20 / exit below 40, monthly", "12.7%", "−38.0%", "Below the fund"],
+               ["Same, twice a year", "11.6%", "−35.0%", "Below the fund"],
+               ["Optimiser on total risk, 25 largest weights", "10.6%", "−30.4%", "Below the fund"],
+               ["70% Momentum 30 fund + 30% trend sleeve", "18.5%", "−37.5%", "Worse than the fund alone"],
+               ["Replica, weighted by score only / 20 names / 50 names", "21.8% / 23.2% / 15.8%", "", "Concentrated momentum is the engine"],
+               ["Quality junk gate on the replica, from 2021 (bottom 15%)", "17.8% vs 16.5%", "−32.2% vs −35.3%", "On watch: small gain, unproven, not usable with an ETF"],
+           ], [72 * mm, 32 * mm, 28 * mm, cw - 132 * mm]),
+           Spacer(1, 4),
+           *bullets([
+               "<b>The replica's recipe.</b> Its return survives changing the weights, the skip month, the "
+               "volatility scaling and the rebalance frequency (19.5-21.8%); it comes from concentrated, plain 6- "
+               "and 12-month momentum. The trend + low-volatility score dilutes exactly that, which is why no "
+               "construction of it gets close.",
+               "<b>Quality gate.</b> Members without filings stay eligible (84 of the 500 companies collected have "
+               "no XBRL at all); treating them as junk removed most of the early universe and cut the return to "
+               "14%: survivorship again.",
+               "<b>Intraday, 250 sessions.</b> The 9 December time-of-day pattern does not hold: the bottom tier "
+               "lags most in the morning (t −4.6 at 09:45), so 'sell weak names early' stays. Stocks at 2x their "
+               "usual volume double the spread (+0.146%, t 3.2), still below two round trips. Holding overnight "
+               "adds only the next session's drift and costs more (delivery charges).",
+               "<b>Operations.</b> Gemini logs order size as a share of market cap and guidance direction for the "
+               "forward news test; sync-trades measures every fill against the sheet it followed, shown on the "
+               "System page; Fyers is optional (the 15:50 cross-check is skipped without a login).",
            ])]
     st.append(PageBreak())
 
@@ -1182,8 +1220,8 @@ def build():
            P("What it looks like (live data, 9 December 2026)", "h2"),
            *shot("overview.jpg", cw, "Today: the status strip with research mode, the default allocation, the drop zone, "
                  "the account row and the paper orders with plain-English reasons and the Action column."),
-           *shot("performance.jpg", cw, "Evidence opens on the point-in-time universe: the plan 10.1% a year after tax "
-                 "against 20.4% for a Momentum 30 fund; today's list is behind a toggle."),
+           *shot("performance.jpg", cw, "Evidence opens on the point-in-time universe: the plan 11.5% a year after tax "
+                 "against 20.9% for a Momentum 30 fund (dividends included); today's list is behind a toggle."),
            PageBreak(),
            Table([[shot("research.jpg", half), shot("news.jpg", half)],
                   [P("Evidence, Research: what is running, then adopted, then the rejected experiments.", "cap"),
@@ -1257,8 +1295,8 @@ def build():
     st += [P("15. Limits, and how to read the results", "h1"),
            *bullets([
                "<b>Survivorship.</b> Backtests on today's stock list leave out the companies that faded or were "
-               "delisted. Measured on NSE's point-in-time universe, that flattered the plan by about 8 points a "
-               "year after tax (10.1% vs 17.9%, 2018-2026). Only the point-in-time results should be used.",
+               "delisted. Measured on NSE's point-in-time universe with dividends, that flattered the plan by about 6 "
+               "points a year after tax (11.5% vs 17.9%, 2018-2026). Only the point-in-time results should be used.",
                "<b>Quality did not help.</b> A point-in-time quality-value score from NSE's own filings (with ROE "
                "and cash backing from 2019) showed no signal and no crash protection; it is kept for re-testing "
                "as history grows.",
@@ -1269,7 +1307,8 @@ def build():
                "does not beat NIFTYBEES and trails a Momentum 30 replica by about 10 points a year. A new model "
                "earns a place only by beating that replica on the point-in-time panel, after tax.",
                "<b>Point-in-time data still has gaps.</b> It starts in 2013, so out-of-sample results start in "
-               "2018; it is price-only (no dividends); and about a fifth of members have no sector.",
+               "2018; rights issues are not adjusted; and 6-14% of members still have no sector (older companies with "
+               "neither an NSE industry nor a telling name).",
                "<b>Probabilities are modest by design.</b> 55% means a small, real tilt, not a near-certainty. "
                "Losing days and months are normal even when the edge is real.",
                "<b>Live record first.</b> Backtests set expectations; the live tracker and the weekly review show "

@@ -169,8 +169,8 @@ then run `quantmodel-run web-deploy`.
 
 `python -m quantmodel pit-backtest` re-runs the 3-month engine and the plan on NSE's daily
 bhavcopy (the 200 most traded stocks on each date, delisted companies included, split re-issues
-chained, unadjusted bonus days corrected). From 2018 to 2026 the plan made 10.1% a year after tax
-there, against 17.9% on today's stock list, 11.3% for NIFTYBEES and 20.4% for a Momentum 30
+chained, unadjusted bonus days corrected). From 2018 to 2026, with dividends, the plan made 11.5% a year after tax
+there, against 17.9% on today's stock list, 11.3% for NIFTYBEES and 20.9% for a Momentum 30
 replica: most of the backtest edge was survivorship. Details in `docs/ROBUSTNESS.md`.
 
 ## Trades and holdings

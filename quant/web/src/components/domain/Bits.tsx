@@ -98,7 +98,7 @@ export const HONESTY_COPY: Record<HonestyKind, string> = {
   'not-advice': 'Research output, not investment advice. The system never places orders.',
   backtest: 'Backtest, not a promise. Out of sample, after costs of 0.20% a side.',
   survivorship:
-    "On today's stock list every backtest except NIFTYBEES and the real ETF is flattered by survivorship: about 8% a year (measured on NSE's point-in-time universe, which includes delisted companies).",
+    "On today's stock list every backtest except NIFTYBEES and the real ETF is flattered by survivorship: about 6% a year (measured on NSE's point-in-time universe, which includes delisted companies).",
   mode:
     'The 3-month engine is research and paper only: on the point-in-time universe it did not beat a Momentum 30 fund after tax. The default allocation is the fund.',
   momentum:

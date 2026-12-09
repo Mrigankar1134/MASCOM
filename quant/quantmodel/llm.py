@@ -31,7 +31,7 @@ import pandas as pd
 
 PROVIDERS = {
     "openrouter": ("https://openrouter.ai/api/v1/chat/completions", "google/gemini-3.1-flash-lite"),
-    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-3.1-flash-lite"),
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-3.5-flash-lite"),
 }
 TIMEOUT = 30
 
@@ -252,7 +252,7 @@ def cmd_check(args) -> None:
         print("No QUANTMODEL_LLM_KEY: language-model helpers are off (everything still runs).")
         return
     t0 = time.time()
-    out = chat("Answer with one word.", "Reply OK.", max_tokens=5)
+    out = chat("Answer with one word.", "Reply OK.", max_tokens=20)
     print(f"{cfg['provider']} / {cfg['model']}: {'answered ' + repr(out) if out else 'FAILED'} in {time.time() - t0:.1f}s")
 
 

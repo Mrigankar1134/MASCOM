@@ -126,3 +126,11 @@ def test_gap_up_gets_a_capped_limit():
     assert a.startswith("gap-up: limit at ₹101.00")
     assert timing_advice(0.2, 2.0, 3, 100.0, 0.0, 0.03, 0.015).startswith("wait for the afternoon")
     assert timing_advice(0.2, 0.5, 3, 100.0, 0.0, 0.01, 0.015) == "fine to buy"
+
+
+def test_sell_timing_mirrors_buy_timing():
+    from quantmodel.tracker import sell_timing_advice
+    assert sell_timing_advice(0.2, 1).startswith("sell this morning")
+    assert sell_timing_advice(1.4, 5).startswith("sell this morning")
+    assert sell_timing_advice(0.1, 9).startswith("strong intraday")
+    assert sell_timing_advice(0.1, 5) == "fine to sell"

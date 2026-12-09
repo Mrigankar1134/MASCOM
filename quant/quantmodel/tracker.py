@@ -626,6 +626,18 @@ def timing_advice(gap_atr, k_atr, tier, price, gap, dso, atr) -> str:
     return "fine to buy"
 
 
+def sell_timing_advice(k_atr, tier) -> str:
+    """Timing for a pending plan sale (the mirror of `timing_advice`):
+    * weak intraday rank (to-close tier 1-2) or popped more than 1 ATR above VWAP: sell this morning;
+    * strong intraday rank (tier 8-10): let the move run, sell in the afternoon (13:46-14:46);
+    * otherwise: fine to sell now."""
+    if (tier or 5) <= 2 or (np.isfinite(k_atr) and k_atr > 1.0):
+        return "sell this morning: weak intraday rank or stretched above VWAP"
+    if (tier or 5) >= 8:
+        return "strong intraday: sell in the afternoon (13:46-14:46)"
+    return "fine to sell"
+
+
 def _filings_today(day: pd.Timestamp, now: pd.Timestamp, tickers: set) -> pd.Series:
     """Per stock: a material NSE filing (not routine) that can act on this session and was
     published before now, so news-driven moves can be separated from the rest."""
@@ -646,7 +658,8 @@ def _plan_timing(pred: pd.DataFrame, rows: pd.DataFrame) -> None:
     path = OUT.parent / "upgrades" / "plan_latest.json"
     if not path.exists():
         return
-    orders = [o for o in json.loads(path.read_text()).get("orders", []) if o.get("action") in ("BUY", "ADD")]
+    orders = [o for o in json.loads(path.read_text()).get("orders", [])
+              if o.get("action") in ("BUY", "ADD", "SELL", "TRIM")]
     if not orders:
         return
     p = pred.set_index("ticker")
@@ -662,11 +675,14 @@ def _plan_timing(pred: pd.DataFrame, rows: pd.DataFrame) -> None:
         k_atr = stretch / atr if ok and np.isfinite(stretch) else np.nan
         gap_atr = gap / atr if ok and np.isfinite(gap) else np.nan
         tier = int(np.ceil(p["pclose_c"].rank(pct=True)[t] * 10)) if "pclose_c" in p else None
-        advice = timing_advice(gap_atr, k_atr, tier, price, gap, dso, atr)
-        lines.append(f"{t.replace('.NS', '')} (to-close tier {tier}, gap {gap_atr:+.1f} ATR, "
+        if o["action"] in ("SELL", "TRIM"):
+            advice = sell_timing_advice(k_atr, tier)
+        else:
+            advice = timing_advice(gap_atr, k_atr, tier, price, gap, dso, atr)
+        lines.append(f"{o['action']} {t.replace('.NS', '')} (to-close tier {tier}, gap {gap_atr:+.1f} ATR, "
                      f"{k_atr:+.1f} ATR vs VWAP: {advice})")
     if lines:
-        print("\nPlan buys, timing check: " + "; ".join(lines))
+        print("\nPlan orders, timing check: " + "; ".join(lines))
 
 
 def _report_day(day: pd.Timestamp, bars: dict, note: str = "") -> str:

@@ -45,6 +45,14 @@ case "$JOB" in
   picks)         run picks --universe india ;;
   plan)          run plan ;;
   web)           QUANTMODEL_WEB_DATA=/var/www/quantmodel/data run web-export --daily ;;   # the site's daily data
+  sync-trades)                                       # tradebooks you upload to s3://<bucket>/trades/
+    inbox="$QUANTMODEL_DATA/trades"; mkdir -p "$inbox"; touch "$inbox/processed.txt"
+    for key in $(aws s3 ls "s3://${QUANTMODEL_S3_BUCKET}/trades/" | awk '{print $4}' | grep -i '\.csv$' | sort); do
+      grep -qxF "$key" "$inbox/processed.txt" && continue
+      aws s3 cp --only-show-errors "s3://${QUANTMODEL_S3_BUCKET}/trades/$key" "$inbox/$key" >> "$LOG" 2>&1 && \
+        run sync-trades "$inbox/$key" && echo "$key" >> "$inbox/processed.txt"
+    done
+    QUANTMODEL_WEB_DATA=/var/www/quantmodel/data run web-export --daily ;;
   web-deploy)                                                    # new site build from S3, then fresh data
     tmp=$(mktemp -d)
     if aws s3 cp --only-show-errors "s3://${QUANTMODEL_S3_BUCKET}/code/web.tar.gz" "$tmp/web.tar.gz" >> "$LOG" 2>&1; then

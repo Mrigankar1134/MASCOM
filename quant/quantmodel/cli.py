@@ -367,6 +367,8 @@ def main(argv: list[str] | None = None) -> None:
     add_pit(sub)
     from .webexport import add_commands as add_web
     add_web(sub)
+    from .trades import add_commands as add_trades
+    add_trades(sub)
 
     args = p.parse_args(argv)
     args.func(args)

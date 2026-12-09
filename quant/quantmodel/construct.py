@@ -46,6 +46,8 @@ OPT_MAX_NAME = 0.10
 CUT = pd.Timestamp("2024-07-23")
 DP_CHARGE = 15.93     # rupees per stock sold per day (CDSL fee + broker's share + GST; check your broker)
 TER = 0.004           # yearly expense ratio assumed for index funds and ETFs
+IMPACT_ETA = 0.01     # market impact: cost (fraction of the trade) = ETA x trade / 63-day average daily traded value,
+                      # i.e. 0.10% extra at 10% of a day's value; total rupee impact is quadratic in the trade
 
 
 def _log(m: str) -> None:
@@ -72,6 +74,7 @@ class Account:
 
     def __init__(self, cost: float = COST, tax: bool = True, capital: float | None = None, dp: float = DP_CHARGE):
         self.capital, self.dp, self.px = capital, dp, None
+        self.adv = None                  # rupees traded per day, per stock (set when impact is charged)
         self.h: dict[str, float] = {}
         self.basis: dict[str, float] = {}
         self.since: dict[str, pd.Timestamp] = {}
@@ -105,6 +108,10 @@ class Account:
                 continue
             self.traded += abs(trade) / V
             fee = abs(trade) * self.cost
+            if self.capital and self.adv is not None:          # market impact, quadratic in the trade size
+                a = float(self.adv.get(t, np.nan))
+                if np.isfinite(a) and a > 0:
+                    fee += IMPACT_ETA * (abs(trade) * self.capital) ** 2 / a / self.capital
             if trade < 0:                                   # sell
                 if self.capital:
                     fee += self.dp / self.capital               # depository charge per stock sold
@@ -218,7 +225,8 @@ def target_ew(scores, d, ctx, held) -> pd.Series:
 
 def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0, ic: float = IC,
                tax_aware: bool = False, crash: str | None = None, max_names: int | None = None,
-               _names: list | None = None, caps: dict | None = None, alpha_mult: dict | None = None) -> pd.Series:
+               _names: list | None = None, caps: dict | None = None, alpha_mult: dict | None = None,
+               impact: bool = False) -> pd.Series:
     import cvxpy as cp
     from scipy.stats import norm
     from sklearn.covariance import LedoitWolf
@@ -261,6 +269,10 @@ def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0,
                     pen += (st - lt) * g                              # the long-term cliff
                 sell_cost[i] += pen
     obj = alpha @ w - gamma * cp.quad_form(a, cp.psd_wrap(S)) - lam_mult * (COST * cp.sum(buy) + sell_cost @ sell)
+    if impact and ctx.get("adv") is not None and ctx.get("nav_rupees"):
+        adv = ctx["adv"].loc[d].reindex(names).to_numpy(float)
+        coef = np.where(np.isfinite(adv) & (adv > 0), IMPACT_ETA * ctx["nav_rupees"] / np.where(adv > 0, adv, 1), 0.0)
+        obj = obj - cp.sum(cp.multiply(coef, cp.square(w - w_prev)))
     cap = OPT_MAX_NAME if _names is None else max(OPT_MAX_NAME, 1.5 / max(n, 1))
     capv = np.array([min(cap, (caps or {}).get(t, cap)) for t in names])
     cons = [cp.sum(w) == 1, w >= 0, w <= capv, w - w_prev == buy - sell]
@@ -276,7 +288,7 @@ def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0,
     if max_names and _names is None and len(x) > max_names:
         keep = list(x.sort_values(ascending=False).index[:max_names])
         x = target_opt(scores, d, ctx, held, gamma=gamma, lam_mult=lam_mult, ic=ic, tax_aware=tax_aware,
-                       crash=None, _names=keep, caps=caps, alpha_mult=alpha_mult)
+                       crash=None, _names=keep, caps=caps, alpha_mult=alpha_mult, impact=impact)
     if in_crash and crash == "half":
         x = x * 0.5                                       # the other half waits in NIFTYBEES
     return x
@@ -287,6 +299,7 @@ def run(oos: pd.DataFrame, data, bench: pd.Series, sectors: dict, target_fn, tax
         crash_immediate: bool = False, **kw) -> dict:
     ctx = _context(data, sectors)
     ctx["crash"] = crash_flag(bench).reindex(data.close.index).fillna(False)
+    ctx["adv"] = (data.close * data.volume).rolling(63, min_periods=40).mean()
     if start is not None:
         oos = oos[oos.index.get_level_values(0) >= pd.Timestamp(start)]
     c = data.close
@@ -316,7 +329,9 @@ def run(oos: pd.DataFrame, data, bench: pd.Series, sectors: dict, target_fn, tax
             held = {t: v / V for t, v in acct.h.items()}
             if capital:
                 acct.px = c.loc[d]
+                acct.adv = ctx["adv"].loc[d]
                 ctx["price_cap"] = 0.05 * V * capital
+                ctx["nav_rupees"] = V * capital
             w = target_fn(oos.xs(d, level=0)["p_beat_raw"], d, ctx, held, **kw)
             acct.rebalance(w, d)
             n_names.append(len(w))

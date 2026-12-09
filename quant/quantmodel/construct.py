@@ -221,6 +221,30 @@ def target_h(scores, d, ctx, held, hold_rank: int = HOLD_RANK) -> pd.Series:
     return _inv_atr(keep + fill, d, ctx)
 
 
+def target_buffer(scores, d, ctx, held, n: int = 20, keep_rank: int = 35, sector_cap: float = MAX_SECTOR,
+                  crash: str | None = None) -> pd.Series:
+    """Rank buffer: hold the top `n` eligible stocks by score, equal weight; a holding is kept while it ranks
+    within `keep_rank`; at most `sector_cap` of the account in one sector."""
+    s = _eligible(scores, d, ctx)
+    rank = pd.Series(np.arange(1, len(s) + 1), index=s.index)
+    keep = [t for t in held if t in rank.index and rank[t] <= keep_rank and held[t] > 0]
+    names = list(dict.fromkeys(keep + [t for t in s.index if t not in keep]))
+    per_sector, out = {}, []
+    lim = max(1, int(np.floor(sector_cap * n + 1e-9)))
+    for t in names:
+        sec = ctx["sectors"].get(t, "Other")
+        if per_sector.get(sec, 0) >= lim:
+            continue
+        out.append(t)
+        per_sector[sec] = per_sector.get(sec, 0) + 1
+        if len(out) >= n:
+            break
+    w = pd.Series(1.0 / len(out), index=out) if out else pd.Series(dtype=float)
+    if crash == "half" and ctx.get("crash") is not None and bool(ctx["crash"].get(d, False)):
+        w = w * 0.5
+    return w
+
+
 def target_ew(scores, d, ctx, held) -> pd.Series:
     """Benchmark: equal weight across the eligible stocks (the 100 most traded)."""
     s = _eligible(scores, d, ctx)
@@ -230,7 +254,7 @@ def target_ew(scores, d, ctx, held) -> pd.Series:
 def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0, ic: float = IC,
                tax_aware: bool = False, crash: str | None = None, max_names: int | None = None,
                _names: list | None = None, caps: dict | None = None, alpha_mult: dict | None = None,
-               impact: bool = False, h_scale: float | None = None) -> pd.Series:
+               impact: bool = False, h_scale: float | None = None, anchor: bool = True) -> pd.Series:
     import cvxpy as cp
     from scipy.stats import norm
     from sklearn.covariance import LedoitWolf
@@ -254,7 +278,7 @@ def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0,
     if alpha_mult:                                   # e.g. halved after a severe negative filing
         alpha = alpha * np.array([alpha_mult.get(t, 1.0) for t in names])
     w_prev = np.array([held.get(t, 0.0) for t in names])
-    b = np.full(n, 1.0 / n)
+    b = np.full(n, 1.0 / n) if anchor else np.zeros(n)   # anchor=False: total risk, not risk vs equal weight
     sec = pd.Series([ctx["sectors"].get(t, "Other") for t in names])
     w = cp.Variable(n)
     buy, sell = cp.Variable(n, nonneg=True), cp.Variable(n, nonneg=True)
@@ -292,7 +316,8 @@ def target_opt(scores, d, ctx, held, gamma: float = 10.0, lam_mult: float = 1.0,
     if max_names and _names is None and len(x) > max_names:
         keep = list(x.sort_values(ascending=False).index[:max_names])
         x = target_opt(scores, d, ctx, held, gamma=gamma, lam_mult=lam_mult, ic=ic, tax_aware=tax_aware,
-                       crash=None, _names=keep, caps=caps, alpha_mult=alpha_mult, impact=impact, h_scale=h_scale)
+                       crash=None, _names=keep, caps=caps, alpha_mult=alpha_mult, impact=impact, h_scale=h_scale,
+                       anchor=anchor)
     if in_crash and crash == "half":
         x = x * 0.5                                       # the other half waits in NIFTYBEES
     return x

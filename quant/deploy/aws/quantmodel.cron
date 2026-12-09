@@ -30,7 +30,7 @@ PATH=/usr/local/bin:/usr/bin:/bin:/snap/bin
 # The website's daily data (plan, universe, filings, tracker), after the sheet; every day for filings.
 40 20 * * *    quant  quantmodel-run web
 # Tradebooks uploaded to s3://<bucket>/trades/ update holdings.json (FIFO lots), then the site.
-*/30 16-23 * * * quant  quantmodel-run sync-trades
+*/10 * * * * quant  quantmodel-run sync-trades
 0  10 * * 6    quant  quantmodel-run review
 
 # Re-test everything once a month (first Saturday), and pull code updates weekly.

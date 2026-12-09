@@ -56,6 +56,24 @@ def _write(name: str, obj: dict) -> None:
 
 # --------------------------------------------------------------------------- #
 
+def _gate() -> dict:
+    """The point-in-time gate: the engine's plan vs the Momentum 30 replica, after tax (pit_series.pkl)."""
+    from . import construct as C
+    path = UP / "pit_series.pkl"
+    g = {"name": "Beat a Momentum 30 fund after tax on the point-in-time universe", "passed": False,
+         "engine_after_tax": 0.101, "gate_after_tax": 0.204, "period": ["2018-03-06", "2026-12-08"]}
+    if path.exists():
+        x = pd.read_pickle(path)
+        e, m = C._cagr(x["post"]["plan"]), C._cagr(x["post"]["momentum30"])
+        idx = x["post"]["plan"].index
+        g.update(engine_after_tax=round(e, 4), gate_after_tax=round(m, 4), passed=bool(e > m),
+                 period=[str(idx[0].date()), str(idx[-1].date())])
+    return g
+
+
+GATE = _gate()
+
+
 def export_plan(src: Path) -> dict:
     path = src / "upgrades" / "plan_latest.json"
     if not path.exists():
@@ -68,6 +86,29 @@ def export_plan(src: Path) -> dict:
         by_sector[o["sector"]] = by_sector.get(o["sector"], 0.0) + w
     plan["sector_weights"] = dict(sorted(by_sector.items(), key=lambda kv: -kv[1]))
     plan["source"] = "rebalance sheet (python -m quantmodel plan), server run"
+    # Mode: the sheet is research (paper) unless holdings are synced AND the engine passed the point-in-time gate
+    gate = dict(GATE)
+    plan["gate"] = gate
+    live = bool(plan.get("holdings_file")) and gate["passed"]
+    plan["mode"] = "live" if live else "research"
+    plan["default_allocation"] = "NIFTY 200 Momentum 30 index fund or ETF"
+    plan["mode_reason"] = ("" if live else
+                           "The 3-month engine has not beaten a Momentum 30 fund on the point-in-time universe "
+                           f"({gate['engine_after_tax']:.1%} vs {gate['gate_after_tax']:.1%} a year after tax, "
+                           f"{gate['period'][0][:4]}-{gate['period'][1][:4]}), so its orders are paper-tracked for "
+                           "research." + ("" if plan.get("holdings_file") else " No holdings are synced yet."))
+    tp = src / "tracker" / "plan_timing_latest.json"
+    timing = json.loads(tp.read_text()) if tp.exists() else {}
+    by_t = {x["ticker"]: x for x in timing.get("orders", [])}
+    for o in plan.get("orders", []):
+        lo, hi = o.get("limit_low"), o.get("limit_high")
+        band = f"limit ₹{lo:,.2f}-{hi:,.2f}" if lo and hi else "limit band on the sheet"
+        x = by_t.get(o["ticker"])
+        if x and str(timing.get("at", ""))[:10] >= str(plan.get("date", "")):
+            o["timing"] = {"advice": x["advice"], "at": timing["at"], "source": "intraday tracker"}
+        elif o.get("qty"):
+            o["timing"] = {"advice": f"Place at the open, {band}; the tracker re-checks from 09:46",
+                           "at": None, "source": "default"}
     _write("plan", plan)
     return plan
 
@@ -108,6 +149,38 @@ def export_universe() -> None:
 def _weekly_growth(r: pd.Series) -> pd.Series:
     g = (1 + r.fillna(0)).cumprod()
     return g.resample("W-FRI").last().dropna()
+
+
+def _pit_block() -> dict | None:
+    """The same comparison on NSE's point-in-time universe (delisted stocks included): the site's default view."""
+    from . import construct as C
+    from .metrics import perf_stats
+    path = UP / "pit_series.pkl"
+    if not path.exists():
+        return None
+    x = pd.read_pickle(path)
+    pre, post, to = x["pre"], x["post"], x["turnover"]
+    labels = {"plan": "The plan (3-month engine, tax-aware optimiser)", "ew100": "Equal-weight 100 most traded",
+              "momentum30": "Momentum 30 fund (replica)", "niftybees": "NIFTYBEES"}
+    weekly = pd.DataFrame({k: _weekly_growth(v) for k, v in pre.items()})
+    dd = weekly / weekly.cummax() - 1
+    yearly = pd.DataFrame({k: (1 + v).groupby(v.index.year).prod() - 1 for k, v in pre.items()})
+    summary = []
+    for k in pre:
+        st = perf_stats(pre[k])
+        summary.append({"key": k, "label": labels[k], "cagr_pre_tax": C._cagr(pre[k]), "cagr_after_tax": C._cagr(post[k]),
+                        "sharpe": st.get("Sharpe"), "max_drawdown": st.get("MaxDrawdown"),
+                        "volatility": st.get("Volatility"), "turnover": to.get(k)})
+    idx = pre["plan"].index
+    return {"period": [str(idx[0].date()), str(idx[-1].date())], "labels": labels, "summary": summary,
+            "notes": ["NSE's point-in-time universe: on each date the 200 most traded stocks, delisted and merged "
+                      "companies included (1,038 in all). Out of sample from March 2018. Prices exclude dividends "
+                      "(about 1% a year for every stock row); NIFTYBEES includes them.",
+                      "Costs 0.20% a side; Indian capital-gains tax by financial year, everything sold at the end. "
+                      "The fund pays its expense ratio and long-term tax at the end."],
+            "growth": {"dates": [str(d.date()) for d in weekly.index], **{k: weekly[k].round(4).tolist() for k in weekly}},
+            "drawdown": {"dates": [str(d.date()) for d in dd.index], **{k: dd[k].round(4).tolist() for k in dd}},
+            "yearly": {"years": [int(y) for y in yearly.index], **{k: yearly[k].round(4).tolist() for k in yearly}}}
 
 
 def export_performance(fast: bool = False) -> None:
@@ -156,7 +229,9 @@ def export_performance(fast: bool = False) -> None:
         since[k] = _weekly_growth(r[r.index >= start].dropna())
     since_df = pd.DataFrame(since).dropna(how="all").ffill()
     since_df = since_df / since_df.iloc[0]
+    pit = _pit_block()
     _write("performance", {
+        "pit": pit,
         "period": [str(idx[0].date()), str(idx[-1].date())],
         "labels": labels,
         "notes": ["Out-of-sample backtest. Costs 0.20% a side; Indian capital-gains tax by financial year, and "
@@ -241,7 +316,17 @@ def export_research() -> None:
     ]
     accounts = [{"account": "Unlimited", "after_tax": 0.191}, {"account": "₹1 lakh", "after_tax": 0.179},
                 {"account": "₹3 lakh", "after_tax": 0.187}, {"account": "₹10 lakh", "after_tax": 0.190}]
-    _write("research", {"ladder": ladder, "verdicts": verdicts, "robustness": robustness, "survivorship": surv,
+    active = [
+        {"rule": "Default allocation: NIFTY 200 Momentum 30 fund", "detail": "Nothing tested beat it on the "
+         "point-in-time universe after tax (20.4% a year, 2018-2026)", "kind": "allocation"},
+        {"rule": "3-month engine (v3) and tax-aware optimiser", "detail": "Research and paper tracking only: 10.1% "
+         "after tax on the point-in-time universe", "kind": "research"},
+        {"rule": "Filing veto (rules + Gemini)", "detail": "A HARD_VETO filing blocks adding to a stock for 10 "
+         "sessions; never forces a sale", "kind": "gate"},
+        {"rule": "Intraday tracker (sector-relative)", "detail": "Records and scores predictions; below the cost "
+         "of a round trip, so not traded", "kind": "tracking"},
+    ]
+    _write("research", {"active_rules": active, "ladder": ladder, "verdicts": verdicts, "robustness": robustness, "survivorship": surv,
                         "events": events, "accounts": accounts,
                         "notes": "All results out of sample; sources: docs/UPGRADES.md, docs/ROBUSTNESS.md, docs/NEWS.md."})
 
@@ -290,14 +375,32 @@ def export_news(src: Path) -> None:
     monthly = mat.groupby(["month", "event_class"]).size().unstack(fill_value=0).reset_index()
     last = mat["published_at_ist"].max()
     recent = mat[mat["published_at_ist"] >= last - pd.Timedelta(days=21)].sort_values("published_at_ist", ascending=False)
+    recent = recent.head(150)
+    try:                                         # the same disclosure filed twice (feeds, XBRL copy, categories)
+        from .llm import group_filings
+        grp = group_filings(recent)
+    except Exception:                            # noqa: BLE001
+        grp = pd.Series(range(len(recent)), index=recent.index)
+    first = {g: i for i, g in reversed(list(zip(recent.index, grp)))}
+    size = grp.value_counts()
     rec = [{"time": str(r.published_at_ist), "ticker": r.ticker.removesuffix(".NS"), "class": r.event_class,
-            "summary": r.summary, "link": r.link if isinstance(r.link, str) else ""} for r in recent.head(150).itertuples()]
+            "summary": r.summary, "link": r.link if isinstance(r.link, str) else "",
+            "group": int(grp[r.Index]), "primary": bool(first[grp[r.Index]] == r.Index),
+            "related": int(size[grp[r.Index]]) - 1} for r in recent.itertuples()]
     llm = {"items": [], "counts": {}}
     lp = src / "news" / "llm_labels.csv"
     if lp.exists():
         lab = pd.read_csv(lp, dtype={"id": str}).drop_duplicates("id", keep="last")
         if "dup_of" in lab:                          # one row per disclosure, not per duplicate filing
             lab = lab[lab["dup_of"].fillna("").astype(str).isin(["", "nan"])]
+        try:                                         # labels written before the dedupe existed
+            from .llm import group_filings
+            j = lab.merge(led.assign(id=led["id"].astype(str))[["id", "summary", "published_at_ist"]], on="id", how="left")
+            j["published_at_ist"] = j["published_at_ist"].fillna(pd.to_datetime(j["session"]))
+            j["summary"] = j["summary"].fillna(j["reason"])
+            lab = lab[~group_filings(j.set_index(lab.index)).duplicated().to_numpy()]
+        except Exception as e:                       # noqa: BLE001
+            _log(f"label grouping skipped: {e}")
         lab = lab[pd.to_datetime(lab["session"]) >= pd.to_datetime(lab["session"]).max() - pd.Timedelta(days=21)]
         info = led.assign(id=led["id"].astype(str)).set_index("id")
         order = {"HARD_VETO": 0, "CATALYST_NEG": 1, "CATALYST_POS": 2, "MATERIAL": 3, "EARNINGS": 4, "ROUTINE": 5}
@@ -314,7 +417,18 @@ def export_news(src: Path) -> None:
 
 
 def export_meta(src: Path) -> None:
+    trades = []
+    tl = src / "trades_log.jsonl"
+    if tl.exists():
+        for line in tl.read_text().splitlines()[-10:]:
+            try:
+                trades.append(json.loads(line))
+            except ValueError:
+                pass
     _write("meta", {
+        "trades_sync": {"recent": trades[::-1], "upload_path": "upload/trades/",
+                        "accepts": ["csv", "pdf"], "max_bytes": 2_000_000,
+                        "applied": "within 10 minutes; the site's data refreshes after it"},
         "name": "quantmodel", "market": "NSE India",
         "disclaimer": "Research output, not investment advice. The system never places orders.",
         "schedule": [
@@ -327,6 +441,7 @@ def export_meta(src: Path) -> None:
             {"time": "18:30", "job": "picks", "what": "Daily-horizon calls"},
             {"time": "20:15", "job": "plan", "what": "The rebalance sheet"},
             {"time": "20:40", "job": "web", "what": "Rebuilds this site's data"},
+            {"time": "every 10 min", "job": "sync-trades", "what": "Applies uploaded tradebooks to holdings"},
             {"time": "23:30", "job": "backup", "what": "Bar store and outputs to S3"},
         ],
         "horizons": [
@@ -334,7 +449,8 @@ def export_meta(src: Path) -> None:
             {"horizon": "Next session", "status": "avoid only", "note": "AVOID side proven"},
             {"horizon": "1 day / 1 week", "status": "no calls", "note": "Not significant"},
             {"horizon": "1 month", "status": "gated", "note": "Edge did not clear costs after survivorship"},
-            {"horizon": "3 months (plan)", "status": "live", "note": "Size-neutral +2.2% a quarter (t 5.4)"},
+            {"horizon": "3 months (plan)", "status": "research", "note": "Paper only: 10.1% after tax on the "
+             "point-in-time universe vs 20.4% for a Momentum 30 fund"},
             {"horizon": "1 year", "status": "gated", "note": "Edge was size, mostly survivorship"},
         ],
     })

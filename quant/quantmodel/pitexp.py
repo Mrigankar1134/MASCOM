@@ -373,13 +373,20 @@ def quality_gate(top: int = 200, cuts=(0.0, 0.15, 0.20)) -> str:
          f"(min {cov.loc[ends].min():.0%}).", "",
          "| Gate | Fund, after tax | Sharpe | Max drawdown | Worst year |", "|---|---|---|---|---|"]
     bc = load_daily("india_wide")[1].reindex(data.close.index).ffill()
-    for cut in cuts:
-        elig = members & ~(qr <= cut) if cut > 0 else members
+    missing = members & q.isna()
+    rows = [(f"drop bottom {c:.0%} (missing filings stay eligible)" if c else "none", members & ~(qr <= c) if c else members)
+            for c in cuts]
+    rows.append(("drop bottom 20% AND drop missing filings (biased: shown for contrast)", members & ~(qr <= 0.2) & ~missing))
+    for label, elig in rows:
         r = C.momentum30_replica(data, eligible=elig).loc[start:]
         s = perf_stats(r)
         worst = (1 + r).groupby(r.index.year).prod().min() - 1
-        L.append(f"| {'none' if cut == 0 else f'drop bottom {cut:.0%}'} | {C._cagr(C.after_tax_hold(r)):+.1%} | "
-                 f"{s['Sharpe']:.2f} | {s['MaxDrawdown']:.1%} | {worst:+.1%} |")
+        L.append(f"| {label} | {C._cagr(C.after_tax_hold(r)):+.1%} | {s['Sharpe']:.2f} | {s['MaxDrawdown']:.1%} | "
+                 f"{worst:+.1%} |")
+    yr = pd.Series({y: cov.loc[[d for d in ends if d.year == y]].mean() for y in sorted({d.year for d in ends})})
+    L.insert(5, "Coverage by year: " + ", ".join(f"{y} {v:.0%}" for y, v in yr.items()) + ". Members without "
+             "filings (often older or delisted companies whose NSE archive is incomplete) are kept, not treated as junk; "
+             "treating them as junk would quietly exclude the companies that later disappeared, which is survivorship again.")
     nb = bc.pct_change().loc[start:].fillna(0)
     L.append(f"| NIFTYBEES | {C._cagr(C.after_tax_hold(nb)):+.1%} | {perf_stats(nb)['Sharpe']:.2f} | "
              f"{perf_stats(nb)['MaxDrawdown']:.1%} | |")
@@ -395,6 +402,74 @@ def add_commands(sub) -> None:
     m = sub.add_parser("pit-momentum", help="Momentum 30 construction with tilts, as a fund and self-run (PIT)")
     m.add_argument("--top", type=int, default=200)
     m.set_defaults(func=lambda a: print(momentum_variants(a.top)))
+    c = sub.add_parser("pit-construction", help="trend score and v3 through optimiser / no-anchor / rank-buffer (PIT)")
+    c.add_argument("--top", type=int, default=200)
+    c.set_defaults(func=lambda a: print(construction_tests(a.top)))
     q = sub.add_parser("pit-quality", help="quality junk gate on the Momentum 30 replica (PIT; needs fund-collect)")
     q.add_argument("--top", type=int, default=200)
     q.set_defaults(func=lambda a: print(quality_gate(a.top)))
+
+
+def export_series(top: int = 200) -> dict:
+    """Daily returns on the point-in-time panel for the website: the plan (v3 predictions, tax-aware optimiser,
+    crash guard half, alpha horizon fixed), the equal-weight 100 most traded, the Momentum 30 replica and
+    NIFTYBEES; before tax and after tax. Saved to output/upgrades/pit_series.pkl."""
+    from . import construct as C
+    from .forecast_cli import load_daily
+    from .pitpanel import build, momentum30_pit
+    from .upgrades import OUT
+    data, members, sectors, _ = build(top=top)
+    bc = load_daily("india_wide")[1].reindex(data.close.index).ffill()
+    oos = pd.read_pickle(OUT / f"oos_3m_pit{top}.pkl")
+    out = {"pre": {}, "post": {}, "turnover": {}}
+    for k, (fn, kw) in {"plan": (C.target_opt, {"tax_aware": True, "crash": "half"}), "ew100": (C.target_ew, {})}.items():
+        a = C.run(oos, data, bc, sectors, fn, tax=False, **kw)
+        b = C.run(oos, data, bc, sectors, fn, tax=True, **kw)
+        out["pre"][k], out["post"][k], out["turnover"][k] = a["returns"], b["returns"], a["turnover"]
+        _log(f"series {k}")
+    idx = out["pre"]["plan"].index
+    mom = momentum30_pit(data, members).reindex(idx).fillna(0)
+    nb = bc.pct_change().reindex(idx).fillna(0)
+    out["pre"]["momentum30"], out["post"]["momentum30"] = mom, C.after_tax_hold(mom)
+    out["pre"]["niftybees"], out["post"]["niftybees"] = nb, C.after_tax_hold(nb)
+    pd.to_pickle(out, OUT / "pit_series.pkl")
+    return out
+
+
+def construction_tests(top: int = 200) -> str:
+    """The trend + low-volatility score (IC 0.069) and v3 through three constructions on the point-in-time
+    panel: the optimiser as run (risk vs an equal-weight anchor), the optimiser on total risk (no anchor),
+    and a rank buffer (top 20, kept while in the top 35, 35% sector cap). Rebalanced every 20 sessions,
+    0.20% a side, tax by financial year, crash guard half."""
+    from . import construct as C
+    from .metrics import perf_stats
+    from .pitpanel import momentum30_pit
+    from .upgrades import OUT
+    P = prepare(top)
+    v3 = pd.read_pickle(OUT / f"oos_3m_pit{top}.pkl")
+    dates = sorted(set(v3.index.get_level_values(0)))
+    scores = {"Trend + low-vol score": trend_score(P, dates), "v3": v3}
+    cons = {"Optimiser, risk vs equal weight (as run)": (C.target_opt, {"tax_aware": True, "crash": "half"}),
+            "Optimiser, total risk (no anchor)": (C.target_opt, {"tax_aware": True, "crash": "half", "anchor": False}),
+            "Rank buffer: top 20, keep while top 35": (C.target_buffer, {"crash": "half"}),
+            "Rank buffer, every 60 sessions": (C.target_buffer, {"crash": "half", "every": 60})}
+    L = ["# Construction tests on the point-in-time panel", "",
+         "| Signal | Construction | Before tax | After tax | Sharpe | Max drawdown | Turnover | Names |",
+         "|---|---|---|---|---|---|---|---|"]
+    start = None
+    for sname, o in scores.items():
+        for cname, (fn, kw) in cons.items():
+            pre = C.run(o, P.data, P.bc, P.sectors, fn, tax=False, **kw)
+            post = C.run(o, P.data, P.bc, P.sectors, fn, tax=True, **kw)
+            st = perf_stats(pre["returns"])
+            start = pre["returns"].index[0]
+            L.append(f"| {sname} | {cname} | {C._cagr(pre['returns']):+.1%} | {C._cagr(post['returns']):+.1%} | "
+                     f"{st['Sharpe']:.2f} | {st['MaxDrawdown']:.1%} | {pre['turnover']:.1f}x | {pre['names']:.0f} |")
+            _log(f"{sname} / {cname}")
+    mom = momentum30_pit(P.data, P.members).loc[start:]
+    st = perf_stats(mom)
+    L.append(f"| Momentum 30 replica (fund) | semi-annual, 30 names | {C._cagr(mom):+.1%} | "
+             f"{C._cagr(C.after_tax_hold(mom)):+.1%} | {st['Sharpe']:.2f} | {st['MaxDrawdown']:.1%} | | 30 |")
+    text = "\n".join(L)
+    (OUT / "pit_construction.md").write_text(text)
+    return text

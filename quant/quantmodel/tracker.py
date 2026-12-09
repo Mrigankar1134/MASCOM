@@ -664,7 +664,7 @@ def _plan_timing(pred: pd.DataFrame, rows: pd.DataFrame) -> None:
         return
     p = pred.set_index("ticker")
     v = rows.set_index("ticker")
-    lines = []
+    lines, recs = [], []
     for o in orders:
         t = o["ticker"]
         if t not in p.index:
@@ -681,8 +681,16 @@ def _plan_timing(pred: pd.DataFrame, rows: pd.DataFrame) -> None:
             advice = timing_advice(gap_atr, k_atr, tier, price, gap, dso, atr)
         lines.append(f"{o['action']} {t.replace('.NS', '')} (to-close tier {tier}, gap {gap_atr:+.1f} ATR, "
                      f"{k_atr:+.1f} ATR vs VWAP: {advice})")
+        recs.append({"ticker": t, "action": o["action"], "advice": advice,
+                     "gap_atr": None if not np.isfinite(gap_atr) else round(gap_atr, 2),
+                     "vwap_atr": None if not np.isfinite(k_atr) else round(k_atr, 2), "tier": tier})
     if lines:
         print("\nPlan orders, timing check: " + "; ".join(lines))
+        try:                                   # the website shows the latest advice next to each order
+            stamp = pd.Timestamp.now("Asia/Kolkata").strftime("%Y-%m-%d %H:%M")
+            (OUT / "plan_timing_latest.json").write_text(json.dumps({"at": stamp, "orders": recs}, indent=1))
+        except OSError:
+            pass
 
 
 def _report_day(day: pd.Timestamp, bars: dict, note: str = "") -> str:

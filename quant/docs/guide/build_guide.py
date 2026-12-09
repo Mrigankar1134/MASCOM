@@ -902,11 +902,11 @@ def build():
                  colWidths=[56 * mm, cw - 56 * mm],
                  style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)])),
            Spacer(1, 4),
-           P("Two other uses, same rules (fail-open, never a model input): a plain-English brief at the top of the "
+           P("Two other uses, same rules (fail-open, never a model input): a plain-English brief of the "
              "rebalance sheet, built from labelled, pre-formatted facts and dropped if it shows any number not in "
              "the sheet; and a contract-note reader for sync-trades, which keeps a trade only if its price appears "
              "in the note.", "small"),
-           *shot("plan-brief.jpg", cw * 0.75, "The brief on the website's Plan page (9 Dec 2026).")]
+           *shot("plan-brief.jpg", cw, "The brief on the website's Today page, under the paper orders (9 Dec 2026).")]
     st.append(PageBreak())
 
     # 10 intraday
@@ -1142,29 +1142,32 @@ def build():
                   "already wrote."),
            table([
                ["Page", "What it answers"],
-               ["Overview", "Is the system healthy, what is the market doing, what should I do next, how does the "
-                "backtest compare with index funds, what did NSE publish?"],
-               ["Plan", "The full rebalance sheet: every order with its limit band, tier and z, a 'why this stock' "
-                "panel, sector and risk charts, guardrails, data checks, flags and tax ideas; copy or CSV export."],
-               ["Universe", "A screener of all 182 stocks: search, sector filter, tiers, returns, in-plan marks."],
-               ["Performance", "Growth of ₹1 (log scale), drawdowns, year by year, before and after tax, and the "
-                "comparison with the real Momentum 30 ETF, with the survivorship warning first."],
-               ["Research", "The v0-v10 model ladder, every change adopted or rejected, robustness checks, the "
-                "survivorship gap and the event studies."],
-               ["Intraday", "The tracker's variants, daily rank correlation, and its edge against the cost floor."],
-               ["News", "NSE filings feed with class filters, in-plan highlights and links to the filings."],
+               ["Today", "One status strip (mode, sheet, regime, guardrails, data checks; each opens its numbers). In "
+                "research mode, the amber default: the default allocation is a Momentum 30 fund and the orders are "
+                "paper. Then the account row, the paper orders with plain-English reasons ('Trend helps') and an "
+                "Action column from the intraday tracker, the Gemini brief, the gate card, and the tradebook drop "
+                "zone with recent imports."],
+               ["Universe", "A screener of all 182 stocks: search, sector filter, one rank column, returns, in-plan "
+                "marks; tier and z in the row detail."],
+               ["Evidence", "Performance opens on the point-in-time universe (the plan, Momentum 30, NIFTYBEES, "
+                "equal weight; growth, drawdowns, years); today's list is a toggle. Research: what is running, "
+                "what was adopted, the rejected and flag-only experiments, the ladder and robustness checks."],
+               ["Live signals", "Intraday: the tracker against the cost floor. News: one row per disclosure "
+                "(repeats folded in), in-plan and actionable first, and the Gemini reading."],
                ["System", "Data freshness, the daily job timeline, the pipeline and each horizon's status."],
            ], [26 * mm, cw - 26 * mm]),
            Spacer(1, 6),
            P("How it was built", "h2"),
            *bullets([
-               "Six agents planned and built it: a planner wrote the design system, data contract and chart "
-               "specifications; one engineer built the foundation and the Overview; four built the other pages in "
-               "parallel, each owning its own folder; a QA engineer reviewed every page.",
-               "React and TypeScript with Recharts, dark and light themes, desktop and phone layouts, Indian "
-               "number formats.",
-               "Checked before release: 51 unit tests, 32 page screenshots reviewed, 58 accessibility runs with no "
-               "violations, 52 resilience checks (each data file missing in turn), bundle size budgets.",
+               "Six agents planned and built it; a seventh simplified it in December 2026 (eight pages into five, "
+               "research mode, the drop zone, plain-English labels, light theme by default).",
+               "React and TypeScript with Recharts, light and dark themes, desktop and phone layouts, Indian "
+               "number formats. Old page addresses redirect to the new ones.",
+               "Checked before release: 98 unit tests, 42 screenshots, 82 accessibility runs with no violations, 81 "
+               "resilience checks (each data file missing in turn), a keyboard and phone-size audit, bundle budgets.",
+               "Tradebook drop zone: the site checks a CSV's columns in the browser, then sends it with one PUT to a "
+               "fixed upload folder (same password, 2 MB, .csv or .pdf, PUT only: nothing can be listed or read "
+               "back). The server applies it within 10 minutes and logs the result, which the page shows.",
                "Hosted on the same EC2 server: nginx with a Let's Encrypt certificate (renews itself), a password, "
                "rate limiting, security headers and compression. Ports 80 and 443 are open for it; plain HTTP "
                "redirects to HTTPS.",
@@ -1177,30 +1180,30 @@ def build():
            ]),
            PageBreak(),
            P("What it looks like (live data, 9 December 2026)", "h2"),
-           *shot("overview.jpg", cw, "Overview (dark): plan status, account, orders, guardrails, regime and data "
-                 "checks, then the next steps and the backtest against index funds."),
-           *shot("plan.jpg", cw, "Plan: status, the Gemini brief of the sheet, the account strip, then every order with "
-                 "its limit band, tier, z-score, drivers and risk share."),
+           *shot("overview.jpg", cw, "Today: the status strip with research mode, the default allocation, the drop zone, "
+                 "the account row and the paper orders with plain-English reasons and the Action column."),
+           *shot("performance.jpg", cw, "Evidence opens on the point-in-time universe: the plan 10.1% a year after tax "
+                 "against 20.4% for a Momentum 30 fund; today's list is behind a toggle."),
            PageBreak(),
-           Table([[shot("performance-light.jpg", half), shot("research.jpg", half)],
-                  [P("Performance (light theme): the honesty panel comes before the charts.", "cap"),
-                   P("Research: what was adopted and what was rejected, and why.", "cap")],
+           Table([[shot("research.jpg", half), shot("news.jpg", half)],
+                  [P("Evidence, Research: what is running, then adopted, then the rejected experiments.", "cap"),
+                   P("Live signals, News: one row per disclosure, in-plan first, and the Gemini reading.", "cap")],
                   [shot("intraday.jpg", half), shot("universe.jpg", half)],
-                  [P("Intraday: the tracker's edge against the cost floor.", "cap"),
-                   P("Universe: the 182-stock screener.", "cap")],
-                  [shot("news.jpg", half), shot("system.jpg", half)],
-                  [P("News: NSE filings with class filters, plan flags and the Gemini reading.", "cap"),
-                   P("System: data freshness and the daily schedule.", "cap")]],
+                  [P("Live signals, Intraday: the tracker's edge against the cost floor.", "cap"),
+                   P("Universe: the 182-stock screener with one rank column.", "cap")],
+                  [shot("system.jpg", half), ""],
+                  [P("System: data freshness and the daily schedule.", "cap"), ""]],
                  colWidths=[half + 4, half + 4],
                  style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
                                    ("RIGHTPADDING", (0, 0), (-1, -1), 4)])),
            Spacer(1, 4),
            Table([[shot("phone.jpg", 52 * mm),
                    [P("On a phone", "h2"),
-                    P("Every page has a phone layout with a bottom navigation bar. Tables become cards, and charts "
-                      "keep their labels. The evening check (status, orders, filings) fits on the first screen."),
+                    P("Every page has a phone layout with a five-tab bottom bar. Tables become cards, and charts "
+                      "keep their labels. The evening check (mode, orders, filings) fits on the first screen."),
                     P("The site's data refreshes every evening at 20:40 IST; the Performance and Research pages "
-                      "change only when the research is re-run. The System page shows how fresh each file is.",
+                      "change only when the research is re-run; imports appear within 10 minutes. The System page shows how fresh "
+                      "each file is.",
                       "small")]]],
                  colWidths=[56 * mm, cw - 56 * mm],
                  style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)])),

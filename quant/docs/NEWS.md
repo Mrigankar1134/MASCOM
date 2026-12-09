@@ -97,3 +97,19 @@ A modern language model scoring 2018-2025 headlines is not out of sample: its tr
 includes what happened next. It can only be validated forward, and the forward record starts now.
 When it is added, it will run alongside the rules, logging its own scores, and must beat them on
 the forward record before it may act.
+
+## Language-model reading of ambiguous filings (adopted 9 Dec 2026)
+
+At 20:05 (`news-report`), filings the rules left as OTHER, or as MATERIAL with no direction, go to
+Gemini 3.5 Flash-Lite (Google's API; key in SSM `/quantmodel/llm/API_KEY`). It returns one of the
+classes and a one-line reason, logged to `output/news/llm_labels.csv`.
+
+* **Gate:** a model HARD_VETO in the last 10 sessions blocks adding to the stock, exactly like a
+  rule-based veto (`news.llm_gate`: cap at the held weight, never a forced sale, human review).
+  CATALYST_NEG is a flag. The rule-based class is never overwritten.
+* **Fail-open:** no key, a timeout or an answer outside the classes leaves the rules' result.
+* **Scored forward:** `news-study` runs the same event study on the model's labels. The veto stays
+  only if its record holds up; there is no history to backtest it on.
+* **Not used** in v3's features, the optimiser's numbers or the intraday snapshots.
+
+First run, 9 Dec 2026: 60 filings, 32 routine, 27 material, 1 positive catalyst, no vetoes.

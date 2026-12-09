@@ -868,7 +868,37 @@ def build():
                "trade (+0.5% at 5 days, t 0.5); a wider tail in both directions (15.8% vs 8.3% fell over 5%, "
                "p 0.09). So it is a flag, not a cap. The JSON history stops at 70 rows; the CSV form is complete.",
            ]),
-           P("Details and the step-by-step plan: docs/NEWS.md.", "small")]
+           P("Details and the step-by-step plan: docs/NEWS.md.", "small"),
+           CondPageBreak(110 * mm),
+           P("The language-model reading (adopted December 2026)", "h2"),
+           Table([[shot("news-llm.jpg", 52 * mm),
+                   [P("About a third of filings match no rule (OTHER), or match one with no clear direction. At 20:05 "
+                      "these go to Gemini 3.5 Flash-Lite through Google's API, with the classes and their meanings; it "
+                      "returns a class and a one-line reason for each."),
+                    *bullets([
+                        "<b>HARD_VETO from the model blocks adding</b> to that stock for 10 sessions, exactly like a "
+                        "rule-based veto: the optimiser caps it at the weight already held. It never forces a sale, "
+                        "and the sheet asks for a human read.",
+                        "CATALYST_NEG from the model is a flag on the sheet; the other classes are shown on the "
+                        "website's News page.",
+                        "<b>Fail-open:</b> with no key, a timeout or an answer outside the classes, the rules' result "
+                        "stands and the plan runs as before.",
+                        "Scored forward: news-study runs the same event study on the model's labels as on the "
+                        "rules', from the first trade the plan could make. The model's veto stays only if its "
+                        "record holds up.",
+                        "Never used: inside v3's features, the optimiser's numbers, or the intraday snapshots.",
+                    ]),
+                    P("First run (9 Dec 2026): 60 ambiguous filings, 32 read as routine (investor meets, bond "
+                      "certificates, ESOP allotments), 27 as material (fund-raising, disposals, acquisitions), one as "
+                      "a positive catalyst, no vetoes.", "small")]]],
+                 colWidths=[56 * mm, cw - 56 * mm],
+                 style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)])),
+           Spacer(1, 4),
+           P("Two other uses, same rules (fail-open, never a model input): a plain-English brief at the top of the "
+             "rebalance sheet, built from labelled, pre-formatted facts and dropped if it shows any number not in "
+             "the sheet; and a contract-note reader for sync-trades, which keeps a trade only if its price appears "
+             "in the note.", "small"),
+           *shot("plan-brief.jpg", cw * 0.75, "The brief on the website's Plan page (9 Dec 2026).")]
     st.append(PageBreak())
 
     # 10 intraday
@@ -1004,9 +1034,8 @@ def build():
              "point-in-time panel (pit-backtest)."),
            P("Also in round 4: sell and trim timing in the tracker; a liquidity-scaled market-impact term in the "
              "optimiser (tested: no effect below ₹5 crore, slightly worse at ₹50 crore, so off); sync-trades for "
-             "broker tradebooks; and optional, fail-open language-model helpers (a second opinion on ambiguous "
-             "filings, a plain-English brief of the sheet, a contract-note reader) that never touch the model's "
-             "numbers.", "small")]
+             "broker tradebooks; and Gemini as a fail-open reader of ambiguous filings, whose veto blocks adding "
+             "like the rules' (section 9), plus a brief of the sheet and a contract-note reader.", "small")]
     st.append(PageBreak())
 
     # 12 infra
@@ -1022,7 +1051,8 @@ def build():
                ["15:45", "collect", "Adds the day's 5-minute bars to the store"],
                ["15:50", "track-report", "Upstox vs Fyers cross-check; predicted vs actual, today and all days"],
                ["18:30", "picks", "Daily-horizon calls for the 74 large caps"],
-               ["20:05", "news-report", "Material filings; forward-logged news features"],
+               ["20:05", "news-report", "Material filings; Gemini reads the ambiguous ones; forward-logged news "
+                "features"],
                ["20:15", "plan", "The rebalance sheet (after NSE publishes the bhavcopy)"],
                ["20:40 daily", "web", "Refreshes the website's plan, universe, filings and tracker data"],
                ["16:00-23:30, every 30 min", "sync-trades", "Applies any new tradebook dropped in the S3 trades/ "
@@ -1086,11 +1116,11 @@ def build():
                "password with a one-time e-mail code. Then allow ports 80/443 only from Cloudflare's ranges.",
            ]),
            PageBreak(),
-           P("What it looks like", "h2"),
+           P("What it looks like (live data, 9 December 2026)", "h2"),
            *shot("overview.jpg", cw, "Overview (dark): plan status, account, orders, guardrails, regime and data "
                  "checks, then the next steps and the backtest against index funds."),
-           *shot("plan.jpg", cw, "Plan: the rebalance sheet with every order, its limit band, tier, z-score, drivers "
-                 "and risk share."),
+           *shot("plan.jpg", cw, "Plan: status, the Gemini brief of the sheet, the account strip, then every order with "
+                 "its limit band, tier, z-score, drivers and risk share."),
            PageBreak(),
            Table([[shot("performance-light.jpg", half), shot("research.jpg", half)],
                   [P("Performance (light theme): the honesty panel comes before the charts.", "cap"),
@@ -1099,7 +1129,7 @@ def build():
                   [P("Intraday: the tracker's edge against the cost floor.", "cap"),
                    P("Universe: the 182-stock screener.", "cap")],
                   [shot("news.jpg", half), shot("system.jpg", half)],
-                  [P("News: NSE filings with class filters.", "cap"),
+                  [P("News: NSE filings with class filters, plan flags and the Gemini reading.", "cap"),
                    P("System: data freshness and the daily schedule.", "cap")]],
                  colWidths=[half + 4, half + 4],
                  style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
